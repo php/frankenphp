@@ -7,6 +7,7 @@ import "C"
 import (
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -18,7 +19,8 @@ import (
 // boot the script, re-run it when it exits, restart it with a quadratic
 // backoff when it crashes. The script declares itself ready with
 // BackgroundWorker::ready(), and the drain makes isRunning() and wait()
-// return false, so it exits on shutdown, reboot or handler transition.
+// return false, so it exits on shutdown, reboot or handler transition; the
+// worker also becomes readable for each task sent to it, see SentTaskHandle.
 type backgroundWorkerThread struct {
 	workerLifecycle
 
@@ -41,11 +43,31 @@ type backgroundWorkerThread struct {
 	// the vars namespaces this run published, all of them due by ready()
 	publishedVars map[string]bool
 
-	// the Go side's end of this thread's stop socket pair, the script
-	// holding the other end; one per thread so pool workers drain
-	// independently. Wide enough for a Windows SOCKET, -1 when not held,
-	// atomic because drain() closes it from another goroutine
-	stopSock atomic.Int64
+	// tasks picked up and not closed yet: the thread is busy rather than
+	// waiting on the threads endpoint meanwhile. Only touched on the PHP
+	// thread, pickup and close both happen there
+	openTasks int
+
+	// the Go side's end of this thread's stop socket pair, the script holding
+	// the other end; one per thread so pool workers drain independently. Wide
+	// enough for a Windows SOCKET, -1 when not held. Guarded by
+	// worker.tasks.mu, senders write their wake-up line to it
+	stopSock int64
+
+	// set when no task is queued, by ready() and a receive() returning null as
+	// the script is about to wait on its handle: senders wake one parked thread
+	// per task. onMailbox says the thread waits in BackgroundWorker::wait()
+	// instead, on its mailbox, where the wake-up then goes. takesTasks says the
+	// run reached its ready point: no wake-up goes to a thread before it.
+	// Guarded by worker.tasks.mu
+	parked, onMailbox, takesTasks bool
+
+	// senders waking the thread outside of worker.tasks.mu, on stopSock or on
+	// its mailbox, so the socket is only closed, and the mailboxes freed, once
+	// they are done: holding the mutex across that syscall would park every
+	// contending thread, and a thread inside a cgo callback parks at the price
+	// of a scheduler hand-off
+	signaling atomic.Int32
 }
 
 // backgroundBootWarnDelay is how long a run may go without calling
@@ -59,8 +81,11 @@ const backgroundBootWarnDelay = 10 * time.Second
 const bootTimeoutKillDelay = time.Second
 
 func convertToBackgroundWorkerThread(thread *phpThread, worker *worker, restored bool) {
-	handler := &backgroundWorkerThread{workerLifecycle: newWorkerLifecycle(thread, worker), restored: restored}
-	handler.stopSock.Store(-1)
+	handler := &backgroundWorkerThread{
+		workerLifecycle: newWorkerLifecycle(thread, worker),
+		stopSock:        -1,
+		restored:        restored,
+	}
 	thread.setHandler(handler)
 	worker.attachThread(thread)
 }
@@ -90,7 +115,22 @@ func (handler *backgroundWorkerThread) frankenPHPContext() *frankenPHPContext {
 // on the other end wakes up with EOF. Called right before drainChan is closed
 // on shutdown and reboot, and on the other exit paths to release the socket.
 func (handler *backgroundWorkerThread) drain() {
-	if s := handler.stopSock.Swap(-1); s >= 0 {
+	q := &handler.worker.tasks
+	q.mu.Lock()
+	s := handler.stopSock
+	handler.stopSock = -1
+	handler.parked, handler.onMailbox = false, false
+	q.mu.Unlock()
+
+	// a thread asleep in wait() learns the drain there
+	C.frankenphp_mailbox_wake(C.uintptr_t(handler.thread.threadIndex))
+	// senders that claimed the thread before it was withdrawn finish waking it
+	// first: its socket is closed next, and the mailboxes go with the last
+	// thread drained
+	for handler.signaling.Load() > 0 {
+		runtime.Gosched()
+	}
+	if s >= 0 {
 		C.frankenphp_worker_close_stop_sock(C.intptr_t(s))
 	}
 }
@@ -144,7 +184,13 @@ func (handler *backgroundWorkerThread) setupScript() error {
 	if s < 0 {
 		return fmt.Errorf("failed to create the stop socket pair of background worker %q", handler.worker.name)
 	}
-	handler.stopSock.Store(s)
+	// tasks queued meanwhile reach the new run when it parks, see
+	// go_frankenphp_background_worker_park
+	q := &handler.worker.tasks
+	q.mu.Lock()
+	handler.stopSock = s
+	handler.parked, handler.onMailbox, handler.takesTasks = false, false, false
+	q.mu.Unlock()
 
 	switch handler.state.Get() {
 	case state.ShuttingDown, state.Rebooting, state.ForceRebooting, state.TransitionRequested:
@@ -165,6 +211,7 @@ func (handler *backgroundWorkerThread) setupScript() error {
 	handler.isBootingScript = true
 	handler.publishedVars = make(map[string]bool, len(handler.worker.varsNamespaces))
 	handler.runStartedAt = time.Now()
+	handler.openTasks = 0
 	metrics.StartWorker(handler.worker.name)
 	// the run's logger and context, not the globals: a shutdown finishing
 	// meanwhile resets those, and Stop() does not wait for this callback
@@ -188,7 +235,10 @@ func (handler *backgroundWorkerThread) setupScript() error {
 func (handler *backgroundWorkerThread) afterScriptExecution(exitStatus int) {
 	// FrankenPHP drained the run before it ended: a restart, the shutdown, a
 	// boot timeout or a failed start
-	drained := handler.stopSock.Load() < 0
+	q := &handler.worker.tasks
+	q.mu.Lock()
+	drained := handler.stopSock < 0
+	q.mu.Unlock()
 	// release the socket on every exit path so the next run gets a fresh
 	// pair; drain() already took it when the exit was drain-triggered
 	handler.drain()
@@ -317,7 +367,12 @@ func go_frankenphp_worker_name(threadIndex C.uintptr_t) (*C.char, C.size_t) {
 //
 //export go_frankenphp_background_worker_running
 func go_frankenphp_background_worker_running(threadIndex C.uintptr_t) C.bool {
-	return C.bool(phpThreads[threadIndex].handler.(*backgroundWorkerThread).stopSock.Load() >= 0)
+	handler := phpThreads[threadIndex].handler.(*backgroundWorkerThread)
+	q := &handler.worker.tasks
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	return C.bool(handler.stopSock >= 0)
 }
 
 //export go_frankenphp_background_worker_ready
