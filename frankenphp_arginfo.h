@@ -1,5 +1,5 @@
 /* This is a generated file, edit the .stub.php file instead.
- * Stub hash: 7a2d246510ecd46e3765c75c700036594c2a1239 */
+ * Stub hash: a9e6f1207debfb9943857a0b2c32bc08891e8c14 */
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_frankenphp_handle_request, 0, 1, _IS_BOOL, 0)
 	ZEND_ARG_TYPE_INFO(0, callback, IS_CALLABLE, 0)
@@ -41,6 +41,10 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_frankenphp_log, 0, 1, IS_VOID, 0
 	ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, context, IS_ARRAY, 0, "[]")
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_frankenphp_get_vars, 0, 1, IS_ARRAY, 0)
+	ZEND_ARG_TYPE_INFO(0, namespace, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+
 ZEND_BEGIN_ARG_INFO_EX(arginfo_class_FrankenPHP_BackgroundWorker___construct, 0, 0, 0)
 ZEND_END_ARG_INFO()
 
@@ -61,6 +65,13 @@ ZEND_END_ARG_INFO()
 
 #define arginfo_class_FrankenPHP_BackgroundWorker_getStream arginfo_class_FrankenPHP_BackgroundWorker___construct
 
+#define arginfo_class_FrankenPHP_BackgroundWorker_getNamespaces arginfo_frankenphp_request_headers
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_class_FrankenPHP_BackgroundWorker_setVars, 0, 2, IS_VOID, 0)
+	ZEND_ARG_TYPE_INFO(0, namespace, IS_STRING, 0)
+	ZEND_ARG_TYPE_INFO(0, vars, IS_ARRAY, 0)
+ZEND_END_ARG_INFO()
+
 ZEND_FUNCTION(frankenphp_handle_request);
 ZEND_FUNCTION(headers_send);
 ZEND_FUNCTION(frankenphp_finish_request);
@@ -68,6 +79,7 @@ ZEND_FUNCTION(frankenphp_request_headers);
 ZEND_FUNCTION(frankenphp_response_headers);
 ZEND_FUNCTION(mercure_publish);
 ZEND_FUNCTION(frankenphp_log);
+ZEND_FUNCTION(frankenphp_get_vars);
 ZEND_METHOD(FrankenPHP_BackgroundWorker, __construct);
 ZEND_METHOD(FrankenPHP_BackgroundWorker, current);
 ZEND_METHOD(FrankenPHP_BackgroundWorker, getName);
@@ -75,6 +87,8 @@ ZEND_METHOD(FrankenPHP_BackgroundWorker, ready);
 ZEND_METHOD(FrankenPHP_BackgroundWorker, isRunning);
 ZEND_METHOD(FrankenPHP_BackgroundWorker, wait);
 ZEND_METHOD(FrankenPHP_BackgroundWorker, getStream);
+ZEND_METHOD(FrankenPHP_BackgroundWorker, getNamespaces);
+ZEND_METHOD(FrankenPHP_BackgroundWorker, setVars);
 
 static const zend_function_entry ext_functions[] = {
 	ZEND_FE(frankenphp_handle_request, arginfo_frankenphp_handle_request)
@@ -104,6 +118,7 @@ static const zend_function_entry ext_functions[] = {
 #endif
 	ZEND_FE(mercure_publish, arginfo_mercure_publish)
 	ZEND_FE(frankenphp_log, arginfo_frankenphp_log)
+	ZEND_FE(frankenphp_get_vars, arginfo_frankenphp_get_vars)
 	ZEND_FE_END
 };
 
@@ -115,6 +130,8 @@ static const zend_function_entry class_FrankenPHP_BackgroundWorker_methods[] = {
 	ZEND_ME(FrankenPHP_BackgroundWorker, isRunning, arginfo_class_FrankenPHP_BackgroundWorker_isRunning, ZEND_ACC_PUBLIC)
 	ZEND_ME(FrankenPHP_BackgroundWorker, wait, arginfo_class_FrankenPHP_BackgroundWorker_wait, ZEND_ACC_PUBLIC)
 	ZEND_ME(FrankenPHP_BackgroundWorker, getStream, arginfo_class_FrankenPHP_BackgroundWorker_getStream, ZEND_ACC_PUBLIC)
+	ZEND_ME(FrankenPHP_BackgroundWorker, getNamespaces, arginfo_class_FrankenPHP_BackgroundWorker_getNamespaces, ZEND_ACC_PUBLIC)
+	ZEND_ME(FrankenPHP_BackgroundWorker, setVars, arginfo_class_FrankenPHP_BackgroundWorker_setVars, ZEND_ACC_PUBLIC)
 	ZEND_FE_END
 };
 
