@@ -59,6 +59,7 @@ var (
 	ErrRequestBodyTooLarge        = ErrRejected{"request body too large", http.StatusRequestEntityTooLarge}
 	ErrRequestBodyIncomplete      = ErrRejected{"request body incomplete", http.StatusBadRequest}
 	ErrRequestBodyTimeout         = ErrRejected{"request body read timeout", http.StatusRequestTimeout}
+	ErrMalformedRequestBody       = ErrRejected{"malformed request body", http.StatusBadRequest}
 
 	contextKey   = contextKeyStruct{}
 	serverHeader = []string{"FrankenPHP"}
@@ -438,6 +439,7 @@ func Init(options ...Option) error {
 	}
 
 	hotReloadEnabled = opt.hasHotReload()
+	C.frankenphp_go_form_parser = C.bool(opt.goFormParser)
 
 	mainThread, err := initPHPThreads(opt.numThreads, opt.maxThreads, opt.phpIni)
 	if err != nil {

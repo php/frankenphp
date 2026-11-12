@@ -45,8 +45,18 @@ func cutBody(n int64, err error, handler func(http.ResponseWriter, *http.Request
 	}
 }
 
+// forEachFormParser runs a test with PHP's form parsers, then with Go's.
+func forEachFormParser(t *testing.T, test func(t *testing.T, formParser frankenphp.Option)) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("go form parser %t", enabled), func(t *testing.T) {
+			test(t, frankenphp.WithGoFormParser(enabled))
+		})
+	}
+}
+
 // The script must not run on a body whose read failed, whoever reads it.
-func TestRequestBodyIncomplete(t *testing.T) {
+func TestRequestBodyIncomplete(t *testing.T) { forEachFormParser(t, testRequestBodyIncomplete) }
+func testRequestBodyIncomplete(t *testing.T, formParser frankenphp.Option) {
 	for _, failure := range []struct {
 		name   string
 		err    error
@@ -89,7 +99,7 @@ func TestRequestBodyIncomplete(t *testing.T) {
 						})
 					}
 				}
-			}, &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1)}})
+			}, &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1), formParser}})
 		})
 	}
 }
@@ -97,6 +107,9 @@ func TestRequestBodyIncomplete(t *testing.T) {
 // A transport that ends the body before the announced Content-Length without an error (HTTP/3 with
 // quic-go accepts such a stream) must not deliver the received bytes as the complete body.
 func TestRequestBodyShorterThanContentLength(t *testing.T) {
+	forEachFormParser(t, testRequestBodyShorterThanContentLength)
+}
+func testRequestBodyShorterThanContentLength(t *testing.T, formParser frankenphp.Option) {
 	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
 		cut := cutBody(1024, io.EOF, handler)
 
@@ -135,11 +148,14 @@ func TestRequestBodyShorterThanContentLength(t *testing.T) {
 			assert.Equal(t, http.StatusOK, w.Code)
 			assert.FileExists(t, marker)
 		})
-	}, &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1)}})
+	}, &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1), formParser}})
 }
 
 // request_parse_body() reads the body like php://input: a failed read must throw, not parse a prefix.
 func TestRequestParseBodyIncomplete(t *testing.T) {
+	forEachFormParser(t, testRequestParseBodyIncomplete)
+}
+func testRequestParseBodyIncomplete(t *testing.T, formParser frankenphp.Option) {
 	if frankenphp.Version().VersionID < 80400 {
 		t.Skip("request_parse_body() requires PHP 8.4")
 	}
@@ -166,11 +182,14 @@ func TestRequestParseBodyIncomplete(t *testing.T) {
 				})
 			}
 		}
-	}, &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1)}})
+	}, &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1), formParser}})
 }
 
 // A multipart text field cut short is invisible to PHP: php://input is empty and the field holds a valid prefix.
 func TestRequestBodyIncompleteMultipartTextField(t *testing.T) {
+	forEachFormParser(t, testRequestBodyIncompleteMultipartTextField)
+}
+func testRequestBodyIncompleteMultipartTextField(t *testing.T, formParser frankenphp.Option) {
 	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
 		var body bytes.Buffer
 		mw := multipart.NewWriter(&body)
@@ -189,10 +208,13 @@ func TestRequestBodyIncompleteMultipartTextField(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, w.Code)
 		waitForThread(t, handler)
 		assert.NoFileExists(t, marker)
-	}, &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1)}})
+	}, &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1), formParser}})
 }
 
 func TestWorkerRequestBodyIncomplete(t *testing.T) {
+	forEachFormParser(t, testWorkerRequestBodyIncomplete)
+}
+func testWorkerRequestBodyIncomplete(t *testing.T, formParser frankenphp.Option) {
 	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
 		cut := cutBody(1024, io.ErrUnexpectedEOF, handler)
 
@@ -225,7 +247,7 @@ func TestWorkerRequestBodyIncomplete(t *testing.T) {
 				assert.Equal(t, tc.expected, w.Body.String())
 			}
 		}
-	}, &testOptions{workerScript: "worker-read-input.php", nbWorkers: 1, nbParallelRequests: 1})
+	}, &testOptions{workerScript: "worker-read-input.php", nbWorkers: 1, nbParallelRequests: 1, initOpts: []frankenphp.Option{formParser}})
 }
 
 // testdataRoot returns the absolute path of testdata/.
