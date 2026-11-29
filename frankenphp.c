@@ -705,7 +705,7 @@ void get_full_env(zval *track_vars_array) {
 }
 
 /* Adapted from php_request_startup() */
-static int frankenphp_worker_request_startup() {
+static int frankenphp_worker_request_startup(bool has_request) {
   int retval = SUCCESS;
 
   /* Use the default error handler while parsing the worker request */
@@ -716,6 +716,8 @@ static int frankenphp_worker_request_startup() {
   frankenphp_update_request_context();
 
 #ifdef FRANKENPHP_REQUEST_HOOKS
+  /* stopping runs the code after the worker loop outside of a request */
+  SG(request_level) = has_request ? 1 : 0;
   retval = php_request_begin();
 #else
   zend_try {
@@ -1021,7 +1023,7 @@ PHP_FUNCTION(frankenphp_handle_request) {
       thread_index, &handler_parameters);
   /* Startup also runs when shutting down, to keep sapi_activate() and
    * sapi_deactivate() balanced for the code after the worker loop */
-  if (frankenphp_worker_request_startup() == FAILURE ||
+  if (frankenphp_worker_request_startup(has_request) == FAILURE ||
       frankenphp_take_request_end_failure()) {
     /* The engine can't run userland code after a caught bailout, end the
      * script so the pending request gets closed */
@@ -1949,6 +1951,13 @@ static void *php_thread(void *arg) {
       /* Override opcache here again if loaded as a shared extension
        * (php 8.4 and under) */
       frankenphp_override_opcache_reset();
+#endif
+
+#ifdef FRANKENPHP_REQUEST_HOOKS
+      if (is_worker_thread) {
+        /* the worker script boots outside of a request */
+        SG(request_level) = 0;
+      }
 #endif
 
       zend_file_handle file_handle;
