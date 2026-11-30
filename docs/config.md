@@ -273,7 +273,7 @@ php_server {
 }
 ```
 
-Matching explicitly skips CGI path parsing and the following superglobals will always be empty: `SCRIPT_NAME`, `PATH_INFO`, `PHP_SELF` and `DOCUMENT_URI`.
+The following CGI superglobals will always be empty if a request is routed to a woker through `match`: `SCRIPT_NAME`, `PATH_INFO`, `PHP_SELF`, `DOCUMENT_URI`.
 
 ## Restarting threads after a number of requests (experimental)
 
