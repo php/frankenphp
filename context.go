@@ -119,6 +119,7 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 			if w.matchRequest(request) {
 				fc.worker = w
 				fc.scriptFilename = w.fileName
+
 				return fc, nil
 			}
 		}
