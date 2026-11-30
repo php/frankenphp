@@ -265,17 +265,15 @@ The following example will always serve a file in the public directory if presen
 and otherwise forward the request to the worker matching the path pattern.
 
 ```caddyfile
-{
-	frankenphp {
-		php_server {
-			worker {
-				file /path/to/worker.php # file can be outside of public path
-				match /api/* # all requests starting with /api/ will be handled by this worker
-			}
-		}
+php_server {
+	worker {
+		file /path/to/worker.php # file can be outside of public path
+		match /api/* # all requests starting with /api/ will be handled by this worker
 	}
 }
 ```
+
+Matching explicitly skips CGI path parsing and the following superglobals will always be empty: `SCRIPT_NAME`, `PATH_INFO`, `PHP_SELF` and `DOCUMENT_URI`.
 
 ## Restarting threads after a number of requests (experimental)
 

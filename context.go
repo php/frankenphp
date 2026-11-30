@@ -95,14 +95,11 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 		}
 	}
 
-	// assign a worker directly if it has a request matcher
-	if fc.worker == nil {
-		for _, w := range s.workersWithRequestMatcher {
-			if w.matchRequest(request) {
-				fc.worker = w
-				break
-			}
-		}
+	// if no originalRequest was passed, use the URI from the actual request
+	// when using Caddy's http module, the original unchanged uri will be used here
+	// request.URL is often already rewritten to match a PHP script path
+	if fc.requestURI == "" {
+		fc.requestURI = fc.request.URL.RequestURI()
 	}
 
 	if fc.documentRoot == "" {
@@ -116,11 +113,15 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 		}
 	}
 
-	// if no originalRequest was passed, use the URI from the actual request
-	// when using Caddy's http module, the original unchanged uri will be used here
-	// request.URL is often already rewritten to match a PHP script path
-	if fc.requestURI == "" {
-		fc.requestURI = fc.request.URL.RequestURI()
+	// assign a worker directly if it has a request matcher
+	if fc.worker == nil {
+		for _, w := range s.workersWithRequestMatcher {
+			if w.matchRequest(request) {
+				fc.worker = w
+				fc.scriptFilename = w.fileName
+				return fc, nil
+			}
+		}
 	}
 
 	if err := splitCgiPath(fc); err != nil {

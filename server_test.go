@@ -144,6 +144,34 @@ func TestServer(t *testing.T) {
 		assert.ErrorIs(t, err6, frankenphp.ErrInvalidScriptPath, "the matcher worker is scoped to server 2, so server 1 has no script for this path")
 	})
 
+	t.Run("request_matcher_clears_script_vars", func(t *testing.T) {
+		server, _ := frankenphp.NewServer(testDataDir)
+		initServers(
+			t,
+			frankenphp.WithServer(server),
+			frankenphp.WithWorkers("match", testDataDir+"server-globals.php", 1,
+				frankenphp.WithWorkerServerScope(server),
+				frankenphp.WithWorkerMatcher(func(r *http.Request) bool {
+					return strings.HasPrefix(r.URL.Path, "/match/")
+				}),
+			),
+		)
+
+		// without the matcher, "/server-globals.php/extra" is split into SCRIPT_NAME and PATH_INFO (control)
+		unmatched := serverGet(t, server, "http://example.com/server-globals.php/extra")
+		assert.Contains(t, unmatched, "SCRIPT_NAME: /server-globals.php\n")
+		assert.Contains(t, unmatched, "PATH_INFO: /extra\n")
+
+		// the matched worker bypasses path splitting, so the script name variables must be empty
+		matched := serverGet(t, server, "http://example.com/match/server-globals.php/extra")
+		assert.Contains(t, matched, "SCRIPT_NAME:\n")
+		assert.Contains(t, matched, "PHP_SELF:\n")
+		assert.Contains(t, matched, "PATH_INFO:\n")
+		assert.Contains(t, matched, "DOCUMENT_URI:\n")
+		assert.Contains(t, matched, "SCRIPT_FILENAME: "+filepath.Join(testDataDir, "server-globals.php")+"\n")
+		assert.Contains(t, matched, "REQUEST_URI: /match/server-globals.php/extra\n")
+	})
+
 	t.Run("worker_env_inheritance", func(t *testing.T) {
 		server, _ := frankenphp.NewServer(testDataDir, frankenphp.WithServerEnv(map[string]string{
 			"FROM_SERVER_ENV": "original",
