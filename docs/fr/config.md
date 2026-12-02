@@ -22,7 +22,8 @@ localhost
 php_server
 ```
 
-Un `Caddyfile` plus avancé, activant davantage de fonctionnalités et fournissant des variables d'environnement pratiques, est disponible [dans le dépôt FrankenPHP](https://github.com/php/frankenphp/blob/main/caddy/frankenphp/Caddyfile) et avec les images Docker.
+Un `Caddyfile` plus avancé, activant davantage de fonctionnalités et fournissant des variables d'environnement pratiques, est disponible [dans le dépôt FrankenPHP](https://github.com/php/frankenphp/blob/main/caddy/frankenphp/Caddyfile),
+et avec les images Docker.
 
 PHP lui-même peut être configuré [en utilisant un fichier `php.ini`](https://www.php.net/manual/configuration.file.php).
 
@@ -38,7 +39,7 @@ FrankenPHP :
 PHP :
 
 - `php.ini` : `/usr/local/etc/php/php.ini` (aucun `php.ini` n'est fourni par défaut)
-- Fichiers de configuration supplémentaires : `/usr/local/etc/php/conf.d/*.ini`
+- fichiers de configuration supplémentaires : `/usr/local/etc/php/conf.d/*.ini`
 - Extensions PHP : `/usr/local/lib/php/extensions/no-debug-zts-<YYYYMMDD>/`
 - Vous devriez copier un modèle officiel fourni par le projet PHP :
 
@@ -99,14 +100,14 @@ Vous pouvez également configurer explicitement FrankenPHP en utilisant l'[optio
 	frankenphp {
 		num_threads <num_threads> # Définit le nombre de threads PHP à démarrer pour les requêtes non servies par un worker, les threads worker s'ajoutant à cela. Par défaut : ce qu'il reste de 2x le nombre de CPUs disponibles une fois que les workers ont leurs threads, un au minimum.
 		max_threads <num_threads> # Limite le nombre de threads PHP pouvant s'exécuter simultanément, workers inclus. Par défaut : les threads démarrés au démarrage. Peut être défini à 'auto'.
-		max_wait_time <duration> # Définit le temps maximum pendant lequel une requête peut attendre un thread PHP libre avant d'être interrompue. Valeur par défaut : désactivé.
+		max_wait_time <duration> # Définit le temps maximum pendant lequel une requête peut attendre un thread PHP libre avant d'être interrompue. Par défaut : désactivé.
 		max_idle_time <duration> # Définit le temps maximum pendant lequel un thread auto-dimensionné peut être inactif avant d'être désactivé. Par défaut : 5s.
 		max_requests <num> # (expérimental) Définit le nombre maximum de requêtes qu'un thread PHP traitera avant d'être redémarré, utile pour atténuer les fuites de mémoire. S'applique aux threads réguliers et aux threads worker. Par défaut : 0 (illimité).
 		php_ini <key> <value> # Définit une directive php.ini. Peut être utilisé plusieurs fois pour définir plusieurs directives.
 		worker {
 			file <path> # Définit le chemin vers le script worker.
 			num <num> # Définit le nombre de threads PHP à démarrer, par défaut 2x le nombre de CPUs disponibles.
-			env <key> <value> # Définit une variable d'environnement supplémentaire avec la valeur donnée. Peut être spécifié plusieurs fois pour régler plusieurs variables d'environnement.
+			env <key> <value> # Définit une variable d'environnement supplémentaire avec la valeur donnée. Peut être spécifié plusieurs fois pour plusieurs variables d'environnement.
 			watch <path> # Définit le chemin d'accès à surveiller pour les modifications de fichiers. Peut être spécifié plusieurs fois pour plusieurs chemins.
 			name <name> # Définit le nom du worker, utilisé dans les journaux et les métriques. Par défaut : chemin absolu du fichier du worker
 			max_consecutive_failures <num> # Définit le nombre maximum d'échecs consécutifs avant que le worker ne soit considéré comme défaillant, -1 signifie que le worker redémarre toujours. Par défaut : 6.
@@ -154,8 +155,8 @@ other.example.com {
 L'utilisation de la directive `php_server` est généralement ce dont vous avez besoin,
 mais si vous avez besoin d'un contrôle total, vous pouvez utiliser la directive de niveau inférieur `php`.
 La directive `php` transmet toutes les entrées à PHP, au lieu de vérifier d'abord si
-c'est un fichier PHP ou pas. En savoir plus à ce sujet dans la [documentation liée aux performances](performance.md#try_files).
-Une requête dont le chemin ne contient aucune des extensions `split_path` renvoie une erreur 404, sauf si un worker la gère.
+c'est un fichier PHP ou pas. En savoir plus à ce sujet dans la [page des performances](performance.md#try_files).
+Une requête dont le chemin ne contient aucune des extensions `split_path` reçoit un 404, sauf si un worker la gère.
 
 Utiliser la directive `php_server` est équivalent à cette configuration :
 
@@ -166,7 +167,7 @@ route {
 		file {path}/index.php
 		not path */
 	}
-	redir @canonicalPath {path}/ 308
+	redir @canonicalPath ./{http.request.orig_uri.path.file_escaped}/{http.request.orig_uri.prefixed_query} 308
 	# Si le fichier demandé n'existe pas, essayer les fichiers index
 	@indexFiles file {
 		try_files {path} {path}/index.php index.php
@@ -185,31 +186,34 @@ Les directives `php_server` et `php` disposent des options suivantes :
 ```caddyfile
 php_server [<matcher>] {
 	root <directory> # Définit le dossier racine du site. Par défaut : la directive `root`.
-	split_path <delim...> # Définit les sous-chaînes pour diviser l'URI en deux parties. La première sous-chaîne correspondante qui termine un segment de chemin sera utilisée pour diviser le "path info" du chemin. La première partie est suffixée avec la sous-chaîne correspondante et sera considérée comme le nom réel de la ressource (script CGI). La seconde partie sera définie comme PATH_INFO pour utilisation par le script. Par défaut : `.php`
-	resolve_root_symlink false # Désactive la résolution du répertoire `root` vers sa valeur réelle en évaluant un lien symbolique, s'il existe (activé par défaut).
+	split_path <delim...> # Définit les sous-chaînes pour diviser l'URI en deux parties. La première sous-chaîne correspondante qui termine un segment de chemin sera utilisée pour diviser le "path info" du chemin. La première partie est suffixée avec la sous-chaîne correspondante et sera considérée comme le nom réel de la ressource (script CGI). La seconde partie sera définie à PATH_INFO pour que le script l'utilise. Par défaut : `.php`
+	resolve_root_symlink false # Désactive la résolution du répertoire `root` à sa valeur réelle en évaluant un lien symbolique, s'il en existe un (activé par défaut).
 	name <name> # Définit le nom de ce serveur, utilisé pour attribuer les workers, les métriques et les logs. Par défaut : le premier matcher d'hôte de la route englobante, ou la première adresse d'écoute.
-	env <key> <value> # Définit une variable d'environnement supplémentaire avec la valeur donnée. Peut être spécifié plusieurs fois pour plusieurs variables d'environnement.
+	env <key> <value> # Définit une variable d'environnement supplémentaire à la valeur donnée. Peut être spécifié plusieurs fois pour plusieurs variables d'environnement.
 	file_server off # Désactive la directive file_server intégrée.
-	request_body_timeout <duration> # Définit un délai d'inactivité pour la lecture du corps de la requête : un client bloqué (POST lent) est coupé tandis qu'un téléversement stable de n'importe quelle taille réussit. Par défaut : 60s. Mettez à 0 pour désactiver.
+	file_server { # Configure la directive file_server intégrée. Accepte toutes les options de file_server sauf root, par ex. `precompressed zstd br gzip`.
+		<options...>
+	}
+	request_body_timeout <duration> # Définit un délai d'inactivité sur les lectures du corps de la requête : un client bloqué (POST lent) est coupé tandis qu'un téléversement régulier de n'importe quelle taille réussit. Par défaut : 60s. Définir à 0 pour désactiver.
 	worker { # Crée un worker spécifique à ce serveur. Peut être spécifié plusieurs fois pour plusieurs workers.
-		file <path> # Définit le chemin vers le script worker, peut être relatif à la racine du php_server
-		num <num> # Définit le nombre de threads PHP à démarrer, par défaut 2x le nombre de CPUs disponibles
+		file <path> # Définit le chemin vers le script worker, peut être relatif à la racine de php_server
+		num <num> # Définit le nombre de threads PHP à démarrer, par défaut 2x le nombre de disponibles
 		name <name> # Définit le nom du worker, utilisé dans les logs et les métriques. Par défaut : chemin absolu du fichier du worker. Suffixé par un nombre si le nom est déjà utilisé.
-		watch <path> # Définit le chemin d'accès à surveiller pour les modifications de fichiers. Peut être spécifié plusieurs fois pour plusieurs chemins.
-		env <key> <value> # Définit une variable d'environnement supplémentaire avec la valeur donnée. Peut être spécifié plusieurs fois pour plusieurs variables d'environnement. Les variables d'environnement pour ce worker sont également héritées du parent php_server, mais peuvent être écrasées ici.
-		match <path> # fait correspondre le worker à un modèle de chemin. Écrase try_files et ne peut être utilisé que dans la directive php_server.
+		watch <path> # Définit le chemin à surveiller pour les modifications de fichiers. Peut être spécifié plusieurs fois pour plusieurs chemins.
+		env <key> <value> # Définit une variable d'environnement supplémentaire à la valeur donnée. Peut être spécifié plusieurs fois pour plusieurs variables d'environnement. Les variables d'environnement pour ce worker sont également héritées du parent php_server, mais peuvent être écrasées ici.
+		match <path> # fait correspondre le worker à un motif de chemin. Écrase try_files et ne peut être utilisé que dans la directive php_server.
 	}
 	worker <other_file> <num> # Peut également utiliser la forme courte comme dans le bloc frankenphp global.
 }
 ```
 
-### Surveillance des modifications de fichier
+### Surveillance pour les modifications de fichiers
 
-Vu que les workers ne démarrent votre application qu'une seule fois et la gardent en mémoire, toute modification
-apportée à vos fichiers PHP ne sera pas répercutée immédiatement.
+Puisque les workers ne démarrent votre application qu'une seule fois et la maintiennent en mémoire, toute modification
+apportée à vos fichiers PHP ne sera pas prise en compte immédiatement.
 
-Les workers peuvent être redémarrés en cas de changement de fichier via la directive `watch`.
-Ceci est utile pour les environnements de développement.
+Les workers peuvent à la place être redémarrés lors de modifications de fichiers via la directive `watch`.
+C'est utile pour les environnements de développement.
 
 ```caddyfile
 {
@@ -224,9 +228,9 @@ Ceci est utile pour les environnements de développement.
 
 Cette fonctionnalité est souvent utilisée en combinaison avec [le rechargement à chaud](hot-reload.md).
 
-Si le répertoire `watch` n'est pas précisé, il se rabattra sur `./**/*.{env,php,twig,yaml,yml}`,
-qui surveille tous les fichiers `.env`, `.php`, `.twig`, `.yaml` et `.yml` dans le répertoire et les sous-répertoires
-où le processus FrankenPHP a été lancé. Vous pouvez également spécifier un ou plusieurs répertoires via un
+Si le répertoire `watch` n'est pas spécifié, il se repliera sur `./**/*.{env,php,twig,yaml,yml}`,
+ce qui surveille tous les fichiers `.env`, `.php`, `.twig`, `.yaml` et `.yml` dans le répertoire et les sous-répertoires
+où le processus FrankenPHP a été démarré. Vous pouvez également spécifier un ou plusieurs répertoires via un
 [motif de nom de fichier shell](https://pkg.go.dev/path/filepath#Match) :
 
 ```caddyfile
@@ -236,50 +240,51 @@ où le processus FrankenPHP a été lancé. Vous pouvez également spécifier un
 			file  /path/to/app/public/worker.php
 			watch /path/to/app # surveille tous les fichiers dans tous les sous-répertoires de /path/to/app
 			watch /path/to/app/*.php # surveille les fichiers se terminant par .php dans /path/to/app
-			watch /path/to/app/**/*.php # surveille les fichiers PHP dans /path/to/app et les sous-répertoires
-			watch /path/to/app/**/*.{php,twig} # surveille les fichiers PHP et Twig dans /path/to/app et les sous-répertoires
+			watch /path/to/app/**/*.php # surveille les fichiers PHP dans /path/to/app et ses sous-répertoires
+			watch /path/to/app/**/*.{php,twig} # surveille les fichiers PHP et Twig dans /path/to/app et ses sous-répertoires
 		}
 	}
 }
 ```
 
-- Le motif `**` signifie une surveillance récursive.
-- Les répertoires peuvent également être relatifs (depuis l'endroit où le processus FrankenPHP est démarré).
-- Si vous avez défini plusieurs workers, ils seront tous redémarrés lorsqu'un fichier est modifié.
-- Méfiez-vous des fichiers créés au moment de l'exécution (comme les logs) car ils peuvent provoquer des redémarrages intempestifs du worker.
+- Le motif `**` indique une surveillance récursive
+- Les répertoires peuvent également être relatifs (par rapport à l'endroit où le processus FrankenPHP est démarré)
+- Si vous avez défini plusieurs workers, ils seront tous redémarrés lorsqu'un fichier change
+- Soyez prudent avec la surveillance des fichiers créés au moment de l'exécution (comme les logs) car ils peuvent provoquer des redémarrages de workers non désirés.
 
-La surveillance des fichiers est basée sur [e-dant/watcher](https://github.com/e-dant/watcher).
+Le système de surveillance des fichiers est basé sur [e-dant/watcher](https://github.com/e-dant/watcher).
 
-### Faire correspondre le worker à un chemin
+## Faire correspondre le worker à un chemin
 
-Dans les applications PHP traditionnelles, les scripts sont toujours placés dans le répertoire public. C'est également vrai pour les scripts worker, qui sont traités comme n'importe quel autre script PHP. Si vous souhaitez plutôt placer le script worker en dehors du répertoire public, vous pouvez le faire via la directive `match`.
+Dans les applications PHP traditionnelles, les scripts sont toujours placés dans le répertoire public.
+C'est également le cas pour les scripts worker, qui sont traités comme n'importe quel autre script PHP.
+Si vous souhaitez plutôt placer le script worker en dehors du répertoire public, vous pouvez le faire via la directive `match`.
 
-La directive `match` est une alternative optimisée à `try_files` disponible uniquement à l'intérieur de `php_server` et `php`. L'exemple suivant servira toujours un fichier dans le répertoire public s'il est présent
-et transmettra sinon la requête au worker correspondant au modèle de chemin.
+La directive `match` est une alternative optimisée à `try_files` disponible uniquement à l'intérieur de `php_server` et `php`.
+L'exemple suivant servira toujours un fichier dans le répertoire public s'il est présent
+et transmettra sinon la requête au worker correspondant au motif de chemin.
 
 ```caddyfile
-{
-	frankenphp {
-		php_server {
-			worker {
-				file /path/to/worker.php # le fichier peut être en dehors du chemin public
-				match /api/* # toutes les requêtes commençant par /api/ seront traitées par ce worker
-			}
-		}
+php_server {
+	worker {
+		file /path/to/worker.php # le fichier peut être en dehors du chemin public
+		match /api/* # toutes les requêtes commençant par /api/ seront traitées par ce worker
 	}
 }
 ```
 
-### Redémarrage des threads après un certain nombre de requêtes (expérimental)
+Lorsque `match` route une requête vers un worker, `PATH_INFO` et `DOCUMENT_URI` sont toujours vides. `SCRIPT_NAME` et `PHP_SELF` nomment le script worker lorsqu'il se trouve dans la racine du document, et sont vides sinon.
 
-FrankenPHP peut redémarrer automatiquement les threads PHP après qu'ils aient géré un certain nombre de requêtes.
+## Redémarrage des threads après un certain nombre de requêtes (expérimental)
+
+FrankenPHP peut redémarrer automatiquement les threads PHP après qu'ils aient traité un nombre donné de requêtes.
 Lorsqu'un thread atteint la limite, il est entièrement redémarré,
 nettoyant toute la mémoire et l'état. Les autres threads continuent de servir les requêtes pendant le redémarrage.
 
-Si vous constatez que la mémoire augmente au fil du temps, la solution idéale est de signaler la fuite
-au mainteneur de l'extension ou de la bibliothèque responsable.
-Mais lorsque la solution dépend d'un tiers que vous ne contrôlez pas,
-`max_requests` offre une solution pragmatique et, espérons-le, temporaire pour la production :
+Si vous remarquez que la mémoire augmente avec le temps, le correctif idéal est de signaler la fuite
+au responsable de l'extension ou de la bibliothèque concernée.
+Mais lorsque le correctif dépend d'un tiers que vous ne contrôlez pas,
+`max_requests` offre une solution de contournement pragmatique et espérons-le temporaire pour la production :
 
 ```caddyfile
 {
@@ -291,24 +296,24 @@ Mais lorsque la solution dépend d'un tiers que vous ne contrôlez pas,
 
 ## Variables d'environnement
 
-Les variables d'environnement suivantes peuvent être utilisées pour insérer des directives Caddy dans le `Caddyfile` sans le modifier :
+Les variables d'environnement suivantes peuvent être utilisées pour injecter des directives Caddy dans le `Caddyfile` sans le modifier :
 
-- `SERVER_NAME` : change [les adresses sur lesquelles écouter](https://caddyserver.com/docs/caddyfile/concepts#addresses), les noms d'hôte fournis seront également utilisés pour le certificat TLS généré
-- `SERVER_ROOT` : change le répertoire racine du site, par défaut `public/`
+- `SERVER_NAME` : modifie [les adresses sur lesquelles écouter](https://caddyserver.com/docs/caddyfile/concepts#addresses), les noms d'hôtes fournis seront également utilisés pour le certificat TLS généré
+- `SERVER_ROOT` : modifie le répertoire racine du site, par défaut `public/`
 - `CADDY_GLOBAL_OPTIONS` : injecte [des options globales](https://caddyserver.com/docs/caddyfile/options)
-- `FRANKENPHP_CONFIG` : insère la configuration sous la directive `frankenphp`
+- `FRANKENPHP_CONFIG` : injecte la configuration sous la directive `frankenphp`
 
 Comme pour les SAPI FPM et CLI, les variables d'environnement sont exposées par défaut dans la superglobale `$_SERVER`.
 
-La valeur `S` de [la directive `variables_order` de PHP](https://www.php.net/manual/ini.core.php#ini.variables-order) est toujours équivalente à `ES`, que `E` soit défini ailleurs dans cette directive ou non.
+La valeur `S` de [la directive PHP `variables_order`](https://www.php.net/manual/ini.core.php#ini.variables-order) est toujours équivalente à `ES` indépendamment de l'emplacement de `E` ailleurs dans cette directive.
 
 ## Configuration PHP
 
 Pour charger [des fichiers de configuration PHP supplémentaires](https://www.php.net/manual/configuration.file.php#configuration.file.scan),
 la variable d'environnement `PHP_INI_SCAN_DIR` peut être utilisée.
-Lorsqu'elle est définie, PHP chargera tous les fichiers avec l'extension `.ini` présents dans les répertoires donnés.
+Lorsqu'elle est définie, PHP chargera tous les fichiers avec l'extension `.ini` présents dans les répertoires indiqués.
 
-Vous pouvez également modifier la configuration de PHP en utilisant la directive `php_ini` dans le fichier `Caddyfile` :
+Vous pouvez également modifier la configuration PHP en utilisant la directive `php_ini` dans le `Caddyfile` :
 
 ```caddyfile
 {
@@ -327,18 +332,19 @@ Vous pouvez également modifier la configuration de PHP en utilisant la directiv
 
 ### Désactiver HTTPS
 
-Par défaut, FrankenPHP activera automatiquement HTTPS pour tous les noms d'hôte, y compris `localhost`. Si vous souhaitez désactiver HTTPS (par exemple dans un environnement de développement), vous pouvez définir la variable d'environnement `SERVER_NAME` à `http://` ou `:80` :
+Par défaut, FrankenPHP activera automatiquement HTTPS pour tous les noms d'hôte, y compris `localhost`.
+Si vous souhaitez désactiver HTTPS (par exemple dans un environnement de développement), vous pouvez définir la variable d'environnement `SERVER_NAME` à `http://` ou `:80` :
 
-Alternativement, vous pouvez utiliser toutes les autres méthodes décrites dans la [documentation Caddy](https://caddyserver.com/docs/automatic-https#activation).
+Alternativement, vous pouvez utiliser toutes les autres méthodes décrites dans la [documentation de Caddy](https://caddyserver.com/docs/automatic-https#activation).
 
-Si vous souhaitez utiliser HTTPS avec l'adresse IP `127.0.0.1` au lieu du nom d'hôte `localhost`, veuillez lire la section [problèmes connus](known-issues.md#using-https127001-with-docker).
+Si vous souhaitez utiliser HTTPS avec l'adresse IP `127.0.0.1` au lieu du nom d'hôte `localhost`, veuillez lire la section sur [les problèmes connus](known-issues.md#using-https127001-with-docker).
 
 ### Full duplex (HTTP/1)
 
-Lors de l'utilisation de HTTP/1.x, il peut être souhaitable d'activer le mode full-duplex pour permettre l'écriture d'une réponse avant que le corps entier
-n'ait été lu (par exemple : [Mercure](mercure.md), WebSocket, Server-Sent Events, etc.).
+Lors de l'utilisation de HTTP/1.x, il peut être souhaitable d'activer le mode full-duplex pour permettre d'écrire une réponse avant que l'intégralité du corps
+n'ait été lue (par exemple : [Mercure](mercure.md), WebSocket, Server-Sent Events, etc.).
 
-Il s'agit d'une configuration facultative qui doit être ajoutée aux options globales dans le `Caddyfile` :
+Il s'agit d'une configuration optionnelle qui doit être ajoutée aux options globales dans le `Caddyfile` :
 
 ```caddyfile
 {
@@ -350,8 +356,8 @@ Il s'agit d'une configuration facultative qui doit être ajoutée aux options gl
 
 > [!CAUTION]
 >
-> L'activation de cette option peut entraîner un blocage (deadlock) des anciens clients HTTP/1.x qui ne supportent pas le full-duplex.
-> Cela peut aussi être configuré en utilisant la variable d'environnement `CADDY_GLOBAL_OPTIONS` :
+> L'activation de cette option peut provoquer un blocage (deadlock) des anciens clients HTTP/1.x qui ne prennent pas en charge le full-duplex.
+> Cela peut également être configuré en utilisant la configuration d'environnement `CADDY_GLOBAL_OPTIONS` :
 
 ```sh
 CADDY_GLOBAL_OPTIONS="servers {
@@ -359,9 +365,9 @@ CADDY_GLOBAL_OPTIONS="servers {
 }"
 ```
 
-Vous trouverez plus d'informations sur ce paramètre dans la [documentation Caddy](https://caddyserver.com/docs/caddyfile/options#enable-full-duplex).
+Vous trouverez plus d'informations sur ce paramètre dans la [documentation de Caddy](https://caddyserver.com/docs/caddyfile/options#enable-full-duplex).
 
-### Limite de taille du corps de requête
+### Limite de taille du corps de la requête
 
 Pour limiter la taille des corps de requête, utilisez la directive [`request_body`](https://caddyserver.com/docs/caddyfile/directives/request_body) :
 
@@ -371,7 +377,9 @@ request_body {
 }
 ```
 
-Les requêtes avec un corps plus volumineux reçoivent une réponse `413 Request Entity Too Large`. Si PHP lit le corps avant le démarrage du script (requêtes `POST` avec un `Content-Type`, comme les formulaires et les téléchargements de fichiers), le script ne s'exécute pas. Si le script lit le corps lui-même, via `php://input` ou `request_parse_body()`, la lecture lève une `FrankenPHP\RequestBodyTooLargeException` une fois la limite atteinte, de sorte qu'un corps tronqué n'est jamais confondu avec un corps complet.
+Les requêtes avec un corps plus volumineux reçoivent une réponse `413 Request Entity Too Large`.
+Si PHP lit le corps avant le démarrage du script (requêtes `POST` avec un `Content-Type`, tels que les formulaires et les envois de fichiers), le script ne s'exécute pas.
+Si le script lit le corps lui-même, via `php://input` ou `request_parse_body()`, la lecture lève une exception `FrankenPHP\RequestBodyTooLargeException` dès que la limite est atteinte, de sorte qu'un corps tronqué n'est jamais confondu avec un corps complet.
 
 ## Activer le mode debug
 
@@ -384,19 +392,19 @@ docker run -v $PWD:/app/public \
     dunglas/frankenphp
 ```
 
-## Autocomplétion shell
+## Autocomplétion pour le shell
 
-FrankenPHP fournit un support d'autocomplétion intégré pour Bash, Zsh, Fish et PowerShell. Cela permet l'autocomplétion de toutes les commandes (y compris les commandes personnalisées comme `php-server`, `php-cli` et `extension-init`) ainsi que leurs options.
+FrankenPHP intègre un support natif d'autocomplétion pour Bash, Zsh, Fish et PowerShell. Cela permet l'autocomplétion pour toutes les commandes (y compris les commandes personnalisées comme `php-server`, `php-cli` et `extension-init`) et leurs options.
 
 ### Bash
 
-Pour charger l'autocomplétion dans votre session shell actuelle :
+Pour charger les complétions dans votre session shell actuelle :
 
 ```console
 source <(frankenphp completion bash)
 ```
 
-Pour charger l'autocomplétion à chaque nouvelle session, exécutez :
+Pour charger les complétions à chaque nouvelle session, exécutez :
 
 **Linux :**
 
@@ -412,13 +420,13 @@ frankenphp completion bash > $(brew --prefix)/share/bash-completion/completions/
 
 ### Zsh
 
-Si l'autocomplétion shell n'est pas déjà activée dans votre environnement, vous devrez l'activer. Vous pouvez exécuter la commande suivante une fois :
+Si l'autocomplétion du shell n'est pas déjà activée dans votre environnement, vous devez l'activer. Vous pouvez exécuter ceci une seule fois :
 
 ```console
 echo "autoload -U compinit; compinit" >> ~/.zshrc
 ```
 
-Pour charger l'autocomplétion à chaque session, exécutez une fois :
+Pour charger les complétions pour chaque session, exécutez une seule fois :
 
 ```console
 frankenphp completion zsh > "${fpath[1]}/_frankenphp"
@@ -428,13 +436,13 @@ Vous devrez démarrer un nouveau shell pour que cette configuration prenne effet
 
 ### Fish
 
-Pour charger l'autocomplétion dans votre session shell actuelle :
+Pour charger les complétions dans votre session shell actuelle :
 
 ```console
 frankenphp completion fish | source
 ```
 
-Pour charger l'autocomplétion à chaque nouvelle session, exécutez une fois :
+Pour charger les complétions à chaque nouvelle session, exécutez une seule fois :
 
 ```console
 frankenphp completion fish > ~/.config/fish/completions/frankenphp.fish
@@ -442,13 +450,13 @@ frankenphp completion fish > ~/.config/fish/completions/frankenphp.fish
 
 ### PowerShell
 
-Pour charger l'autocomplétion dans votre session shell actuelle :
+Pour charger les complétions dans votre session shell actuelle :
 
 ```powershell
 frankenphp completion powershell | Out-String | Invoke-Expression
 ```
 
-Pour charger l'autocomplétion à chaque nouvelle session, exécutez une fois :
+Pour charger les complétions à chaque nouvelle session, exécutez une seule fois :
 
 ```powershell
 frankenphp completion powershell | Out-File -FilePath (Join-Path (Split-Path $PROFILE) "frankenphp.ps1")
