@@ -191,6 +191,9 @@ php_server [<matcher>] {
 	name <name> # Sets the name for this server, used to attribute workers, metrics and logs. Default: the first host matcher of the enclosing route, or the first listener address.
 	env <key> <value> # Sets an extra environment variable to the given value. Can be specified more than once for multiple environment variables.
 	file_server off # Disables the built-in file_server directive.
+	file_server { # Configures the built-in file_server directive. Accepts all file_server options except root, e.g. `precompressed zstd br gzip`.
+		<options...>
+	}
 	request_body_timeout <duration> # Sets an idle timeout on request body reads: a stalled (slow POST) client is cut off while a steady upload of any size succeeds. Default: 60s. Set to 0 to disable.
 	worker { # Creates a worker specific to this server. Can be specified more than once for multiple workers.
 		file <path> # Sets the path to the worker script, can be relative to the php_server root
@@ -262,17 +265,15 @@ The following example will always serve a file in the public directory if presen
 and otherwise forward the request to the worker matching the path pattern.
 
 ```caddyfile
-{
-	frankenphp {
-		php_server {
-			worker {
-				file /path/to/worker.php # file can be outside of public path
-				match /api/* # all requests starting with /api/ will be handled by this worker
-			}
-		}
+php_server {
+	worker {
+		file /path/to/worker.php # file can be outside of public path
+		match /api/* # all requests starting with /api/ will be handled by this worker
 	}
 }
 ```
+
+When `match` routes a request to a worker, `PATH_INFO` and `DOCUMENT_URI` are always empty. `SCRIPT_NAME` and `PHP_SELF` name the worker script when it is inside the document root, and are empty otherwise.
 
 ## Restarting threads after a number of requests (experimental)
 

@@ -647,6 +647,24 @@ func testLog_error_log(t *testing.T, opts *testOptions) {
 	}, opts)
 }
 
+func TestLog_php_error_module(t *testing.T) { testLog_php_error(t, &testOptions{}) }
+func TestLog_php_error_worker(t *testing.T) {
+	testLog_php_error(t, &testOptions{workerScript: "log-php_error.php"})
+}
+func testLog_php_error(t *testing.T, opts *testOptions) {
+	var buf fmt.Stringer
+	opts.phpIni = map[string]string{"log_errors": "1", "display_errors": "0"}
+	opts.logger, buf = newTestLogger(t)
+
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, i int) {
+		req := httptest.NewRequest("GET", fmt.Sprintf("http://example.com/log-php_error.php?i=%d", i), nil)
+		w := httptest.NewRecorder()
+		handler(w, req)
+
+		assert.Contains(t, buf.String(), fmt.Sprintf(`level=WARN msg="PHP Warning:  request %d in `, i))
+	}, opts)
+}
+
 func TestLog_frankenphp_log_module(t *testing.T) { testLog_frankenphp_log(t, &testOptions{}) }
 func TestLog_frankenphp_log_worker(t *testing.T) {
 	testLog_frankenphp_log(t, &testOptions{workerScript: "log-frankenphp_log.php"})
@@ -900,6 +918,7 @@ func testRequestHeaders(t *testing.T, opts *testOptions) {
 
 		assert.Contains(t, body, "[Content-Type] => text/plain")
 		assert.Contains(t, body, fmt.Sprintf("[Frankenphp-I] => %d", i))
+		assert.Contains(t, body, "[Host] => example.com")
 	}, opts)
 }
 
@@ -965,6 +984,21 @@ func TestEnvIsResetInNonWorkerMode(t *testing.T) {
 
 		assert.Equal(t, "test=", getResult, "putenv should be reset across requests")
 	}, &testOptions{})
+}
+
+func TestGetenvWithJIT(t *testing.T) {
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		if body, _ := testGet("http://example.com/ini.php?key=opcache.jit", handler, t); body == "opcache.jit:" {
+			t.Skip("OPcache is not loaded")
+		}
+
+		body, _ := testGet("http://example.com/env/getenv-jit.php", handler, t)
+		assert.Equal(t, "secret", body)
+	}, &testOptions{phpIni: map[string]string{
+		"opcache.enable":          "1",
+		"opcache.jit":             "function",
+		"opcache.jit_buffer_size": "16M",
+	}})
 }
 
 // putenv() must stay inside the thread-local sandbox and never mutate the

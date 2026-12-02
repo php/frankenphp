@@ -6,11 +6,13 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/dunglas/frankenphp/internal/memory"
 	"github.com/dunglas/frankenphp/internal/state"
 	"github.com/stretchr/testify/assert"
 )
@@ -386,6 +388,21 @@ func testThreadCalculationError(t *testing.T, o *opt) {
 
 	_, err := calculateMaxThreads(o)
 	assert.Error(t, err, "configuration must error")
+}
+
+// in a container, the memory limit of Go, which Caddy derives from the cgroup, caps the memory of the host
+func TestAutomaticMaxThreadsHonorsTheGoMemoryLimit(t *testing.T) {
+	if total := memory.TotalSysMemory(); total != 0 && total < 640<<20 {
+		t.Skip("the system memory is lower than the limit")
+	}
+	t.Setenv("GOMEMLIMIT", "640MiB")
+	previous := debug.SetMemoryLimit(640 << 20)
+	t.Cleanup(func() { debug.SetMemoryLimit(previous) })
+
+	assert.NoError(t, Init(WithNumThreads(2), WithMaxThreads(-1), WithPhpIni(map[string]string{"memory_limit": "64M"})))
+	defer Shutdown()
+
+	assert.Equal(t, 10, mainThread.maxThreads, "640 MB for threads of 64 MB")
 }
 
 func TestContextAndLoggerMustNotBeNil(t *testing.T) {

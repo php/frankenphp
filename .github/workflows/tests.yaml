@@ -24,7 +24,6 @@ jobs:
   tests-linux:
     name: Tests (Linux, PHP ${{ matrix.php-versions }})
     runs-on: ubuntu-latest
-    continue-on-error: ${{ matrix.experimental || false }}
     strategy:
       fail-fast: false
       matrix:
@@ -34,7 +33,6 @@ jobs:
           - php-versions: "8.4"
           - php-versions: "8.5"
           - php-versions: "8.6"
-            experimental: true
     env:
       GOMAXPROCS: 10
       LIBRARY_PATH: ${{ github.workspace }}/watcher/target/lib
@@ -61,6 +59,8 @@ jobs:
       - name: Install gotestsum
         run: go install gotest.tools/gotestsum@latest
       - name: Run library tests
+        env:
+          FRANKENPHP_TEST_PID_NAMESPACE_WITH_SUDO: "1"
         run: gotestsum -- -race ./...
       - name: Run Caddy module tests
         working-directory: caddy/
@@ -80,20 +80,20 @@ jobs:
         run: ./tests/shutdown_test.sh
       - name: Lint Go code
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        if: matrix.php-versions == '8.5'
+        if: matrix.php-versions == '8.6'
         with:
           version: latest
       - name: Lint Caddy module Go code
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        if: matrix.php-versions == '8.5'
+        if: matrix.php-versions == '8.6'
         with:
           version: latest
           working-directory: caddy/
       - name: Ensure go.mod is tidy
-        if: matrix.php-versions == '8.5'
+        if: matrix.php-versions == '8.6'
         run: go mod tidy -diff
       - name: Ensure caddy/go.mod is tidy
-        if: matrix.php-versions == '8.5'
+        if: matrix.php-versions == '8.6'
         run: go mod tidy -diff
         working-directory: caddy/
   integration-tests:
@@ -102,7 +102,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php-versions: ["8.3", "8.4", "8.5"]
+        php-versions: ["8.3", "8.4", "8.5", "8.6"]
     env:
       XCADDY_GO_BUILD_FLAGS: "-tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim"
     steps:
@@ -133,7 +133,7 @@ jobs:
         working-directory: internal/extgen/
         run: gotestsum -- -tags integration -timeout 30m
   tests-mac:
-    name: Tests (macOS, PHP 8.5)
+    name: Tests (macOS, PHP 8.6)
     runs-on: macos-latest
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1

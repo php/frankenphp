@@ -68,13 +68,14 @@ get_existing_version() {
 # another Git reference (and thus replaces itself on disk) while running, and bash
 # reads script files lazily.
 main() {
-	local PHP_82_LATEST PHP_83_LATEST PHP_84_LATEST PHP_85_LATEST PHP_VERSION
+	local PHP_82_LATEST PHP_83_LATEST PHP_84_LATEST PHP_85_LATEST PHP_86_LATEST PHP_VERSION
 	PHP_82_LATEST="$(get_php_version 8.2)"
 	PHP_83_LATEST="$(get_php_version 8.3)"
 	PHP_84_LATEST="$(get_php_version 8.4)"
 	PHP_85_LATEST="$(get_php_version 8.5)"
+	PHP_86_LATEST="$(get_php_version 8.6)"
 
-	PHP_VERSION="${PHP_82_LATEST},${PHP_83_LATEST},${PHP_84_LATEST},${PHP_85_LATEST}"
+	PHP_VERSION="${PHP_82_LATEST},${PHP_83_LATEST},${PHP_84_LATEST},${PHP_85_LATEST},${PHP_86_LATEST}"
 	write_output "php_version=${PHP_VERSION}"
 
 	local FRANKENPHP_LATEST_TAG=""
@@ -94,7 +95,7 @@ main() {
 	METADATA="$(PHP_VERSION="${PHP_VERSION}" docker buildx bake --print | jq -c)"
 
 	# Collect the base images (docker-image:// contexts) of each variant. The variant key
-	# is derived from the php-base ref (e.g. "php:8.4.23-zts-trixie" -> "8.4.23-trixie") and
+	# is derived from the php-base ref minus its zts/cli variant (e.g. "php:8.4.23-zts-trixie" -> "8.4.23-trixie") and
 	# matches the "${php-version}-${os}" keys expected by docker-bake.hcl for BASE_FINGERPRINTS.
 	declare -A VARIANT_IMAGES=() VARIANT_NAMES=() VARIANT_PLATFORMS=() DIGEST_CACHE=() VARIANT_FINGERPRINTS=()
 	local target php_base images platforms image variant_key variant_name
@@ -102,6 +103,7 @@ main() {
 		[[ -z "${php_base}" ]] && continue
 		variant_key="${php_base#php:}"
 		variant_key="${variant_key/-zts/}"
+		variant_key="${variant_key/-cli/}"
 		variant_name="${target#builder-}"
 		variant_name="${variant_name#runner-}"
 		VARIANT_IMAGES["${variant_key}"]="${images}"
