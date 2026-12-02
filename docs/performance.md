@@ -29,7 +29,10 @@ To change the number of workers, use the `num` option of the `worker` section of
 While it's always better to know exactly what your traffic will look like, real-life applications tend to be more
 unpredictable. The `max_threads` [configuration](config.md#caddyfile-config) allows FrankenPHP to automatically spawn additional threads at runtime up to the specified limit.
 `max_threads` can help you figure out how many threads you need to handle your traffic and can make the server more resilient to latency spikes.
-If set to `auto`, the limit will be estimated based on the `memory_limit` in your `php.ini`. If not able to do so,
+If set to `auto`, the limit will be estimated by dividing the memory available by the `memory_limit` in your `php.ini`.
+The memory available is the system's, capped by the memory limit of the Go runtime: `frankenphp run` and `frankenphp php-server`
+set it to 90% of the memory limit of the container, or of the system memory without one (`AUTOMEMLIMIT` changes this ratio),
+and `GOMEMLIMIT` sets it explicitly. If not able to do so, for instance outside of Linux without `GOMEMLIMIT`,
 `auto` will instead default to twice the threads started at boot. Keep in mind that `auto` might strongly underestimate the number of threads needed.
 `max_threads` is similar to PHP-FPM's [pm.max_children](https://www.php.net/manual/install.fpm.configuration.php#pm.max-children). The main difference is that FrankenPHP uses threads instead of
 processes and automatically delegates them across different worker scripts and 'classic mode' as needed.
