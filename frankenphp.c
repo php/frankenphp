@@ -1930,6 +1930,7 @@ static void *php_thread(void *arg) {
 #ifdef PHP_WIN32
   ZEND_TSRMLS_CACHE_UPDATE();
 #endif
+  zend_update_current_locale();
   frankenphp_init_date_globals();
 #endif
 
