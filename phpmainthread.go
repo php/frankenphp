@@ -283,8 +283,7 @@ func (mainThread *phpMainThread) setAutomaticMaxThreads() {
 		mainThread.maxThreads = mainThread.numThreads * 2
 		return
 	}
-	maxAllowedThreads := availableMemory / uint64(perThreadMemoryLimit)
-	mainThread.maxThreads = int(maxAllowedThreads)
+	mainThread.maxThreads = max(int(availableMemory/uint64(perThreadMemoryLimit)), mainThread.numThreads)
 
 	if globalLogger.Enabled(globalCtx, slog.LevelDebug) {
 		globalLogger.LogAttrs(globalCtx, slog.LevelDebug, "Automatic thread limit", slog.Int("perThreadMemoryLimitMB", int(perThreadMemoryLimit/1024/1024)), slog.Int("availableMemoryMB", int(availableMemory/1024/1024)), slog.Int("maxThreads", mainThread.maxThreads))
