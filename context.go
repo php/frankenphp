@@ -100,13 +100,23 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 	}
 
 	// assign a worker directly if it has a request matcher
+	matched := false
 	if fc.worker == nil {
 		for _, w := range s.workersWithRequestMatcher {
 			if w.matchRequest(request) {
 				fc.worker = w
+				matched = true
+
 				break
 			}
 		}
+	}
+
+	// if no originalRequest was passed, use the URI from the actual request
+	// when using Caddy's http module, the original unchanged uri will be used here
+	// request.URL is often already rewritten to match a PHP script path
+	if fc.requestURI == "" {
+		fc.requestURI = fc.request.URL.RequestURI()
 	}
 
 	if fc.documentRoot == "" {
@@ -120,11 +130,15 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 		}
 	}
 
-	// if no originalRequest was passed, use the URI from the actual request
-	// when using Caddy's http module, the original unchanged uri will be used here
-	// request.URL is often already rewritten to match a PHP script path
-	if fc.requestURI == "" {
-		fc.requestURI = fc.request.URL.RequestURI()
+	if matched {
+		fc.scriptFilename = fc.worker.fileName
+
+		// frameworks derive their base URL from SCRIPT_NAME, so keep it for a worker inside the document root
+		if rest, ok := strings.CutPrefix(fc.worker.fileName, fc.documentRoot); ok && rest != "" && rest[0] == filepath.Separator {
+			fc.scriptName = filepath.ToSlash(rest)
+		}
+
+		return fc, nil
 	}
 
 	if err := splitCgiPath(fc); err != nil {

@@ -265,17 +265,15 @@ The following example will always serve a file in the public directory if presen
 and otherwise forward the request to the worker matching the path pattern.
 
 ```caddyfile
-{
-	frankenphp {
-		php_server {
-			worker {
-				file /path/to/worker.php # file can be outside of public path
-				match /api/* # all requests starting with /api/ will be handled by this worker
-			}
-		}
+php_server {
+	worker {
+		file /path/to/worker.php # file can be outside of public path
+		match /api/* # all requests starting with /api/ will be handled by this worker
 	}
 }
 ```
+
+When `match` routes a request to a worker, `PATH_INFO` and `DOCUMENT_URI` are always empty. `SCRIPT_NAME` and `PHP_SELF` name the worker script when it is inside the document root, and are empty otherwise.
 
 ## Restarting threads after a number of requests (experimental)
 
