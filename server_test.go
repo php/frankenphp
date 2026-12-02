@@ -145,11 +145,15 @@ func TestServer(t *testing.T) {
 	})
 
 	t.Run("request_matcher_clears_script_vars", func(t *testing.T) {
-		server, _ := frankenphp.NewServer(testDataDir)
+		// worker filenames are resolved, so a symlinked checkout path would leave SCRIPT_NAME empty
+		root, err := filepath.EvalSymlinks(testDataDir)
+		require.NoError(t, err)
+
+		server, _ := frankenphp.NewServer(root)
 		initServers(
 			t,
 			frankenphp.WithServer(server),
-			frankenphp.WithWorkers("match", testDataDir+"server-globals.php", 1,
+			frankenphp.WithWorkers("match", filepath.Join(root, "server-globals.php"), 1,
 				frankenphp.WithWorkerServerScope(server),
 				frankenphp.WithWorkerMatcher(func(r *http.Request) bool {
 					return strings.HasPrefix(r.URL.Path, "/match/")
@@ -168,7 +172,7 @@ func TestServer(t *testing.T) {
 		assert.Contains(t, matched, "PHP_SELF: /server-globals.php\n")
 		assert.Contains(t, matched, "PATH_INFO:\n")
 		assert.Contains(t, matched, "DOCUMENT_URI:\n")
-		assert.Contains(t, matched, "SCRIPT_FILENAME: "+filepath.Join(testDataDir, "server-globals.php")+"\n")
+		assert.Contains(t, matched, "SCRIPT_FILENAME: "+filepath.Join(root, "server-globals.php")+"\n")
 		assert.Contains(t, matched, "REQUEST_URI: /match/server-globals.php/extra\n")
 	})
 
