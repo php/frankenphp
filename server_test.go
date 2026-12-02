@@ -162,10 +162,10 @@ func TestServer(t *testing.T) {
 		assert.Contains(t, unmatched, "SCRIPT_NAME: /server-globals.php\n")
 		assert.Contains(t, unmatched, "PATH_INFO: /extra\n")
 
-		// the matched worker bypasses path splitting, so the script name variables must be empty
+		// the matched worker bypasses path splitting: SCRIPT_NAME names the worker, PATH_INFO stays empty
 		matched := serverGet(t, server, "http://example.com/match/server-globals.php/extra")
-		assert.Contains(t, matched, "SCRIPT_NAME:\n")
-		assert.Contains(t, matched, "PHP_SELF:\n")
+		assert.Contains(t, matched, "SCRIPT_NAME: /server-globals.php\n")
+		assert.Contains(t, matched, "PHP_SELF: /server-globals.php\n")
 		assert.Contains(t, matched, "PATH_INFO:\n")
 		assert.Contains(t, matched, "DOCUMENT_URI:\n")
 		assert.Contains(t, matched, "SCRIPT_FILENAME: "+filepath.Join(testDataDir, "server-globals.php")+"\n")

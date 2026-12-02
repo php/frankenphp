@@ -120,6 +120,11 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 				fc.worker = w
 				fc.scriptFilename = w.fileName
 
+				// frameworks derive their base URL from SCRIPT_NAME, so keep it for a worker inside the document root
+				if rest, ok := strings.CutPrefix(w.fileName, fc.documentRoot); ok && rest != "" && rest[0] == filepath.Separator {
+					fc.scriptName = filepath.ToSlash(rest)
+				}
+
 				return fc, nil
 			}
 		}
