@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/KimMachineGun/automemlimit/memlimit"
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig"
 	caddycmd "github.com/caddyserver/caddy/v2/cmd"
@@ -19,6 +20,7 @@ import (
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp/rewrite"
 	"github.com/caddyserver/certmagic"
 	"github.com/dunglas/frankenphp"
+	"go.uber.org/zap/exp/zapslog"
 
 	"github.com/spf13/cobra"
 )
@@ -61,6 +63,7 @@ For more advanced use cases, see https://github.com/php/frankenphp/blob/main/doc
 // cmdPHPServer is freely inspired from the file-server command of the Caddy server (Apache License 2.0, Matthew Holt and The Caddy Authors)
 func cmdPHPServer(fs caddycmd.Flags) (int, error) {
 	caddy.TrapSignals()
+	setMemoryLimit()
 
 	domain := fs.String("domain")
 	root := fs.String("root")
@@ -325,4 +328,13 @@ func cmdPHPServer(fs caddycmd.Flags) (int, error) {
 	log.Printf("Caddy serving PHP app on %s", listen)
 
 	select {}
+}
+
+// setMemoryLimit mirrors what "caddy run" does, as max_threads auto is sized from this limit.
+func setMemoryLimit() {
+	_, _ = memlimit.Set(
+		// the stacktrace level is above all levels so that errors don't dump traces, as in Caddy
+		memlimit.WithLogger(slog.New(zapslog.NewHandler(caddy.Log().Core(), zapslog.WithName("memlimit"), zapslog.AddStacktraceAt(slog.Level(127))))),
+		memlimit.WithProvider(memlimit.ApplyFallback(memlimit.FromCgroup, memlimit.FromSystem)),
+	)
 }
