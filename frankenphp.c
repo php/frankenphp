@@ -925,9 +925,9 @@ PHP_FUNCTION(frankenphp_getenv) {
 
   zval *env_val = frankenphp_lookup_env(ZSTR_VAL(name), ZSTR_LEN(name));
   if (env_val && Z_TYPE_P(env_val) == IS_STRING) {
-    zend_string *str = Z_STR_P(env_val);
-    zend_string_addref(str);
-    RETVAL_STR(str);
+    /* the optimizer types getenv() as returning a fresh string, which JIT
+     * code frees without checking the refcount */
+    RETVAL_STR(zend_string_dup(Z_STR_P(env_val), 0));
   } else {
     RETVAL_FALSE;
   }

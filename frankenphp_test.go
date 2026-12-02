@@ -986,6 +986,21 @@ func TestEnvIsResetInNonWorkerMode(t *testing.T) {
 	}, &testOptions{})
 }
 
+func TestGetenvWithJIT(t *testing.T) {
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		if body, _ := testGet("http://example.com/ini.php?key=opcache.jit", handler, t); body == "opcache.jit:" {
+			t.Skip("OPcache is not loaded")
+		}
+
+		body, _ := testGet("http://example.com/env/getenv-jit.php", handler, t)
+		assert.Equal(t, "secret", body)
+	}, &testOptions{phpIni: map[string]string{
+		"opcache.enable":          "1",
+		"opcache.jit":             "function",
+		"opcache.jit_buffer_size": "16M",
+	}})
+}
+
 // putenv() must stay inside the thread-local sandbox and never mutate the
 // process-global OS environment, so a secret set by application code cannot leak
 // to the Go/Caddy side or to child processes (proc_open, exec, ...).
