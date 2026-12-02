@@ -37,6 +37,8 @@ download-options:
     - "ext-msgpack:master:https://github.com/msgpack/msgpack-php.git"
     - "ext-redis:develop:https://github.com/phpredis/phpredis.git"
     - "ext-xlswriter:master:https://github.com/viest/php-ext-xlswriter.git"
+    # static-php-cli builds libaom from main, which does not always compile
+    - "libaom:v3.15.3:https://aomedia.googlesource.com/aom"
   # build-static.sh points this at the working tree it runs from
   custom-local: []
 
