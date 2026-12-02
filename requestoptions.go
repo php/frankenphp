@@ -35,6 +35,11 @@ var (
 // directive will set $_SERVER['DOCUMENT_ROOT'] to the real directory path.
 func WithRequestDocumentRoot(documentRoot string, resolveSymlink bool) RequestOption {
 	return func(o *frankenPHPContext) (err error) {
+		// PHP reads SCRIPT_FILENAME as a C string: a NUL byte from a placeholder root would cut off the script name
+		if strings.IndexByte(documentRoot, 0) != -1 {
+			return ErrInvalidRequestPath
+		}
+
 		v, ok := documentRootCache.Load(documentRoot)
 		if !ok {
 			// make sure file root is absolute

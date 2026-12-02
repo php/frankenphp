@@ -91,6 +91,10 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 
 	for _, o := range opts {
 		if err := o(fc); err != nil {
+			if _, rejected := errors.AsType[ErrRejected](err); rejected {
+				fc.reject(err)
+			}
+
 			return nil, err
 		}
 	}
