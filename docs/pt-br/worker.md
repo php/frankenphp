@@ -201,10 +201,9 @@ frankenphp {
 
 ### Número de threads
 
-Quando o modo worker está habilitado, um thread adicional é necessário para lidar com as requisições recebidas,
-portanto, o valor padrão de `num_threads` é `1 + 2x(número de CPUs disponíveis)`.
+As threads de worker vêm além de `num_threads`, que conta as threads restantes para as requisições que nenhum worker atende, e `max_threads` limita todo o processo, incluindo os workers.
 
-Assim, nesse modo, se `num_threads` e `num` forem definidos explicitamente, `num_threads` deve ser estritamente maior que `num`.
+Quando não definido, `num_threads` assume por padrão o que sobra de 2x o número de CPUs disponíveis assim que os workers têm suas threads, pelo menos uma: um worker com o `num` padrão deixa uma thread para as outras requisições.
 
 ## Comportamento das superglobais
 
@@ -231,19 +230,23 @@ $handler = static function () use ($workerServer) {
 
 A maioria das superglobais (`$_GET`, `$_POST`, `$_COOKIE`, `$_FILES`, `$_SERVER`, `$_REQUEST`) são automaticamente redefinidas entre as requisições.
 No entanto, **`$_ENV` atualmente não é redefinida entre as requisições**.
-Isso significa que quaisquer modificações feitas em `$_ENV` durante uma requisição persistirão e serão visíveis para requisições subsequentes manipuladas pelo mesmo thread de worker.
+Isso significa que quaisquer modificações feitas em `$_ENV` durante uma requisição persistirão e serão visíveis para requisições subsequentes manipuladas pela mesma thread de worker.
 Evite armazenar dados específicos da requisição ou sensíveis em `$_ENV`.
 
 ## Persistência de estado
 
-Como o modo worker mantém o processo PHP ativo entre as requisições, o seguinte estado persiste entre as requisições:
+Como o modo worker mantém o processo PHP ativo entre as requisições, o FrankenPHP redefine apenas o estado vinculado à requisição HTTP que está sendo tratada: superglobais (exceto `$_ENV`), o corpo da requisição, cabeçalhos e saída da resposta, e a sessão.
+Todo o resto é compartilhado entre as requisições tratadas pela mesma thread, como em um script CLI de longa duração, incluindo:
 
 - **Variáveis estáticas**: Variáveis declaradas com `static` dentro de funções ou métodos retêm seus valores entre as requisições.
 - **Propriedades estáticas de classe**: Propriedades estáticas em classes persistem entre as requisições.
 - **Variáveis globais**: Variáveis no escopo global do script de worker persistem entre as requisições.
 - **Caches em memória**: Quaisquer dados armazenados em memória (arrays, objetos) fora do manipulador de requisições persistem.
 - **Configurações do motor de tempo de execução**: Alterações feitas com `ini_set()`, `stream_context_set_default()`, `date_default_timezone_set()`, `chdir()`, `stream_wrapper_register()`, `set_error_handler()` ou `set_exception_handler()` permanecem em vigor para requisições posteriores. Nunca armazene valores específicos da requisição ou do usuário ali, como credenciais no contexto de fluxo padrão: passe um contexto explícito para cada chamada.
-- **Configurações de processo**: `umask()` e `setlocale()` mudam todo o processo FrankenPHP, não apenas o thread atual. O modo worker não os restaura entre as requisições, e em qualquer modo eles também afetam requisições em execução ao mesmo tempo. Defina-os uma vez na inicialização, ou chame `chmod()` em arquivos criados em vez de mudar o umask.
+- **Estado do motor e de extensões**: `error_get_last()`, `libxml_get_errors()` e `libxml_get_last_error()` retornam os erros deixados por uma requisição anterior. `http_get_last_response_headers()` retorna os cabeçalhos de resposta da última chamada HTTP feita na thread, mesmo por uma requisição anterior. `strtok()` continua a string que uma requisição anterior lhe deu. `mt_rand()`, `rand()`, `shuffle()`, `str_shuffle()` e `array_rand()` compartilham um gerador, semeado em seu primeiro uso ou por `mt_srand()` ou `srand()` e não resemeado entre as requisições: requisições posteriores continuam sua sequência. `lcg_value()` também usa um gerador semeado uma vez por thread, que o código PHP não pode resementar. Os erros, cabeçalhos e strings podem conter dados de outro cliente, e os valores aleatórios que um cliente vê podem permitir que ele preveja aqueles gerados posteriormente para outros clientes na mesma thread: reinicie-os conforme mostrado abaixo.
+- **Objetos em ciclos de referência**: O coletor de lixo os destrói quando o PHP o aciona, possivelmente enquanto uma requisição posterior está sendo tratada, para que seus destrutores sejam executados nessa requisição e sua saída vá para o seu cliente. Chame `gc_collect_cycles()` após o retorno de `frankenphp_handle_request()`, como no exemplo acima.
+- **Funções de encerramento (shutdown functions)**: Callbacks registrados com `register_shutdown_function()` são executados quando o script do worker para, não no final da requisição que os registrou, e permanecem na memória até lá. Se uma requisição parar o script (`exit()`, um erro fatal, um timeout), eles são executados dentro dessa requisição e sua saída e cabeçalhos vão para o seu cliente. Registre-os uma vez, fora do manipulador, e execute o trabalho por requisição no final do manipulador ou após o retorno de `frankenphp_handle_request()`.
+- **Configurações de todo o processo**: `umask()` e `setlocale()` alteram todo o processo FrankenPHP, não apenas a thread atual. O modo worker não os restaura entre as requisições e, em qualquer modo, eles também afetam requisições executadas ao mesmo tempo. Defina-os uma vez na inicialização ou chame `chmod()` em arquivos criados em vez de alterar o umask.
 
 Isso é intencional e é o que torna o modo worker rápido. No entanto, exige atenção para evitar efeitos colaterais indesejados:
 
@@ -264,4 +267,24 @@ while (\frankenphp_handle_request($handler)) {
 ```
 
 Ao escrever scripts de worker, certifique-se de redefinir qualquer estado específico da requisição entre as requisições.
+O PHP fornece funções para redefinir o estado do motor e das extensões listadas acima:
+
+```php
+<?php
+$handler = static function () {
+    // ...
+};
+
+while (\frankenphp_handle_request($handler)) {
+    error_clear_last();
+    libxml_clear_errors(); // requer a extensão libxml
+    http_clear_last_response_headers(); // PHP 8.4+
+    mt_srand(); // resemeia aleatoriamente, como fora do modo worker
+}
+```
+
+Passe a string a ser tokenizada na primeira chamada para `strtok()` de cada requisição, em vez de depender de uma chamada anterior.
+Prefira uma instância `Random\Randomizer` com seu próprio motor em vez de semear o gerador global.
+Gere valores sensíveis à segurança, como tokens e senhas, com `random_int()`, `random_bytes()` ou `Random\Randomizer` (seu motor padrão é criptograficamente seguro), nunca com `mt_rand()`, `rand()` ou `lcg_value()`.
+
 Frameworks como [Symfony](symfony.md) e [Laravel Octane](laravel.md) cuidam de redefinir a maior parte do estado para você, mas você ainda pode precisar redefinir seus próprios serviços. Com o Symfony, os serviços que mantêm o estado específico da requisição devem implementar [`Symfony\Contracts\Service\ResetInterface`](https://github.com/symfony/contracts/blob/main/Service/ResetInterface.php) para que sejam redefinidos pelo kernel entre as requisições.
