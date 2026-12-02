@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dunglas/frankenphp/internal/memory"
 	"github.com/dunglas/frankenphp/internal/state"
 	"github.com/stretchr/testify/assert"
 )
@@ -389,9 +390,12 @@ func testThreadCalculationError(t *testing.T, o *opt) {
 	assert.Error(t, err, "configuration must error")
 }
 
-// in a container, the memory of the host is not the memory FrankenPHP may use:
-// the memory limit of Go, which Caddy derives from the cgroup, caps it
+// in a container, the memory limit of Go, which Caddy derives from the cgroup, caps the memory of the host
 func TestAutomaticMaxThreadsHonorsTheGoMemoryLimit(t *testing.T) {
+	if total := memory.TotalSysMemory(); total != 0 && total < 640<<20 {
+		t.Skip("the system memory is lower than the limit")
+	}
+	t.Setenv("GOMEMLIMIT", "640MiB")
 	previous := debug.SetMemoryLimit(640 << 20)
 	t.Cleanup(func() { debug.SetMemoryLimit(previous) })
 

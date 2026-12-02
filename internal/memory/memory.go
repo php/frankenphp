@@ -2,18 +2,16 @@ package memory
 
 import (
 	"math"
+	"os"
 	"runtime/debug"
 )
 
-// Available returns the memory the process may use, 0 if it cannot be
-// determined: the total system memory, or the memory limit of the Go runtime
-// when it is lower. In a container, the system memory is that of the host,
-// while the limit comes from the container: Caddy derives it from the cgroup,
-// GOMEMLIMIT sets it explicitly.
+// Available returns the system memory capped by the Go memory limit, which Caddy derives from the container, or 0 if unknown.
 func Available() uint64 {
 	total := TotalSysMemory()
 	limit := debug.SetMemoryLimit(-1)
-	if limit <= 0 || limit == math.MaxInt64 {
+	// without the system memory, only an explicit GOMEMLIMIT is meaningful: Caddy's own is a fraction of the RAM
+	if limit <= 0 || limit == math.MaxInt64 || (total == 0 && os.Getenv("GOMEMLIMIT") == "") {
 		return total
 	}
 	if total == 0 || uint64(limit) < total {

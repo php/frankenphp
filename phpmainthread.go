@@ -272,9 +272,7 @@ func go_frankenphp_main_thread_is_ready() {
 }
 
 // max_threads = auto
-// setAutomaticMaxThreads estimates the amount of threads based on the memory_limit of php.ini and the memory
-// available: the system's, or the memory limit of Go when lower, which Caddy derives from the cgroup of a container.
-// If unable to get either, simply double num_threads
+// setAutomaticMaxThreads divides the available memory by the memory_limit of php.ini, or doubles num_threads if either is unknown
 func (mainThread *phpMainThread) setAutomaticMaxThreads() {
 	if mainThread.maxThreads >= 0 {
 		return
