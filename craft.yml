@@ -32,7 +32,6 @@ download-options:
     - "ext-apcu:master:https://github.com/krakjoe/apcu.git"
     - "ext-igbinary:master:https://github.com/igbinary/igbinary.git"
     - "ext-imagick:master:https://github.com/Imagick/imagick.git"
-    - "ext-lz4:fix/static-zts-tsrm-cache:https://github.com/dunglas/php-ext-lz4.git"
     - "ext-memcached:master:https://github.com/php-memcached-dev/php-memcached.git"
     - "ext-msgpack:master:https://github.com/msgpack/msgpack-php.git"
     - "ext-redis:develop:https://github.com/phpredis/phpredis.git"
@@ -46,7 +45,3 @@ extra-env:
   SPC_CMD_VAR_FRANKENPHP_XCADDY_MODULES: "--with github.com/dunglas/caddy-cbrotli --with github.com/dunglas/mercure/caddy --with github.com/dunglas/vulcain/caddy"
   EXTENSION_DIR: "/usr/lib/frankenphp/modules"
   OPENSSLDIR: "/etc/ssl"
-
-craft-options:
-  doctor: true
-  download: true
