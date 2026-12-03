@@ -11,7 +11,7 @@ require (
 	github.com/caddyserver/caddy/v2 v2.11.9
 	github.com/caddyserver/certmagic v0.25.6
 	github.com/dunglas/caddy-cbrotli v1.0.1
-	github.com/dunglas/frankenphp v1.14.0
+	github.com/dunglas/frankenphp v1.14.1
 	github.com/dunglas/mercure v1.1.7
 	github.com/dunglas/mercure/caddy v1.1.7
 	github.com/dunglas/vulcain/caddy v1.4.6
