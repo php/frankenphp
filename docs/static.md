@@ -59,6 +59,8 @@ If the build fails, the static-php-cli logs are in `output/log/`.
 
 If you want to build the static binary without Docker, take a look at the macOS instructions, which also work for Linux.
 
+[ModernPHP](https://github.com/andreybolonin/modernphp) is a community build tool for packaging PHP applications with FrankenPHP on Linux amd64/glibc. It supports selecting PHP extensions, pinning build inputs in a lockfile, and rebuilding offline after preparing those inputs.
+
 ### Custom PHP extensions in the static build
 
 By default, the most popular PHP extensions are compiled.
