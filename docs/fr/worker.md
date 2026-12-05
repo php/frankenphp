@@ -44,7 +44,7 @@ Cette fonctionnalité est souvent utilisée en combinaison avec le [rechargement
 
 ## Le mode worker pour Symfony
 
-Consultez [la documentation du mode worker de FrankenPHP pour Symfony](symfony.md#le-mode-worker-de-symfony-avec-frankenphp).
+Consultez [la documentation du mode worker de Symfony pour FrankenPHP](symfony.md#symfony-worker-mode-with-frankenphp).
 
 ## Le mode worker pour Laravel Octane
 
@@ -172,10 +172,9 @@ Le code du worker précédent permet de configurer un nombre maximal de requête
 
 ### Redémarrer les workers manuellement
 
-Bien qu'il soit possible de redémarrer les workers [en cas de changement de fichier](config.md#watching-for-file-changes),
-il est également possible de redémarrer tous les workers de manière élégante via l'[API Admin de Caddy](https://caddyserver.com/docs/api).
-Si l'administration est activée dans votre [Caddyfile](config.md#caddyfile-config), vous pouvez envoyer un ping
-à l'endpoint de redémarrage avec une simple requête POST comme celle-ci :
+Bien qu'il soit possible de redémarrer les workers [en cas de changement de fichier](config.md#watching-for-file-changes), il est également possible de redémarrer tous les workers
+de manière élégante via l'[API Admin de Caddy](https://caddyserver.com/docs/api). Si l'administration est activée dans votre
+[Caddyfile](config.md#caddyfile-config), vous pouvez envoyer un ping à l'endpoint de redémarrage avec une simple requête POST comme celle-ci :
 
 ```bash
 curl -X POST http://localhost:2019/frankenphp/workers/restart
@@ -183,7 +182,7 @@ curl -X POST http://localhost:2019/frankenphp/workers/restart
 
 ### Échecs des workers
 
-Si un script worker crash avec un code de sortie non nul, FrankenPHP le redémarrera avec une stratégie de backoff exponentielle.
+Si un script worker plante avec un code de sortie non nul, FrankenPHP le redémarrera avec une stratégie de backoff exponentielle.
 Si le script worker reste en place plus longtemps que le dernier backoff × 2,
 il ne pénalisera pas le script worker et le redémarrera à nouveau.
 Toutefois, si le script worker continue d'échouer avec un code de sortie non nul dans un court laps de temps
@@ -202,10 +201,9 @@ frankenphp {
 
 ### Nombre de threads
 
-Lorsque le mode worker est activé, un thread supplémentaire est nécessaire pour gérer les requêtes entrantes,
-donc la valeur par défaut de `num_threads` est `1 + 2x(nombre de CPUs disponibles)`.
+Les threads workers s'ajoutent à `num_threads`, qui compte les threads restants pour les requêtes qu'aucun worker ne dessert, et `max_threads` limite l'ensemble du processus, workers compris.
 
-Ainsi, dans ce mode, si `num_threads` et `num` sont explicitement définis, `num_threads` doit être strictement supérieur à `num`.
+Lorsqu'il n'est pas défini, `num_threads` prend par défaut ce qui reste de 2 fois le nombre de CPUs disponibles une fois que les travailleurs ont leurs threads, un au minimum : un worker avec le `num` par défaut laisse un thread pour les autres requêtes.
 
 ## Comportement des superglobales
 
@@ -237,16 +235,20 @@ Cela signifie que toute modification apportée à `$_ENV` pendant une requête p
 
 ## Persistance de l'état
 
-Comme le mode worker garde le processus PHP en vie entre les requêtes, l'état suivant persiste d'une requête à l'autre :
+Comme le mode worker maintient le processus PHP en vie entre les requêtes, FrankenPHP réinitialise uniquement l'état lié à la requête HTTP en cours de traitement : les superglobales (sauf `$_ENV`), le corps de la requête, les en-têtes de réponse et la sortie, ainsi que la session.
+Tout le reste est partagé entre les requêtes traitées par le même thread, comme dans un script CLI de longue durée, notamment :
 
-- **Variables statiques** : les variables déclarées avec `static` dans des fonctions ou des méthodes conservent leur valeur entre les requêtes.
-- **Propriétés statiques de classe** : les propriétés statiques des classes persistent entre les requêtes.
+- **Variables statiques** : les variables déclarées avec `static` à l'intérieur de fonctions ou de méthodes conservent leurs valeurs entre les requêtes.
+- **Propriétés statiques des classes** : les propriétés statiques des classes persistent entre les requêtes.
 - **Variables globales** : les variables de la portée globale du script worker persistent entre les requêtes.
-- **Caches en mémoire** : toute donnée stockée en mémoire (tableaux, objets) en dehors du handler de requête persiste.
-- **Paramètres du moteur d'exécution** : les modifications effectuées avec `ini_set()`, `stream_context_set_default()`, `date_default_timezone_set()`, `chdir()`, `stream_wrapper_register()`, `set_error_handler()` ou `set_exception_handler()` restent en vigueur pour les requêtes suivantes. N'y stockez jamais de valeurs spécifiques à une requête ou à un utilisateur, comme des identifiants dans le contexte de flux par défaut : passez plutôt un contexte explicite à chaque appel.
-- **Paramètres à l'échelle du processus** : `umask()` et `setlocale()` modifient l'ensemble du processus FrankenPHP, pas seulement le thread actuel. Le mode worker ne les restaure pas entre les requêtes, et dans tous les modes, ils affectent également les requêtes exécutées simultanément. Définissez-les une fois au démarrage, ou appelez `chmod()` sur les fichiers créés au lieu de modifier l'umask.
+- **Caches en mémoire** : toutes les données stockées en mémoire (tableaux, objets) en dehors du gestionnaire de requêtes persistent.
+- **Paramètres du moteur d'exécution** : les modifications apportées avec `ini_set()`, `stream_context_set_default()`, `date_default_timezone_set()`, `chdir()`, `stream_wrapper_register()`, `set_error_handler()` ou `set_exception_handler()` restent en vigueur pour les requêtes ultérieures. Ne stockez jamais de valeurs spécifiques à une requête ou à un utilisateur, telles que des identifiants dans le contexte de flux par défaut : passez plutôt un contexte explicite à chaque appel.
+- **État du moteur et des extensions** : `error_get_last()`, `libxml_get_errors()` et `libxml_get_last_error()` renvoient les erreurs laissées par une requête précédente. `http_get_last_response_headers()` renvoie les en-têtes de réponse du dernier appel HTTP effectué sur le thread, même par une requête précédente. `strtok()` continue la chaîne fournie par une requête précédente. `mt_rand()`, `rand()`, `shuffle()`, `str_shuffle()` et `array_rand()` partagent un générateur unique, initialisé lors de sa première utilisation ou par `mt_srand()` ou `srand()` et non réinitialisé entre les requêtes : les requêtes ultérieures poursuivent sa séquence. `lcg_value()` utilise également un générateur initialisé une fois par thread, que le code PHP ne peut pas réinitialiser. Les erreurs, en-têtes et chaînes peuvent contenir les données d'un autre client, et les valeurs aléatoires vues par un client peuvent lui permettre de prédire celles générées ultérieurement pour d'autres clients sur le même thread : réinitialisez-les comme indiqué ci-dessous.
+- **Objets dans des cycles de référence** : le ramasse-miettes les détruit lorsque PHP le déclenche, éventuellement pendant le traitement d'une requête ultérieure, de sorte que leurs destructeurs s'exécutent dans cette requête et que leur sortie va à son client. Appelez `gc_collect_cycles()` après le retour de `frankenphp_handle_request()`, comme dans l'exemple ci-dessus.
+- **Fonctions d'arrêt (shutdown functions)** : les rappels enregistrés avec `register_shutdown_function()` s'exécutent lorsque le script worker s'arrête, et non à la fin de la requête qui les a enregistrés, et restent en mémoire jusque-là. Si une requête arrête le script (`exit()`, une erreur fatale, un dépassement de délai), ils s'exécutent à l'intérieur de cette requête et leur sortie et leurs en-têtes vont à son client. Enregistrez-les une seule fois, en dehors du gestionnaire, et exécutez le travail propre à chaque requête à la fin du gestionnaire ou après le retour de `frankenphp_handle_request()`.
+- **Paramètres à l'échelle du processus** : `umask()` et `setlocale()` modifient l'ensemble du processus FrankenPHP, et pas seulement le thread actuel. Le mode worker ne les restaure pas entre les requêtes, et dans tous les modes, ils affectent également les requêtes s'exécutant en même temps. Définissez-les une fois au démarrage, ou appelez `chmod()` sur les fichiers créés au lieu de modifier l'umask.
 
-C'est voulu, et c'est ce qui rend le mode worker rapide. Cela demande toutefois de l'attention pour éviter des effets de bord indésirables :
+C'est un choix de conception et c'est ce qui rend le mode worker rapide. Cependant, cela demande de l'attention pour éviter des effets de bord involontaires :
 
 ```php
 <?php
@@ -264,5 +266,25 @@ while (\frankenphp_handle_request($handler)) {
 }
 ```
 
-Lorsque vous écrivez des scripts workers, veillez à réinitialiser tout état spécifique à une requête entre les requêtes.
-Les frameworks comme [Symfony](symfony.md) et [Laravel Octane](laravel.md) se chargent de réinitialiser la plupart de l'état pour vous, mais vous devrez peut-être encore réinitialiser vos propres services. Avec Symfony, les services qui conservent un état spécifique à la requête doivent implémenter [`Symfony\Contracts\Service\ResetInterface`](https://github.com/symfony/contracts/blob/main/Service/ResetInterface.php) afin d'être réinitialisés par le kernel entre les requêtes.
+Lors de l'écriture de scripts workers, veillez à réinitialiser tout état spécifique à la requête entre les requêtes.
+PHP fournit des fonctions pour réinitialiser l'état du moteur et des extensions listées ci-dessus :
+
+```php
+<?php
+$handler = static function () {
+    // ...
+};
+
+while (\frankenphp_handle_request($handler)) {
+    error_clear_last();
+    libxml_clear_errors(); // nécessite l'extension libxml
+    http_clear_last_response_headers(); // PHP 8.4+
+    mt_srand(); // réinitialise aléatoirement, comme en dehors du mode worker
+}
+```
+
+Passez la chaîne à découper lors du premier appel à `strtok()` de chaque requête, au lieu de vous fier à un appel antérieur.
+Préférez une instance de `Random\Randomizer` avec son propre moteur plutôt que d'initialiser le générateur global.
+Générez des valeurs sensibles pour la sécurité, telles que des jetons et des mots de passe, avec `random_int()`, `random_bytes()` ou `Random\Randomizer` (son moteur par défaut est cryptographiquement sécurisé), jamais avec `mt_rand()`, `rand()` ou `lcg_value()`.
+
+Des frameworks comme [Symfony](symfony.md) et [Laravel Octane](laravel.md) se chargent de réinitialiser la plupart des états pour vous, mais vous pourriez tout de même avoir besoin de réinitialiser vos propres services. Avec Symfony, les services qui conservent un état spécifique à la requête doivent implémenter [`Symfony\Contracts\Service\ResetInterface`](https://github.com/symfony/contracts/blob/main/Service/ResetInterface.php) afin d'être réinitialisés par le noyau entre les requêtes.
