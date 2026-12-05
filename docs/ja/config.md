@@ -100,16 +100,16 @@ FrankenPHPは、`frankenphp`の[グローバルオプション](https://caddyser
 		num_threads <num_threads> # ワーカーが処理しないリクエスト用に開始するPHPスレッド数を設定します。ワーカーのスレッドはこれに追加されます。デフォルト: ワーカーがスレッドを確保した後、利用可能なCPU数の2倍から残った分、最低1つ。
 		max_threads <num_threads> # ワーカーを含め、同時に実行できるPHPスレッドの最大数を制限します。デフォルト: 起動時に開始されたスレッド数。'auto'に設定可能。
 		max_wait_time <duration> # リクエストがタイムアウトする前にPHPのスレッドが空くのを待つ最大時間を設定します。デフォルト: 無効。
-		max_idle_time <duration> # 自動スケーリングされたスレッドが非アクティブ化されるまでにアイドル状態である最大時間を設定します。デフォルト: 5秒。
+		max_idle_time <duration> # 自動スケーリングされたスレッドが非アクティブ化されるまでにアイドル状態である最大時間を設定します。デフォルト: 5s。
 		max_requests <num> # (実験的) PHPスレッドが再起動されるまでに処理するリクエストの最大数を設定します。メモリリークの軽減に役立ちます。通常スレッドとワーカースレッドの両方に適用されます。デフォルト: 0 (無制限)。
 		php_ini <key> <value> # php.iniのディレクティブを設定します。複数のディレクティブを設定するために何度でも使用できます。
 		worker {
 			file <path> # ワーカースクリプトのパスを設定します。
 			num <num> # 開始するPHPスレッド数を設定します。デフォルト: 利用可能なCPU数の2倍。
-			env <key> <value> # 追加の環境変数を指定された値に設定する。複数の環境変数に対して複数回指定することができます。
+			env <key> <value> # 追加の環境変数を指定された値に設定します。複数の環境変数に対して複数回指定できます。
 			watch <path> # ファイル変更を監視するパスを設定します。複数のパスに対して複数回指定できます。
 			name <name> # ワーカーの名前を設定します。ログとメトリクスで使用されます。デフォルト: ワーカーファイルの絶対パス
-			max_consecutive_failures <num> # workerが不健全とみなされるまでの、連続失敗の最大回数を設定します。 -1 はワーカーを常に再起動することを意味します。デフォルトは 6 です。
+			max_consecutive_failures <num> # workerが不健全とみなされるまでの、連続失敗の最大回数を設定します。 -1 はワーカーを常に再起動することを意味します。デフォルト: 6。
 		}
 	}
 }
@@ -166,7 +166,7 @@ route {
 		file {path}/index.php
 		not path */
 	}
-	redir @canonicalPath {path}/ 308
+	redir @canonicalPath ./{http.request.orig_uri.path.file_escaped}/{http.request.orig_uri.prefixed_query} 308
 	# 要求されたファイルが存在しない場合は、indexファイルを試行
 	@indexFiles file {
 		try_files {path} {path}/index.php index.php
@@ -186,17 +186,20 @@ route {
 php_server [<matcher>] {
 	root <directory> # サイトのルートフォルダを設定します。デフォルト: `root`ディレクティブ。
 	split_path <delim...> # URIを2つの部分に分割するための部分文字列を設定します。最初にマッチする部分文字列がURIから「パス情報」を分割するために使用されます。最初の部分はマッチする部分文字列で接尾辞が付けられ、実際のリソース（CGIスクリプト）名とみなされます。2番目の部分はスクリプトが使用する PATH_INFO に設定されます。デフォルト: `.php`
-	resolve_root_symlink false # シンボリックリンクが存在する場合`root`ディレクトリをシンボリックリンクの評価によって実際の値に解決することを無効にする（デフォルトで有効）。
+	resolve_root_symlink false # シンボリックリンクが存在する場合`root`ディレクトリをシンボリックリンクの評価によって実際の値に解決することを無効にします（デフォルトで有効）。
 	name <name> # このサーバーの名前を設定します。ワーカー、メトリクス、ログの紐付けに使用されます。デフォルト: 囲んでいるルートの最初のホストマッチャー、または最初のリスナーアドレス。
-	env <key> <value> # 追加の環境変数を指定された値に設定する。複数の環境変数を指定する場合は、複数回指定することができます。
+	env <key> <value> # 追加の環境変数を指定された値に設定します。複数の環境変数に対して複数回指定できます。
 	file_server off # 組み込みのfile_serverディレクティブを無効にします。
-	request_body_timeout <duration> # リクエストボディの読み取りにアイドルタイムアウトを設定します。失速した（低速なPOST）クライアントは切断されますが、安定したサイズのアップロードは成功します。デフォルト: 60秒。0に設定すると無効になります。
+	file_server { # 組み込みのfile_serverディレクティブを設定します。rootを除くすべてのfile_serverオプションを受け付けます（例: `precompressed zstd br gzip`）。
+		<options...>
+	}
+	request_body_timeout <duration> # リクエストボディの読み取りにアイドルタイムアウトを設定します。失速した（低速なPOST）クライアントは切断されますが、安定したサイズのアップロードは成功します。デフォルト: 60s。0に設定すると無効になります。
 	worker { # このサーバー固有のワーカーを作成します。複数のワーカーに対して複数回指定できます。
 		file <path> # ワーカースクリプトへのパスを設定します。php_serverのルートからの相対パスとなります。
 		num <num> # 起動するPHPスレッド数を設定します。デフォルトは利用可能なCPU数の2倍です。
 		name <name> # ログとメトリクスで使用されるワーカーの名前を設定します。デフォルト: ワーカーファイルの絶対パス。名前が既に使用されている場合は、番号が接尾辞として追加されます。
-		watch <path> # ファイルの変更を監視するパスを設定する。複数のパスに対して複数回指定することができる。
-		env <key> <value> # 追加の環境変数を指定された値に設定する。複数の環境変数を指定する場合は、複数回指定することができます。このワーカーの環境変数もphp_serverの親から継承されますが、 ここで上書きすることもできます。
+		watch <path> # ファイルの変更を監視するパスを設定します。複数のパスに対して複数回指定できます。
+		env <key> <value> # 追加の環境変数を指定された値に設定します。複数の環境変数に対して複数回指定できます。このワーカーの環境変数もphp_serverの親から継承されますが、ここで上書きすることもできます。
 		match <path> # ワーカーをパスパターンにマッチさせます。try_filesを上書きし、php_serverディレクティブでのみ使用できます。
 	}
 	worker <other_file> <num> # グローバルfrankenphpブロックのような短縮形式も使用できます。
@@ -257,27 +260,29 @@ PHPファイルに変更を加えても即座には反映されません。
 ワーカースクリプトをpublicディレクトリの外に配置したい場合は、`match`ディレクティブを使用して実現できます。
 
 `match`ディレクティブは、`try_files`の最適化された代替手段であり、`php_server`および`php`の中でのみ使用できます。
-次の例では、public ディレクトリ内にファイルが存在すればそれを配信し、
+次の例では、publicディレクトリ内にファイルが存在すればそれを配信し、
 存在しなければ、パスパターンに一致するワーカーにリクエストを転送します。
 
 ```caddyfile
-{
-	frankenphp {
-		php_server {
-			worker {
-				file /path/to/worker.php # ファイルはpublicパス外でも可
-				match /api/* # /api/で始まるすべてのリクエストはこのワーカーで処理される
-			}
-		}
+php_server {
+	worker {
+		file /path/to/worker.php # ファイルはpublicパス外でも可
+		match /api/* # /api/で始まるすべてのリクエストはこのワーカーで処理される
 	}
 }
 ```
 
+`match`がリクエストをワーカーにルーティングするとき、`PATH_INFO`と`DOCUMENT_URI`は常に空になります。`SCRIPT_NAME`と`PHP_SELF`は、ワーカースクリプトがドキュメントルート内にある場合はそのスクリプト名を指し、それ以外の場合は空になります。
+
 ## リクエスト数によるスレッドの再起動 (実験的)
 
-FrankenPHPは、PHPスレッドが特定のリクエスト数を処理した後、自動的に再起動できます。スレッドが制限に達すると、すべてのメモリと状態をクリーンアップして完全に再起動されます。再起動中も他のスレッドはリクエストの処理を継続します。
+FrankenPHPは、PHPスレッドが特定のリクエスト数を処理した後、自動的に再起動できます。
+スレッドが制限に達すると、すべてのメモリと状態をクリーンアップして完全に再起動されます。
+再起動中も他のスレッドはリクエストの処理を継続します。
 
-時間経過とともにメモリが増加していることに気づいた場合、理想的な解決策は、責任ある拡張機能またはライブラリのメンテナにリークを報告することです。しかし、修正が制御できないサードパーティに依存する場合、`max_requests`は本番環境向けの現実的で一時的な回避策として役立ちます。
+時間経過とともにメモリが増加していることに気づいた場合、理想的な解決策は、責任ある拡張機能またはライブラリのメンテナにリークを報告することです。
+しかし、修正が制御できないサードパーティに依存する場合、
+`max_requests`は本番環境向けの現実的で一時的な回避策として役立ちます：
 
 ```caddyfile
 {
@@ -362,7 +367,7 @@ CADDY_GLOBAL_OPTIONS="servers {
 
 ### リクエストボディサイズ制限
 
-リクエストボディのサイズを制限するには、[`request_body`ディレクティブ](https://caddyserver.com/docs/caddyfile/directives/request_body)を使用します。
+リクエストボディのサイズを制限するには、[`request_body`](https://caddyserver.com/docs/caddyfile/directives/request_body)ディレクティブを使用します：
 
 ```caddyfile
 request_body {
@@ -456,4 +461,4 @@ frankenphp completion powershell | Out-File -FilePath (Join-Path (Split-Path $PR
 Add-Content -Path $PROFILE -Value '. (Join-Path (Split-Path $PROFILE) "frankenphp.ps1")'
 ```
 
-この設定を有効にするには、新しいシェルを起動する必要があります。
+This setup will require a new shell to take effect.
