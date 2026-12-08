@@ -51,10 +51,7 @@
 #include <sys/types.h>
 #endif
 
-/* do_php_cli() only ships in the prebuilt Windows pack's php8embed.lib as an
- * LTCG (/GL) object, which lld-link cannot consume; Windows keeps using the
- * emulated CLI (see execute_script_cli). */
-#if PHP_VERSION_ID >= 80600 && !defined(PHP_WIN32)
+#if PHP_VERSION_ID >= 80600
 #include <sapi/cli/cli.h>
 #endif
 #include "emulate_php_cli.h"
@@ -68,7 +65,7 @@
 #include "zval.h"
 #endif
 
-#if defined(PHP_WIN32) && defined(ZTS)
+#if defined(PHP_WIN32) && defined(ZTS) && PHP_VERSION_ID < 80600
 /* php8embed.lib's objects are built with ZEND_ENABLE_STATIC_TSRMLS_CACHE and
  * reference this per-binary TLS cache pointer. The pack headers leave
  * ZEND_ENABLE_STATIC_TSRMLS_CACHE undefined for consumers, so
@@ -1754,11 +1751,19 @@ static void frankenphp_log_message(const char *message, int syslog_type_int) {
   go_log(frankenphp_thread_index(), (char *)message, syslog_type_int);
 }
 
+#if PHP_VERSION_ID >= 80700
+static zend_string *frankenphp_getenv(const char *name, size_t name_len) {
+#else
 static char *frankenphp_getenv(const char *name, size_t name_len) {
+#endif
   zval *env_val = frankenphp_lookup_env(name, name_len);
   if (env_val && Z_TYPE_P(env_val) == IS_STRING) {
     zend_string *str = Z_STR_P(env_val);
+#if PHP_VERSION_ID >= 80700
+    return zend_string_copy(str);
+#else
     return ZSTR_VAL(str);
+#endif
   }
 
   return NULL;
@@ -2236,10 +2241,7 @@ static void *execute_script_cli(void *arg) {
   pthread_sigmask(SIG_UNBLOCK, &cli_signals, NULL);
 #endif
 
-/* On Windows the prebuilt php8embed.lib CLI objects are compiled with /GL
- * (LTCG), unusable by lld-link; the workflow strips them, so the emulated CLI
- * below is the only implementation available there. */
-#if PHP_VERSION_ID >= 80600 && !defined(PHP_WIN32)
+#if PHP_VERSION_ID >= 80600
   return (void *)(intptr_t)do_php_cli(args->argc, args->argv);
 #else
   return (void *)(intptr_t)emulate_script_cli(args);
