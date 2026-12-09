@@ -310,6 +310,15 @@ func calculateMaxThreads(opt *opt) (numWorkers int, _ error) {
 	return numWorkers, nil
 }
 
+// checkBackgroundWorkersZTS rejects background workers on a non-ZTS build, where they would take the only thread
+func checkBackgroundWorkersZTS(opt *opt, zts bool) error {
+	if !zts && slices.ContainsFunc(opt.workers, func(w workerOpt) bool { return w.isBackgroundWorker }) {
+		return errors.New("background workers need a ZTS build of PHP, this one runs a single thread")
+	}
+
+	return nil
+}
+
 // Validate reports whether Init() would accept a configuration, without
 // starting anything: the thread budget, the worker files, and the names and
 // scopes workers may take. A host replacing a running configuration should
@@ -328,6 +337,10 @@ func Validate(options ...Option) error {
 	}
 
 	if err := validateWatchers(opt); err != nil {
+		return err
+	}
+
+	if err := checkBackgroundWorkersZTS(opt, Config().ZTS); err != nil {
 		return err
 	}
 
@@ -430,10 +443,9 @@ func Init(options ...Option) error {
 		}
 	} else {
 		opt.numThreads = 1
-		// a background worker would take the only thread
-		if slices.ContainsFunc(opt.workers, func(w workerOpt) bool { return w.isBackgroundWorker }) {
+		if err := checkBackgroundWorkersZTS(opt, config.ZTS); err != nil {
 			shutdown()
-			return errors.New("background workers need a ZTS build of PHP, this one runs a single thread")
+			return err
 		}
 
 		if globalLogger.Enabled(globalCtx, slog.LevelWarn) {
