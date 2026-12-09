@@ -285,9 +285,8 @@ func go_frankenphp_background_worker_ready(threadIndex C.uintptr_t) {
 
 		// initWorkers() waits for this state, so a script that fails before
 		// its first tick still fails Init()
-		if handler.state.Is(state.TransitionComplete) {
-			handler.state.Set(state.Ready)
-		}
+		// a CAS, so a boot timeout that won the race keeps its ShuttingDown
+		handler.state.CompareAndSwap(state.TransitionComplete, state.Ready)
 	}
 }
 
