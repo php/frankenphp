@@ -485,7 +485,10 @@ func TestBackgroundWorkerNameIsGenerated(t *testing.T) {
 		frankenphp.WithNumThreads(1),
 	)
 
+	// the worker name is the resolved path, e.g. /private/var rather than /var on macOS
 	script, err := filepath.Abs("testdata/bgworker/flag.php")
+	require.NoError(t, err)
+	script, err = filepath.EvalSymlinks(script)
 	require.NoError(t, err)
 	// var_export() doubles the backslashes of a Windows path
 	assert.Contains(t, requireFileContentEventually(t, sentinel), "'name' => '"+strings.ReplaceAll(script, `\`, `\\`)+"'")
