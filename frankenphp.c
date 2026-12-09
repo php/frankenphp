@@ -1742,7 +1742,7 @@ static bool frankenphp_worker_handle_consume(void) {
  * negative. */
 static void frankenphp_worker_handle_wait(int timeout_ms) {
   int64_t deadline = timeout_ms < 0 ? -1 : frankenphp_now_ms() + timeout_ms;
-  while (!zend_atomic_bool_load(&EG(timed_out))) {
+  while (!frankenphp_atomic_bool_load(&EG(timed_out))) {
     int slice = FRANKENPHP_WAIT_SLICE_MS;
     if (deadline >= 0) {
       int64_t remaining = deadline - frankenphp_now_ms();
