@@ -4,9 +4,11 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -15,6 +17,7 @@ import (
 	"github.com/dunglas/frankenphp/internal/memory"
 	"github.com/dunglas/frankenphp/internal/state"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var testDataPath, _ = filepath.Abs("./testdata")
@@ -559,6 +562,63 @@ func TestRebootThreadCreationFailureBackgroundWorker(t *testing.T) {
 
 		return len(threads) == 1 && threads[0].state.Is(state.Ready)
 	}, 10*time.Second, 10*time.Millisecond, "the pool must get its thread back once threads can be created again")
+}
+
+// nothing waits for the first tick of a thread given back to a background
+// worker after a failed reboot, Init() is over: neither may the next restart
+// or Shutdown(), which a script crashing before that tick never reaches
+func TestRestoredBackgroundWorkerThreadNeverTicks(t *testing.T) {
+	runs := filepath.Join(t.TempDir(), "runs")
+	assert.NoError(t, Init(WithNumThreads(1), WithWorkers("ready-once", filepath.Join(testDataPath, "bgworker", "ready-once.php"), 1,
+		WithWorkerBackground(),
+		WithWorkerEnv(map[string]string{"BG_COUNT_FILE": runs}),
+	)))
+
+	var failing atomic.Bool
+	failing.Store(true)
+	original := newCThread
+	newCThread = func(threadIndex int) bool { return !failing.Load() && original(threadIndex) }
+	t.Cleanup(func() { newCThread = original })
+	shutDown := false
+	t.Cleanup(func() {
+		if !shutDown {
+			Shutdown()
+		}
+	})
+
+	thread := workers[0].threadsSnapshot()[0]
+	RestartWorkers()
+	thread.state.WaitFor(state.Reserved)
+	failing.Store(false)
+
+	// the thread the pool gets back runs the script again, which crashes before its first tick
+	require.Eventually(t, func() bool {
+		b, _ := os.ReadFile(runs)
+		n, _ := strconv.Atoi(string(b))
+
+		return n >= 3
+	}, 10*time.Second, 10*time.Millisecond, "the pool did not get its thread back")
+
+	// a hung step holds what a cleanup Shutdown() would wait for
+	shutDown = true
+	for _, step := range []struct {
+		name string
+		call func()
+	}{
+		{"RestartWorkers()", func() { RestartWorkers() }},
+		{"Shutdown()", Shutdown},
+	} {
+		done := make(chan struct{})
+		go func() {
+			step.call()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s waits for the first tick of the restored thread", step.name)
+		}
+	}
 }
 
 func TestFailedRebootDoesNotBlockHandlerChange(t *testing.T) {

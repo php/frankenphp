@@ -67,6 +67,10 @@ func addBackgroundWorkerThread(worker *worker) (*phpThread, error) {
 		return nil, err
 	}
 	convertToBackgroundWorkerThread(thread, worker)
+	// stable from the start: only Init() waits for the first tick, and a thread
+	// left in TransitionComplete would hold the next reboot and Shutdown(),
+	// which wait for a stable state, for good if its script never ticks
+	thread.state.CompareAndSwap(state.TransitionComplete, state.Ready)
 
 	return thread, nil
 }
