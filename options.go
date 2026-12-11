@@ -2,9 +2,11 @@ package frankenphp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -58,6 +60,11 @@ type workerOpt struct {
 	onServerStartup        func()
 	onServerShutdown       func()
 	server                 *Server
+	isBackgroundWorker     bool
+	bootTimeout            time.Duration
+	bootTimeoutIsSet       bool
+	vars                   []string
+	tasks                  []string
 }
 
 // WithContext sets the main context to use.
@@ -242,6 +249,67 @@ func WithWorkerServerScope(s *Server) WorkerOption {
 	}
 }
 
+// EXPERIMENTAL: WithWorkerBackground marks this worker as a background
+// (non-HTTP) worker: it shares the PHP runtime with the HTTP threads but
+// never receives requests. Its script calls ready() on
+// FrankenPHP\BackgroundWorker::current() to mark the worker ready, and
+// isRunning() returns false once FrankenPHP drains the worker, on shutdown or
+// restart.
+func WithWorkerBackground() WorkerOption {
+	return func(w *workerOpt) error {
+		w.isBackgroundWorker = true
+
+		return nil
+	}
+}
+
+// EXPERIMENTAL: WithWorkerBootTimeout bounds how long a background worker may
+// take to reach its ready point, BackgroundWorker::ready(), before Init()
+// gives up and returns an error. Zero waits for ever. Defaults to 30 seconds.
+// Init() refuses it on HTTP workers.
+func WithWorkerBootTimeout(timeout time.Duration) WorkerOption {
+	return func(w *workerOpt) error {
+		if timeout < 0 {
+			return fmt.Errorf("worker boot timeout must be >= 0, got %s", timeout)
+		}
+		w.bootTimeout = timeout
+		w.bootTimeoutIsSet = true
+
+		return nil
+	}
+}
+
+// EXPERIMENTAL: WithWorkerVars declares the vars namespaces a background
+// worker publishes with BackgroundWorker::setVars(), which frankenphp_get_vars()
+// reads by namespace. A namespace has one publisher within a server, and one
+// among the global workers.
+func WithWorkerVars(namespaces ...string) WorkerOption {
+	return func(w *workerOpt) error {
+		if slices.Contains(namespaces, "") {
+			return errors.New("a vars namespace cannot be empty")
+		}
+		w.vars = append(w.vars, namespaces...)
+
+		return nil
+	}
+}
+
+// EXPERIMENTAL: WithWorkerTasks declares the task namespaces a background
+// worker receives, the ones a SentTaskHandle is sent to. A namespace has one
+// receiving worker within a server, and one among the global workers; its
+// pool shares one queue for all of them, and ReceivedTaskHandle::getNamespace()
+// tells them apart.
+func WithWorkerTasks(namespaces ...string) WorkerOption {
+	return func(w *workerOpt) error {
+		if slices.Contains(namespaces, "") {
+			return errors.New("a task namespace cannot be empty")
+		}
+		w.tasks = append(w.tasks, namespaces...)
+
+		return nil
+	}
+}
+
 // WithWorkerMaxFailures sets the maximum number of consecutive failures before panicking
 func WithWorkerMaxFailures(maxFailures int) WorkerOption {
 	return func(w *workerOpt) error {
@@ -342,6 +410,8 @@ func WithServerSplitPath(splitPath []string) ServerOption {
 func WithServerEnv(env map[string]string) ServerOption {
 	return func(s *Server) error {
 		s.env = PrepareEnv(env)
+		// FrankenPHP alone sets them, see newWorker()
+		deleteReservedEnv(s.env)
 
 		return nil
 	}

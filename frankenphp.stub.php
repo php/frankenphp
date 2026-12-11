@@ -58,9 +58,215 @@ namespace {
      * array<string, any> $context Values of the array will be converted to the corresponding Go type (if supported by FrankenPHP) and added to the context of the structured logs using https://pkg.go.dev/log/slog#Attr
      */
     function frankenphp_log(string $message, int $level = 0, array $context = []): void {}
+    /**
+     * EXPERIMENTAL: returns a copy of the snapshot last published in a vars
+     * namespace, resolved within the current php_server, then among global
+     * workers. Blocks until the publishing worker reached its ready point.
+     * Throws if no background worker publishes the namespace, or if
+     * background workers wait on each other in a cycle.
+     */
+    function frankenphp_get_vars(string $namespace): array {}
 }
 
 namespace FrankenPHP {
     /** Thrown when reading a request body larger than the configured limit */
     class RequestBodyTooLargeException extends \Exception {}
+
+    /**
+     * @strict-properties
+     * @not-serializable
+     *
+     * EXPERIMENTAL: the background worker running the current thread, the
+     * one point where its script and FrankenPHP meet. It implements
+     * Io\Poll\Handle, so an Io\Poll\Context waits on it directly, the one
+     * of PHP 8.6 or the one of symfony/polyfill-io-poll below that.
+     */
+    final class BackgroundWorker
+    {
+        private function __construct() {}
+
+        /**
+         * The background worker of the calling thread, the same object for
+         * as long as something holds it. It marks nothing, so the bootstrap
+         * can prepare before ready(). Throws outside a background worker.
+         */
+        public static function current(): BackgroundWorker {}
+
+        /**
+         * The name of the worker, as declared or generated from the script
+         * path: what tells apart the workers running the same script.
+         */
+        public function getName(): string {}
+
+        /**
+         * The ready point of the worker, the background analog of the first
+         * frankenphp_handle_request(): the server start waits for it, and an
+         * exit before it counts as a failure, unless FrankenPHP drained the
+         * worker meanwhile. max_execution_time applies until this call and
+         * not after. Later calls do nothing.
+         */
+        public function ready(): void {}
+
+        /**
+         * False once FrankenPHP drains the worker, on shutdown, reboot or
+         * restart, so the script can leave its loop, and from then on. A
+         * query, valid before ready() too.
+         */
+        public function isRunning(): bool {}
+
+        /**
+         * Sleeps until FrankenPHP needs the script, or the timeout in
+         * seconds passes, without a limit when null, then returns
+         * isRunning(). Valid before ready() too, so a bootstrap that
+         * retries can leave on a drain.
+         */
+        public function wait(?float $timeout = null): bool {}
+
+        /**
+         * Not recommended: pass the worker itself to an Io\Poll\Context. The
+         * stream is for the event loops that take one, until they accept
+         * Io\Poll\Handle: it becomes readable when FrankenPHP needs the
+         * script, its drain included. Reads return nothing at once, writes
+         * fail, and feof() does not tell the drain, isRunning() does.
+         * Closing it is safe: the next call hands out a fresh one.
+         *
+         * @return resource
+         */
+        public function getStream() {}
+
+        /**
+         * Returns the namespaces this background worker serves, as declared in
+         * its configuration, valid before ready() so that the bootstrap can
+         * publish whatever the configuration assigns it.
+         *
+         * @return array{vars: list<string>, tasks: list<string>}
+         */
+        public function getNamespaces(): array {}
+
+        /**
+         * Publishes a snapshot in one of the vars namespaces of this background
+         * worker: the array replaces the previous snapshot of that namespace,
+         * atomically for readers, which get copies. Values must be null,
+         * scalars, arrays or enums. Every declared namespace has to be
+         * published before ready(), which refuses an unpublished one, so that
+         * readers never wait for a snapshot.
+         */
+        public function setVars(string $namespace, array $vars): void {}
+
+        /**
+         * Dequeues a task sent to this background worker, or null when there
+         * is none, before ready(), or once FrankenPHP drained the worker, so
+         * that a loop draining the queue ends. It never waits: each task sent
+         * wakes one thread of the worker, in wait() or through the worker's
+         * handle, so a script calls this once woken, until null; a wake-up is
+         * not a count, and null after one is expected in a pool. The null
+         * takes back the wake-ups of the handle and re-arms it.
+         */
+        public function receive(): ?ReceivedTaskHandle {}
+    }
+
+    /**
+     * EXPERIMENTAL: the sender's side of a task, an Io\Poll\Handle on PHP
+     * 8.6. Constructing it queues the task for the background worker
+     * receiving the task namespace, resolved within the current php_server
+     * then among global workers, and returns without waiting: the task stays
+     * queued for as long as its handle lives, and nothing else bounds the
+     * queue. A thread has $pickupTimeout seconds from there to pick the task
+     * up, forever when null: past it the task leaves the queue and read()
+     * throws. Payload values must be null, scalars, arrays or enums.
+     *
+     * @strict-properties
+     * @not-serializable
+     */
+    final class SentTaskHandle
+    {
+        public function __construct(string $namespace, array $payload, ?float $pickupTimeout = 30.0) {}
+
+        /**
+         * The next update published by the worker, waiting for it, or null
+         * once the task is complete. Throws when no thread picked the task up
+         * in time and when the worker let go of it without completing it.
+         * The wait has no timeout: one that must end goes through a poll
+         * context or stream_select() first, which take one.
+         */
+        public function read(): ?array {}
+
+        /**
+         * The stream to wait on, alone or with other tasks: it becomes
+         * readable when an update is there and reaches EOF when the task
+         * ends. Only waiting on it is supported: a read on it returns
+         * nothing, at once, the updates come through read(). Closing it is
+         * safe: the handle hands out a fresh one. Past the end of the task,
+         * the stream the script took last comes back closed, and asking for a
+         * first one throws.
+         *
+         * @return resource
+         */
+        public function getStream() {}
+
+        /**
+         * Gives up on the task: it leaves the queue if no thread picked it up
+         * yet, and the worker's next update() returns false otherwise.
+         * Dropping the handle does the same.
+         */
+        public function abandon(): void {}
+    }
+
+    /**
+     * EXPERIMENTAL: the worker's side of a task, handed out by
+     * BackgroundWorker::receive(), an Io\Poll\Handle on PHP 8.6. Only complete()
+     * completes the task: abort(), dropping the handle or ending the run
+     * aborts it, which the sender is told about.
+     *
+     * @strict-properties
+     * @not-serializable
+     */
+    final class ReceivedTaskHandle
+    {
+        private function __construct() {}
+
+        /**
+         * The payload the sender passed.
+         */
+        public function getPayload(): array {}
+
+        /**
+         * The task namespace the sender addressed, one of those the worker
+         * declares.
+         */
+        public function getNamespace(): string {}
+
+        /**
+         * Publishes an update for the sender, which reads it with read().
+         * Values must be null, scalars, arrays or enums. It never waits:
+         * the updates the sender has not read yet are kept for it, without
+         * a bound. False when the sender gave up: the update went nowhere.
+         */
+        public function update(array $data): bool {}
+
+        /**
+         * Completes the task, with a last update when one is given: the
+         * sender's read() returns it, then null. It never waits. False when
+         * the sender gave up.
+         */
+        public function complete(?array $data = null): bool {}
+
+        /**
+         * Lets go of the task without completing it: the sender's read()
+         * throws. Dropping the handle does the same, once nothing holds it
+         * anymore.
+         */
+        public function abort(): void {}
+
+        /**
+         * The stream to wait on: it reaches EOF when the sender abandons the
+         * task, for stream_select() and feof(). Only waiting on it is
+         * supported. Closing it is safe: the handle hands out a fresh one.
+         * Past the end of the task, the stream the script took last comes
+         * back closed, and asking for a first one throws.
+         *
+         * @return resource
+         */
+        public function getStream() {}
+    }
 }
