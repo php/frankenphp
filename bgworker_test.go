@@ -858,6 +858,18 @@ func TestBackgroundWorkerBootTimeout(t *testing.T) {
 		assert.Less(t, time.Since(start), 5*time.Second)
 	})
 
+	// an HTTP worker retrying its boot for ever stops once the start failed
+	t.Run("one worker failing while an HTTP worker keeps retrying", func(t *testing.T) {
+		start := time.Now()
+		err := initWithin(t,
+			frankenphp.WithWorkers("http-retrying", "testdata/failing-worker.php", 1, frankenphp.WithWorkerMaxFailures(-1)),
+			mute("bg-late", 300*time.Millisecond, nil),
+			frankenphp.WithNumThreads(1),
+		)
+		require.ErrorContains(t, err, `background worker "bg-late" did not call WorkerHandle::tick() within 300ms`)
+		assert.Less(t, time.Since(start), 5*time.Second)
+	})
+
 	// a timeout landing between two failed boots stops the next one from starting
 	t.Run("timeout between two failed boots", func(t *testing.T) {
 		countFile := filepath.Join(t.TempDir(), "boots")

@@ -135,19 +135,20 @@ func (handler *backgroundWorkerThread) startScript() string {
 // setupScript marks the thread as a background worker on the C side and takes
 // ownership of the Go side's end of its stop socket pair.
 func (handler *backgroundWorkerThread) setupScript() error {
+	// only Init() waits for the first tick: a thread given back after a failed
+	// reboot is stable from its first run, or the next reboot and Shutdown(),
+	// which wait for a stable state, would wait for good on a script that never
+	// ticks, or on a run that cannot even get its socket pair. Published here,
+	// on the PHP thread, which saw the handoff complete
+	if handler.restored {
+		handler.state.CompareAndSwap(state.TransitionComplete, state.Ready)
+	}
+
 	s := int64(C.frankenphp_set_background_worker_and_get_stop_sock())
 	if s < 0 {
 		return fmt.Errorf("failed to create the stop socket pair of background worker %q", handler.worker.name)
 	}
 	handler.stopSock.Store(s)
-
-	// only Init() waits for the first tick: a thread given back after a failed
-	// reboot is stable from its first run, or the next reboot and Shutdown(),
-	// which wait for a stable state, would wait for good on a script that never
-	// ticks. Published here, on the PHP thread, which saw the handoff complete
-	if handler.restored {
-		handler.state.CompareAndSwap(state.TransitionComplete, state.Ready)
-	}
 
 	switch handler.state.Get() {
 	case state.ShuttingDown, state.Rebooting, state.ForceRebooting, state.TransitionRequested:
@@ -247,7 +248,10 @@ func (handler *backgroundWorkerThread) afterScriptExecution(exitStatus int) {
 
 		return
 	}
-	if pastCap && !watcherIsEnabled {
+
+	// no watcher check: the start is over before initWatchers() sets it, and
+	// reportStartupFailure() only takes a failure while the start runs
+	if pastCap {
 		var err error
 		if exitStatus == 0 {
 			err = fmt.Errorf("background worker %s exits without calling WorkerHandle::tick()", worker.fileName)

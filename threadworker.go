@@ -118,6 +118,13 @@ func tearDownWorkerScript(handler *workerThread, exitStatus int) {
 		return
 	}
 
+	// once the start failed, the boots still in progress end too, whatever the
+	// cap on failures says, see waitForBackgroundBoot()
+	if startupHasFailed() {
+		handler.thread.state.Set(state.ShuttingDown)
+		return
+	}
+
 	if worker.maxConsecutiveFailures >= 0 && !watcherIsEnabled && handler.failureCount >= worker.maxConsecutiveFailures &&
 		reportStartupFailure(fmt.Errorf("too many consecutive failures: worker %s has not reached frankenphp_handle_request()", worker.fileName)) {
 		handler.thread.state.Set(state.ShuttingDown)

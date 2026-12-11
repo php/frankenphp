@@ -299,7 +299,10 @@ func (thread *phpThread) drain() {
 // is triggered by setHandler and executed on the PHP thread
 func (thread *phpThread) transitionToNewHandler() string {
 	thread.state.Set(state.TransitionInProgress)
-	thread.state.WaitFor(state.TransitionComplete)
+	// a failed start may stop the thread right after setHandler() completed the
+	// handoff, before this wait began: ShuttingDown ends it too, and the new
+	// handler stops the thread
+	thread.state.WaitFor(state.TransitionComplete, state.ShuttingDown)
 
 	// execute beforeScriptExecution of the new handler
 	return thread.handler.beforeScriptExecution()
