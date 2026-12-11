@@ -41,11 +41,8 @@ type threadHandler interface {
 	beforeScriptExecution() string
 	afterScriptExecution(exitStatus int)
 	frankenPHPContext() *frankenPHPContext
-	// drain is a hook called by drainWorkerThreads right before drainChan is
-	// closed. Handlers that need to wake up a thread parked in a blocking C
-	// call (e.g. by closing a stop pipe) plug their signal in here. All
-	// current handlers are no-ops; this is the seam later handler types use
-	// without having to modify drainWorkerThreads.
+	// called right before drainChan is closed, for the handlers that have a
+	// thread parked in a blocking C call to wake up; a no-op for the others
 	drain()
 }
 
@@ -153,6 +150,13 @@ func (thread *phpThread) releaseAfterFailedReboot(handler threadHandler) {
 		}
 		w.detachThread(thread)
 		go restoreThread(mt, w.num, w.threadsSnapshot, func() (*phpThread, error) { return addWorkerThread(w) })
+	case *backgroundWorkerThread:
+		w := handler.worker
+		if w.onThreadShutdown != nil {
+			w.onThreadShutdown(thread.threadIndex)
+		}
+		w.detachThread(thread)
+		go restoreThread(mt, w.num, w.threadsSnapshot, func() (*phpThread, error) { return addBackgroundWorkerThread(w) })
 	}
 
 	thread.state.Set(state.Reserved)
@@ -230,7 +234,7 @@ func (thread *phpThread) shutdown() {
 		return
 	}
 
-	close(thread.drainChan)
+	thread.drain()
 
 	thread.waitForExit(state.Done)
 
@@ -275,7 +279,7 @@ func (thread *phpThread) setHandler(handler threadHandler) {
 		return
 	}
 
-	close(thread.drainChan)
+	thread.drain()
 
 	thread.state.WaitFor(state.TransitionInProgress)
 	thread.handler = handler
@@ -283,11 +287,22 @@ func (thread *phpThread) setHandler(handler threadHandler) {
 	thread.state.Set(state.TransitionComplete)
 }
 
+// drain tells the handler to yield: drainChan wakes it up from a Go wait, the
+// handler hook from a blocking C call, so a thread parked either way leaves
+// without waiting for the force-kill
+func (thread *phpThread) drain() {
+	thread.handler.drain()
+	close(thread.drainChan)
+}
+
 // transition to a new handler safely
 // is triggered by setHandler and executed on the PHP thread
 func (thread *phpThread) transitionToNewHandler() string {
 	thread.state.Set(state.TransitionInProgress)
-	thread.state.WaitFor(state.TransitionComplete)
+	// a failed start may stop the thread right after setHandler() completed the
+	// handoff, before this wait began: ShuttingDown ends it too, and the new
+	// handler stops the thread
+	thread.state.WaitFor(state.TransitionComplete, state.ShuttingDown)
 
 	// execute beforeScriptExecution of the new handler
 	return thread.handler.beforeScriptExecution()
