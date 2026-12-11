@@ -1740,7 +1740,7 @@ static bool frankenphp_worker_handle_consume(void) {
 /* Waits for the handle to become readable, which is FrankenPHP needing the
  * script, its drain included: timeout_ms at most, without a limit when
  * negative. */
-static void frankenphp_worker_handle_wait(int timeout_ms) {
+static void frankenphp_worker_handle_wait(int64_t timeout_ms) {
   int64_t deadline = timeout_ms < 0 ? -1 : frankenphp_now_ms() + timeout_ms;
   while (!frankenphp_atomic_bool_load(&EG(timed_out))) {
     int slice = FRANKENPHP_WAIT_SLICE_MS;
@@ -1796,14 +1796,15 @@ ZEND_METHOD(FrankenPHP_WorkerHandle, tick) {
   if (!frankenphp_worker_handle_consume()) {
     RETURN_FALSE;
   }
-  /* 0 never waits; null, or past what a duration holds, waits until
-   * FrankenPHP needs the script. What was written before the call was for a
-   * script that waits on its handle, and does not cut this wait short */
+  /* 0 never waits; null, or past what a deadline holds, infinity included,
+   * waits until FrankenPHP needs the script. What was written before the call
+   * was for a script that waits on its handle, and does not cut this wait
+   * short */
   if (timeout_is_null || timeout > 0) {
-    int timeout_ms = -1;
-    if (!timeout_is_null && timeout * 1000 < (double)INT_MAX) {
+    int64_t timeout_ms = -1;
+    if (!timeout_is_null && timeout * 1000 < (double)(INT64_MAX / 2)) {
       /* a wait shorter than the clock's grain still waits */
-      timeout_ms = timeout < 0.001 ? 1 : (int)(timeout * 1000);
+      timeout_ms = timeout < 0.001 ? 1 : (int64_t)(timeout * 1000);
     }
     frankenphp_worker_handle_wait(timeout_ms);
 
