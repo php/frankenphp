@@ -205,6 +205,136 @@ Worker threads come on top of `num_threads`, which counts the threads left for t
 
 When it is not set, `num_threads` defaults to what is left of 2x the number of available CPUs once the workers have their threads, one at the very least: a worker with the default `num` leaves one thread for the other requests.
 
+## Background workers
+
+This feature is experimental.
+
+A background worker runs its script in a loop outside the HTTP request cycle. It is declared like any worker, but with an additional `background` option. It will default to 1 worker thread if no `num` is defined.
+
+```caddyfile
+php_server {
+	worker /path/to/jobs.php {
+		background # run this worker in the background, it will not accept HTTP requests
+	}
+}
+```
+
+Instead of calling `frankenphp_handle_request()`, the background worker script works with `FrankenPHP\BackgroundWorker::current()`, the object of its thread. Calling `ready()` on it marks the worker as ready: the server start waits for it, and not reaching it within the configured `boot_timeout` (30 seconds by default) or PHP's `max_execution_time` fails the startup. A bootstrap that FrankenPHP drains before `ready()`, on a restart or the shutdown, stops cleanly.
+
+`isRunning()` returns `false` once FrankenPHP drains the worker, on a reload or the shutdown: the script must then commence a graceful shutdown. `wait()` sleeps until FrankenPHP needs the script, or for the given timeout in seconds, and returns `isRunning()`.
+
+```php
+// example: refreshSomething() every 60s in a loop
+$worker = FrankenPHP\BackgroundWorker::current();
+$worker->ready();
+
+do {
+    refreshSomething();
+} while ($worker->wait(60.0));
+
+// when wait() returns false we exit the loop and can handle graceful shutdown here
+```
+
+A bootstrap that retries can wait too, and leave on a drain:
+
+```php
+$worker = FrankenPHP\BackgroundWorker::current();
+
+while (!$db = tryConnect()) {
+    if (!$worker->wait(5.0)) {
+        return; // drained during the bootstrap: a clean stop
+    }
+}
+
+$worker->ready();
+```
+
+The worker can also be used as an `Io\Poll\Handle` to execute other non-blocking operations while listening for termination: it becomes readable once FrankenPHP needs the script.
+
+```php
+use Io\Poll\{Context, Event};
+
+$worker = FrankenPHP\BackgroundWorker::current();
+
+$poll = new Context();
+$poll->add($worker, [Event::Read]);
+// plus other handles the script waits on
+
+$worker->ready();
+
+while ($worker->isRunning()) {
+    foreach ($poll->wait() as $watcher) {
+        // the worker triggered, or one of the script's handles
+    }
+
+    doSomeWork();
+}
+
+// drained: return, FrankenPHP re-runs or stops the script
+```
+
+`Io\Poll` comes with PHP 8.6 and polls with `epoll` or `kqueue`. On 8.2 to 8.5 the worker implements the same interface, so the loop above runs unchanged with [symfony/polyfill-io-poll](https://github.com/symfony/polyfill/tree/1.x/src/Io/Poll), which backs the context with `stream_select()`.
+
+It's also possible to integrate the worker with an existing event loop through `getStream()`, for the loops that take streams.
+
+Example with [Revolt](https://revolt.run), the loop of amphp:
+
+```php
+use Revolt\EventLoop;
+
+$worker = FrankenPHP\BackgroundWorker::current();
+EventLoop::onReadable($worker->getStream(), function () use ($worker): void {
+    if (!$worker->isRunning()) {
+        // drained: stop the loop, the script returns and FrankenPHP moves on
+        EventLoop::getDriver()->stop();
+    }
+});
+
+// the script's own watchers go here, and an async bootstrap calls
+// $worker->ready() once done
+$worker->ready();
+
+EventLoop::run();
+```
+
+The stream is only there to be waited on: reading it returns nothing, writing to it fails, and `feof()` does not tell the drain, `isRunning()` does.
+
+`FrankenPHP\BackgroundWorker::current()` can only be called inside a background worker script. Since background workers handle no requests, they also should not be placed in the public root of the server, where they would be treated as any regular PHP file.
+
+Background workers can be distinguished by the `$_SERVER['FRANKENPHP_WORKER_BACKGROUND']` variable, which is set to `1` inside the script, while `$_SERVER['FRANKENPHP_WORKER']` is only set in HTTP workers. Since multiple workers can execute the same script, they can also be distinguished by their name, in `$_SERVER['FRANKENPHP_WORKER_NAME']` for any worker, or `getName()` on the `BackgroundWorker`. FrankenPHP alone sets these three variables: the configuration and the environment can't. Like with regular workers, the background worker thread count is applied on top of the global `num_threads` configuration. Since they don't autoscale, the `max_threads` configuration is currently not allowed.
+
+### Sharing state with background workers
+
+A background worker publishes snapshots in vars namespaces, declared with `vars` on the worker, and requests and other workers read them with `frankenphp_get_vars()`, by namespace:
+
+```caddyfile
+php_server {
+	worker {
+		file config.php
+		background
+		vars redis feature_flags
+	}
+}
+```
+
+```php
+// background worker
+$worker = FrankenPHP\BackgroundWorker::current();
+$worker->setVars('redis', ['dsn' => 'redis://cache:6379']);
+$worker->setVars('feature_flags', ['beta' => true]);
+$worker->ready();
+// ...
+
+// request, HTTP worker or another background worker
+$flags = frankenphp_get_vars('feature_flags');
+```
+
+A namespace has one publisher in a `php_server`, and one among the global workers; a reader gets the one of its `php_server` first, then the global one. In a worker script, what runs between two requests reads as the request before it did, and what runs before the first one as the worker does. One worker may publish as many namespaces as the application wants, so splitting them across workers is a matter of threads, failure caps and timeouts, not of addressing. A worker publishing vars runs a single thread, so each snapshot has one writer, and `getNamespaces()` returns what the configuration declared, before `ready()` too, so one script can publish whatever namespaces it is assigned.
+
+Values must be null, scalars, arrays or enums, and a snapshot can't be larger than `memory_limit`, as its copy lives outside of request memory. Each call replaces the whole snapshot of its namespace and readers get a copy, so the worker can publish at any time and a request always sees a consistent one. Every declared namespace is published before `ready()`, which refuses an unpublished one: since the server accepts requests once the background workers are ready, requests never wait for a snapshot, and while a worker restarts they keep getting its last ones.
+
+`frankenphp_get_vars()` can only block while workers boot, a background worker or the bootstrap of an HTTP worker waiting for the publisher of a namespace. A cycle between background workers throws instead of hanging, and so does a wait once the start failed. A namespace no worker publishes throws a `RuntimeException`.
+
 ## Superglobals behavior
 
 [PHP superglobals](https://www.php.net/manual/language.variables.superglobals.php) (`$_SERVER`, `$_ENV`, `$_GET`...)
