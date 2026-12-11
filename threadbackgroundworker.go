@@ -128,8 +128,7 @@ func (handler *backgroundWorkerThread) startScript() string {
 // setupScript marks the thread as a background worker on the C side and takes
 // ownership of the Go side's end of its stop socket pair.
 func (handler *backgroundWorkerThread) setupScript() error {
-	name := handler.worker.name
-	s := int64(C.frankenphp_set_background_worker_and_get_stop_sock(toUnsafeChar(name), C.size_t(len(name))))
+	s := int64(C.frankenphp_set_background_worker_and_get_stop_sock())
 	if s < 0 {
 		return fmt.Errorf("failed to create the stop socket pair of background worker %q", handler.worker.name)
 	}
@@ -275,6 +274,17 @@ func (handler *backgroundWorkerThread) stopBootTimer() {
 		handler.bootTimer.Stop()
 		handler.bootTimer = nil
 	}
+}
+
+// go_frankenphp_worker_name hands WorkerHandle::getName() the name of the
+// calling worker, in C memory for the C side to copy and free; the C side
+// refuses the other threads
+//
+//export go_frankenphp_worker_name
+func go_frankenphp_worker_name(threadIndex C.uintptr_t) (*C.char, C.size_t) {
+	name := phpThreads[threadIndex].handler.(*backgroundWorkerThread).worker.name
+
+	return C.CString(name), C.size_t(len(name))
 }
 
 //export go_frankenphp_background_worker_ready

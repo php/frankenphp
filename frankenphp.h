@@ -236,8 +236,7 @@ typedef enum {
 } frankenphp_mercure_status;
 
 /* Background worker primitives. */
-intptr_t frankenphp_set_background_worker_and_get_stop_sock(const char *name,
-                                                            size_t name_len);
+intptr_t frankenphp_set_background_worker_and_get_stop_sock(void);
 void frankenphp_worker_close_stop_sock(intptr_t s);
 
 void register_extensions(zend_module_entry **m, int len);

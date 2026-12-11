@@ -152,8 +152,6 @@ static THREAD_LOCAL php_socket_t worker_stop_socks[2] = {SOCK_ERR, SOCK_ERR};
 /* set by the first WorkerHandle::tick() of the current run, the ready
  * point of a background worker */
 static THREAD_LOCAL bool worker_ticked = false;
-/* name of the background worker the thread runs, for WorkerHandle::getName() */
-static THREAD_LOCAL zend_string *worker_name = NULL;
 /* putenv() overrides layered over the other env tables, an IS_NULL entry
  * unsets the variable */
 static THREAD_LOCAL HashTable *sandboxed_env = NULL;
@@ -475,10 +473,6 @@ static void frankenphp_worker_close_stop_socks(void) {
 static void frankenphp_reset_background_worker(void) {
   is_background_worker = false;
   worker_ticked = false;
-  if (worker_name != NULL) {
-    zend_string_release_ex(worker_name, 1);
-    worker_name = NULL;
-  }
   frankenphp_worker_close_stop_socks();
 }
 
@@ -601,16 +595,13 @@ static int frankenphp_worker_open_stop_pair(void) {
   return 0;
 }
 
-/* Marks the calling thread as the background worker of that name, opens its
- * stop socket pair and transfers the Go side's end to the caller, clearing the
- * TLS slot so a later recycle won't double-close it. Returns -1 if the pair
- * could not be created. max_execution_time stays armed until the first
- * tick(), see there. */
-intptr_t frankenphp_set_background_worker_and_get_stop_sock(const char *name,
-                                                            size_t name_len) {
+/* Marks the calling thread as a background worker, opens its stop socket pair
+ * and transfers the Go side's end to the caller, clearing the TLS slot so a
+ * later recycle won't double-close it. Returns -1 if the pair could not be
+ * created. max_execution_time stays armed until the first tick(), see there. */
+intptr_t frankenphp_set_background_worker_and_get_stop_sock(void) {
   frankenphp_reset_background_worker();
   is_background_worker = true;
-  worker_name = zend_string_init(name, name_len, 1);
 
   if (frankenphp_worker_open_stop_pair() != 0) {
     return -1;
@@ -1663,8 +1654,10 @@ ZEND_METHOD(FrankenPHP_WorkerHandle, getName) {
     RETURN_THROWS();
   }
 
-  /* the TLS copy is persistent and goes with the run: return a request one */
-  RETURN_STRINGL(ZSTR_VAL(worker_name), ZSTR_LEN(worker_name));
+  struct go_frankenphp_worker_name_return name =
+      go_frankenphp_worker_name(frankenphp_thread_index());
+  RETVAL_STRINGL(name.r0, name.r1);
+  free(name.r0);
 }
 
 ZEND_METHOD(FrankenPHP_WorkerHandle, getStream) {
