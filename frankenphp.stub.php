@@ -85,6 +85,19 @@ namespace FrankenPHP {
         public function getName(): string {}
 
         /**
+         * The index of this thread in the pool of the worker, from 0 to
+         * getPoolSize() - 1, so that each thread can claim its share of the
+         * work: a run restarted on the thread keeps it, and a thread replacing
+         * another one after a failed reboot takes its index.
+         */
+        public function getPoolIndex(): int {}
+
+        /**
+         * The number of threads of the worker, its num.
+         */
+        public function getPoolSize(): int {}
+
+        /**
          * The ready point and liveness check of a background worker, the
          * background analog of frankenphp_handle_request(). The first call
          * of a run marks the worker ready: the server start waits for it,

@@ -41,6 +41,9 @@ type worker struct {
 	server             *Server
 	stopped            atomic.Bool
 	isBackgroundWorker bool
+	// the thread holding each index of the pool of a background worker, nil
+	// for a free one, see claimPoolIndex(). Guarded by threadMutex
+	poolSlots []*phpThread
 }
 
 var (
@@ -437,7 +440,29 @@ func (worker *worker) detachThread(thread *phpThread) {
 			break
 		}
 	}
+	if i := slices.Index(worker.poolSlots, thread); i >= 0 {
+		worker.poolSlots[i] = nil
+	}
 	worker.threadMutex.Unlock()
+}
+
+// claimPoolIndex gives a thread joining the pool of a background worker the
+// lowest free index, see WorkerHandle::getPoolIndex(): the threads of a pool
+// hold the indexes 0 to num-1, a run restarted on a thread keeps its index, and
+// a thread given back after a failed reboot takes the one of the thread it
+// replaces, which left the pool first
+func (worker *worker) claimPoolIndex(thread *phpThread) int {
+	worker.threadMutex.Lock()
+	defer worker.threadMutex.Unlock()
+
+	if i := slices.Index(worker.poolSlots, nil); i >= 0 {
+		worker.poolSlots[i] = thread
+
+		return i
+	}
+	worker.poolSlots = append(worker.poolSlots, thread)
+
+	return len(worker.poolSlots) - 1
 }
 
 func (worker *worker) threadsSnapshot() []*phpThread {

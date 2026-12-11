@@ -1,5 +1,5 @@
 /* This is a generated file, edit the .stub.php file instead.
- * Stub hash: e3269e20cf63fd5db56edf049e496ccfc7795a45 */
+ * Stub hash: e6a055e91d47b661fd7397e67c3a479959a0485a */
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_frankenphp_handle_request, 0, 1, _IS_BOOL, 0)
 	ZEND_ARG_TYPE_INFO(0, callback, IS_CALLABLE, 0)
@@ -47,6 +47,11 @@ ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_class_FrankenPHP_WorkerHandle_getName, 0, 0, IS_STRING, 0)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_class_FrankenPHP_WorkerHandle_getPoolIndex, 0, 0, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+
+#define arginfo_class_FrankenPHP_WorkerHandle_getPoolSize arginfo_class_FrankenPHP_WorkerHandle_getPoolIndex
+
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_class_FrankenPHP_WorkerHandle_tick, 0, 0, _IS_BOOL, 0)
 	ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, timeout, IS_DOUBLE, 1, "0.0")
 ZEND_END_ARG_INFO()
@@ -62,6 +67,8 @@ ZEND_FUNCTION(mercure_publish);
 ZEND_FUNCTION(frankenphp_log);
 ZEND_METHOD(FrankenPHP_WorkerHandle, __construct);
 ZEND_METHOD(FrankenPHP_WorkerHandle, getName);
+ZEND_METHOD(FrankenPHP_WorkerHandle, getPoolIndex);
+ZEND_METHOD(FrankenPHP_WorkerHandle, getPoolSize);
 ZEND_METHOD(FrankenPHP_WorkerHandle, tick);
 ZEND_METHOD(FrankenPHP_WorkerHandle, getStream);
 
@@ -99,6 +106,8 @@ static const zend_function_entry ext_functions[] = {
 static const zend_function_entry class_FrankenPHP_WorkerHandle_methods[] = {
 	ZEND_ME(FrankenPHP_WorkerHandle, __construct, arginfo_class_FrankenPHP_WorkerHandle___construct, ZEND_ACC_PUBLIC)
 	ZEND_ME(FrankenPHP_WorkerHandle, getName, arginfo_class_FrankenPHP_WorkerHandle_getName, ZEND_ACC_PUBLIC)
+	ZEND_ME(FrankenPHP_WorkerHandle, getPoolIndex, arginfo_class_FrankenPHP_WorkerHandle_getPoolIndex, ZEND_ACC_PUBLIC)
+	ZEND_ME(FrankenPHP_WorkerHandle, getPoolSize, arginfo_class_FrankenPHP_WorkerHandle_getPoolSize, ZEND_ACC_PUBLIC)
 	ZEND_ME(FrankenPHP_WorkerHandle, tick, arginfo_class_FrankenPHP_WorkerHandle_tick, ZEND_ACC_PUBLIC)
 	ZEND_ME(FrankenPHP_WorkerHandle, getStream, arginfo_class_FrankenPHP_WorkerHandle_getStream, ZEND_ACC_PUBLIC)
 	ZEND_FE_END

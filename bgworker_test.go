@@ -440,6 +440,26 @@ func TestBackgroundWorkerPool(t *testing.T) {
 	}
 }
 
+// each thread of a pool gets an index of its own, from 0 to the size of the
+// pool, to claim its share of the work
+func TestBackgroundWorkerPoolIndex(t *testing.T) {
+	dir := t.TempDir()
+	initServers(t,
+		frankenphp.WithWorkers("pool", "testdata/bgworker/pool-index.php", 3,
+			frankenphp.WithWorkerBackground(),
+			frankenphp.WithWorkerEnv(map[string]string{"BG_SENTINEL_DIR": dir}),
+		),
+		frankenphp.WithNumThreads(4),
+	)
+
+	for i := range 3 {
+		assert.Equal(t, strconv.Itoa(i)+"/3", requireFileContentEventually(t, filepath.Join(dir, strconv.Itoa(i))))
+	}
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 3, "an index was given twice, or out of the pool")
+}
+
 // two named background workers of one server may share a script, they are not
 // matched by path
 func TestBackgroundWorkerMultiEntrypoint(t *testing.T) {

@@ -1660,6 +1660,26 @@ ZEND_METHOD(FrankenPHP_WorkerHandle, getName) {
   free(name.r0);
 }
 
+ZEND_METHOD(FrankenPHP_WorkerHandle, getPoolIndex) {
+  ZEND_PARSE_PARAMETERS_NONE();
+
+  if (!frankenphp_worker_handle_usable()) {
+    RETURN_THROWS();
+  }
+
+  RETURN_LONG(go_frankenphp_worker_pool(frankenphp_thread_index()).r0);
+}
+
+ZEND_METHOD(FrankenPHP_WorkerHandle, getPoolSize) {
+  ZEND_PARSE_PARAMETERS_NONE();
+
+  if (!frankenphp_worker_handle_usable()) {
+    RETURN_THROWS();
+  }
+
+  RETURN_LONG(go_frankenphp_worker_pool(frankenphp_thread_index()).r1);
+}
+
 ZEND_METHOD(FrankenPHP_WorkerHandle, getStream) {
   ZEND_PARSE_PARAMETERS_NONE();
 

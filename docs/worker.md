@@ -283,7 +283,7 @@ The stream is readable at worker boot, so the worker will be marked as ready as 
 
 `FrankenPHP\WorkerHandle()` can only be used inside a background worker script. Since background workers handle no requests, they also should not be placed in the public root of the server, where they would be treated as any regular PHP file.
 
-Background workers can be distinguished by the `$_SERVER['FRANKENPHP_WORKER_BACKGROUND']` variable, which is set to `1` inside the script. `$_SERVER['FRANKENPHP_WORKER']` will be empty. Since multiple workers can execute the same script, they can also be distinguished by `getName()` on the `WorkerHandle`. Like with regular workers, the background worker thread count is applied on top of the global `num_threads` configuration. Since they don't autoscale, the `max_threads` configuration is currently not allowed.
+Background workers can be distinguished by the `$_SERVER['FRANKENPHP_WORKER_BACKGROUND']` variable, which is set to `1` inside the script. `$_SERVER['FRANKENPHP_WORKER']` will be empty. Since multiple workers can execute the same script, they can also be distinguished by `getName()` on the `WorkerHandle`. When `num` is more than 1, `getPoolIndex()` returns the index of the thread in the pool, from 0 to `getPoolSize() - 1`, so that each thread can claim its share of the work, a partition of a queue for instance; a restarted run keeps its index. Like with regular workers, the background worker thread count is applied on top of the global `num_threads` configuration. Since they don't autoscale, the `max_threads` configuration is currently not allowed.
 
 ## Superglobals behavior
 

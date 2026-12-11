@@ -564,6 +564,43 @@ func TestRebootThreadCreationFailureBackgroundWorker(t *testing.T) {
 	}, 10*time.Second, 10*time.Millisecond, "the pool must get its thread back once threads can be created again")
 }
 
+// threads given back to a pool after a failed reboot take the indexes the
+// threads they replace held
+func TestRebootThreadCreationFailureKeepsPoolIndexes(t *testing.T) {
+	dir := t.TempDir()
+	assert.NoError(t, Init(WithNumThreads(1), WithWorkers("pool", filepath.Join(testDataPath, "bgworker", "pool-index.php"), 2,
+		WithWorkerBackground(),
+		WithWorkerEnv(map[string]string{"BG_SENTINEL_DIR": dir}),
+	)))
+
+	var failing atomic.Bool
+	failing.Store(true)
+	original := newCThread
+	newCThread = func(threadIndex int) bool { return !failing.Load() && original(threadIndex) }
+	t.Cleanup(func() { newCThread = original })
+	t.Cleanup(Shutdown)
+
+	threads := workers[0].threadsSnapshot()
+	RestartWorkers()
+	for _, thread := range threads {
+		thread.state.WaitFor(state.Reserved)
+	}
+	require.NoError(t, os.RemoveAll(dir))
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	failing.Store(false)
+
+	for i, want := range []string{"0/2", "1/2"} {
+		assert.Eventually(t, func() bool {
+			b, err := os.ReadFile(filepath.Join(dir, strconv.Itoa(i)))
+
+			return err == nil && string(b) == want
+		}, 10*time.Second, 10*time.Millisecond, "index %d was not taken back", i)
+	}
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 2)
+}
+
 // nothing waits for the first tick of a thread given back to a background
 // worker after a failed reboot, Init() is over: neither may the next restart
 // or Shutdown(), which a script crashing before that tick never reaches

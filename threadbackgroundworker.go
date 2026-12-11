@@ -35,7 +35,9 @@ type backgroundWorkerThread struct {
 	isBootingScript bool
 	// the thread was given back after a failed reboot: nothing waits for its
 	// first tick, see setupScript()
-	restored  bool
+	restored bool
+	// the index of the thread in the pool of its worker, see claimPoolIndex()
+	poolIndex int
 	bootTimer *time.Timer
 
 	// the Go side's end of this thread's stop socket pair, the script
@@ -56,7 +58,12 @@ const backgroundBootWarnDelay = 10 * time.Second
 const bootTimeoutKillDelay = time.Second
 
 func convertToBackgroundWorkerThread(thread *phpThread, worker *worker, restored bool) {
-	handler := &backgroundWorkerThread{workerLifecycle: newWorkerLifecycle(thread, worker), restored: restored}
+	handler := &backgroundWorkerThread{
+		workerLifecycle: newWorkerLifecycle(thread, worker),
+		restored:        restored,
+		// before the handoff: the script may ask for it as soon as it runs
+		poolIndex: worker.claimPoolIndex(thread),
+	}
 	handler.stopSock.Store(-1)
 	thread.setHandler(handler)
 	worker.attachThread(thread)
@@ -285,6 +292,17 @@ func go_frankenphp_worker_name(threadIndex C.uintptr_t) (*C.char, C.size_t) {
 	name := phpThreads[threadIndex].handler.(*backgroundWorkerThread).worker.name
 
 	return C.CString(name), C.size_t(len(name))
+}
+
+// go_frankenphp_worker_pool hands WorkerHandle::getPoolIndex() and
+// getPoolSize() the index of the calling thread in the pool of its worker and
+// the size of that pool; the C side refuses the other threads
+//
+//export go_frankenphp_worker_pool
+func go_frankenphp_worker_pool(threadIndex C.uintptr_t) (C.int, C.int) {
+	handler := phpThreads[threadIndex].handler.(*backgroundWorkerThread)
+
+	return C.int(handler.poolIndex), C.int(handler.worker.num)
 }
 
 //export go_frankenphp_background_worker_ready
