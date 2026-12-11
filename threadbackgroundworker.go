@@ -33,7 +33,10 @@ type backgroundWorkerThread struct {
 	// true until the run calls WorkerHandle::tick(), the background analog
 	// of an HTTP worker reaching frankenphp_handle_request()
 	isBootingScript bool
-	bootTimer       *time.Timer
+	// the thread was given back after a failed reboot: nothing waits for its
+	// first tick, see setupScript()
+	restored  bool
+	bootTimer *time.Timer
 
 	// the Go side's end of this thread's stop socket pair, the script
 	// holding the other end; one per thread so pool workers drain
@@ -52,8 +55,8 @@ const backgroundBootWarnDelay = 10 * time.Second
 // once, one stuck in a blocking call never would
 const bootTimeoutKillDelay = time.Second
 
-func convertToBackgroundWorkerThread(thread *phpThread, worker *worker) {
-	handler := &backgroundWorkerThread{workerLifecycle: newWorkerLifecycle(thread, worker)}
+func convertToBackgroundWorkerThread(thread *phpThread, worker *worker, restored bool) {
+	handler := &backgroundWorkerThread{workerLifecycle: newWorkerLifecycle(thread, worker), restored: restored}
 	handler.stopSock.Store(-1)
 	thread.setHandler(handler)
 	worker.attachThread(thread)
@@ -66,11 +69,7 @@ func addBackgroundWorkerThread(worker *worker) (*phpThread, error) {
 	if err != nil {
 		return nil, err
 	}
-	convertToBackgroundWorkerThread(thread, worker)
-	// stable from the start: only Init() waits for the first tick, and a thread
-	// left in TransitionComplete would hold the next reboot and Shutdown(),
-	// which wait for a stable state, for good if its script never ticks
-	thread.state.CompareAndSwap(state.TransitionComplete, state.Ready)
+	convertToBackgroundWorkerThread(thread, worker, true)
 
 	return thread, nil
 }
@@ -135,6 +134,14 @@ func (handler *backgroundWorkerThread) setupScript() error {
 		return fmt.Errorf("failed to create the stop socket pair of background worker %q", handler.worker.name)
 	}
 	handler.stopSock.Store(s)
+
+	// only Init() waits for the first tick: a thread given back after a failed
+	// reboot is stable from its first run, or the next reboot and Shutdown(),
+	// which wait for a stable state, would wait for good on a script that never
+	// ticks. Published here, on the PHP thread, which saw the handoff complete
+	if handler.restored {
+		handler.state.CompareAndSwap(state.TransitionComplete, state.Ready)
+	}
 
 	switch handler.state.Get() {
 	case state.ShuttingDown, state.Rebooting, state.ForceRebooting, state.TransitionRequested:
@@ -226,9 +233,10 @@ func (handler *backgroundWorkerThread) afterScriptExecution(exitStatus int) {
 	// startupFailChan; past it a failing worker keeps restarting with a
 	// louder log line rather than leave the server in a broken half-state.
 	// A worker Init() gave up on stops here whatever the cap says, its
-	// timeout already reported it
+	// timeout already reported it, and so does any worker once the start
+	// failed
 	pastCap := worker.maxConsecutiveFailures >= 0 && handler.failureCount >= worker.maxConsecutiveFailures
-	if worker.bootTimedOut.Load() {
+	if worker.bootTimedOut.Load() || startupHasFailed() {
 		handler.thread.state.Set(state.ShuttingDown)
 
 		return

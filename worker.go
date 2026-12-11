@@ -51,6 +51,13 @@ var (
 	startupFailChan     chan error
 	// the only window where a boot failure reaches startupFailChan: past it, the handlers log and keep restarting
 	startupPhase atomic.Bool
+	// accepting a boot failure and ending the startup phase exclude each other,
+	// see reportStartupFailure()
+	startupFailMu sync.Mutex
+	// closed by the first boot failure of the startup, so the boots still in
+	// progress end too, see waitForBackgroundBoot()
+	startupFailed     chan struct{}
+	startupFailedOnce *sync.Once
 )
 
 // defaultWorkerBootTimeout is how long a background worker may take to reach
@@ -95,52 +102,33 @@ func initWorkers(opts []workerOpt) error {
 	}
 
 	startupFailChan = make(chan error, totalThreadsToStart)
+	startupFailed, startupFailedOnce = make(chan struct{}), &sync.Once{}
 	startupPhase.Store(true)
 
 	for _, w := range workers {
 		for range w.num {
 			thread := getInactivePHPThread()
 			if w.isBackgroundWorker {
-				convertToBackgroundWorkerThread(thread, w)
+				convertToBackgroundWorkerThread(thread, w, false)
 			} else {
 				convertToWorkerThread(thread, w)
 			}
 
-			bootTimeout := time.Duration(0)
-			if w.isBackgroundWorker {
-				bootTimeout = w.bootTimeout
-			}
 			workersReady.Go(func() {
-				if bootTimeout <= 0 {
-					thread.state.WaitFor(state.Ready, state.ShuttingDown, state.Done)
+				if w.isBackgroundWorker {
+					waitForBackgroundBoot(thread, w)
 
 					return
 				}
-
-				if thread.state.WaitForStateWithTimeout(bootTimeout, state.Ready, state.ShuttingDown, state.Done) {
-					return
-				}
-
-				// the script never ticked: stop the thread, so no run starts
-				// after this one, which ends at once if it waits on its handle
-				// and through the force-kill otherwise, the boot is over
-				if !thread.state.CompareAndSwap(state.TransitionComplete, state.ShuttingDown) {
-					return
-				}
-				w.bootTimedOut.Store(true)
-				reportStartupFailure(fmt.Errorf("background worker %q did not call WorkerHandle::tick() within %s", w.name, bootTimeout))
-				if handler, ok := thread.handler.(*backgroundWorkerThread); ok {
-					handler.drain()
-				}
-				if !thread.state.WaitForStateWithTimeout(bootTimeoutKillDelay, state.Done) {
-					thread.sendKillSignal()
-				}
+				thread.state.WaitFor(state.Ready, state.ShuttingDown, state.Done)
 			})
 		}
 	}
 
 	workersReady.Wait()
+	startupFailMu.Lock()
 	startupPhase.Store(false)
+	startupFailMu.Unlock()
 
 	select {
 	case err := <-startupFailChan:
@@ -157,6 +145,8 @@ func initWorkers(opts []workerOpt) error {
 // so Init() fails, and reports whether it did: past the startup phase the
 // handler logs it and keeps restarting. It never blocks.
 func reportStartupFailure(err error) bool {
+	startupFailMu.Lock()
+	defer startupFailMu.Unlock()
 	if !startupPhase.Load() {
 		return false
 	}
@@ -165,8 +155,69 @@ func reportStartupFailure(err error) bool {
 	case startupFailChan <- err:
 	default:
 	}
+	startupFailedOnce.Do(func() { close(startupFailed) })
 
 	return true
+}
+
+// startupHasFailed reports whether a boot failure already failed the start in
+// progress: Init() then only waits for the threads still booting to stop, so
+// their runs are not retried, whatever their worker's cap on failures says
+func startupHasFailed() bool {
+	if !startupPhase.Load() {
+		return false
+	}
+
+	select {
+	case <-startupFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// waitForBackgroundBoot waits for a thread of a background worker to reach its
+// first tick. The boot ends without it once its boot timeout passes, which
+// fails the start, or once another boot failed the start: the thread is then
+// stopped, so no run starts after this one, which ends at once if it waits on
+// its handle and through the force-kill otherwise. Init() returns the first
+// failure without waiting for the boots still in progress
+func waitForBackgroundBoot(thread *phpThread, w *worker) {
+	booted := make(chan struct{})
+	go func() {
+		thread.state.WaitFor(state.Ready, state.ShuttingDown, state.Done)
+		close(booted)
+	}()
+
+	var timeout <-chan time.Time
+	if w.bootTimeout > 0 {
+		timer := time.NewTimer(w.bootTimeout)
+		defer timer.Stop()
+		timeout = timer.C
+	}
+
+	timedOut := false
+	select {
+	case <-booted:
+		return
+	case <-startupFailed:
+	case <-timeout:
+		timedOut = true
+	}
+
+	if !thread.state.CompareAndSwap(state.TransitionComplete, state.ShuttingDown) {
+		return
+	}
+	if timedOut {
+		w.bootTimedOut.Store(true)
+		reportStartupFailure(fmt.Errorf("background worker %q did not call WorkerHandle::tick() within %s", w.name, w.bootTimeout))
+	}
+	if handler, ok := thread.handler.(*backgroundWorkerThread); ok {
+		handler.drain()
+	}
+	if !thread.state.WaitForStateWithTimeout(bootTimeoutKillDelay, state.Done) {
+		thread.sendKillSignal()
+	}
 }
 
 // resolveWorkerFile turns a declared filename into the path a worker runs,

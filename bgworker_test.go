@@ -825,6 +825,19 @@ func TestBackgroundWorkerBootTimeout(t *testing.T) {
 		require.ErrorContains(t, err, `background worker "bg-mute-a" did not call WorkerHandle::tick() within 200ms`)
 	})
 
+	// the first failure ends the start: a boot that would wait forever is
+	// drained, Init() does not wait for it to report what failed
+	t.Run("one worker failing while another waits forever", func(t *testing.T) {
+		start := time.Now()
+		err := initWithin(t,
+			mute("bg-forever", 0, nil),
+			mute("bg-late", 300*time.Millisecond, nil),
+			frankenphp.WithNumThreads(1),
+		)
+		require.ErrorContains(t, err, `background worker "bg-late" did not call WorkerHandle::tick() within 300ms`)
+		assert.Less(t, time.Since(start), 5*time.Second)
+	})
+
 	// a timeout landing between two failed boots stops the next one from starting
 	t.Run("timeout between two failed boots", func(t *testing.T) {
 		countFile := filepath.Join(t.TempDir(), "boots")
