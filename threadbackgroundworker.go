@@ -15,9 +15,9 @@ import (
 
 // backgroundWorkerThread is the threadHandler of background worker scripts:
 // boot the script, re-run it when it exits, restart it with a quadratic
-// backoff when it crashes. The script waits on its WorkerHandle between two
-// tick() calls, and the drain makes tick() return false, so it exits on
-// shutdown, reboot or handler transition.
+// backoff when it crashes. The script declares itself ready with
+// BackgroundWorker::ready(), and the drain makes isRunning() and wait()
+// return false, so it exits on shutdown, reboot or handler transition.
 type backgroundWorkerThread struct {
 	workerLifecycle
 
@@ -30,14 +30,12 @@ type backgroundWorkerThread struct {
 	crashCount   int
 	runStartedAt time.Time
 
-	// true until the run calls WorkerHandle::tick(), the background analog
-	// of an HTTP worker reaching frankenphp_handle_request()
+	// true until the run calls BackgroundWorker::ready(), the background
+	// analog of an HTTP worker reaching frankenphp_handle_request()
 	isBootingScript bool
 	// the thread was given back after a failed reboot: nothing waits for its
-	// first tick, see setupScript()
-	restored bool
-	// the index of the thread in the pool of its worker, see claimPoolIndex()
-	poolIndex int
+	// ready point, see setupScript()
+	restored  bool
 	bootTimer *time.Timer
 
 	// the Go side's end of this thread's stop socket pair, the script
@@ -48,7 +46,7 @@ type backgroundWorkerThread struct {
 }
 
 // backgroundBootWarnDelay is how long a run may go without calling
-// WorkerHandle::tick() before a warning: until then the worker is not ready,
+// BackgroundWorker::ready() before a warning: until then the worker is not ready,
 // and Init() waits for that point unless a boot timeout bounds the wait
 const backgroundBootWarnDelay = 10 * time.Second
 
@@ -58,19 +56,14 @@ const backgroundBootWarnDelay = 10 * time.Second
 const bootTimeoutKillDelay = time.Second
 
 func convertToBackgroundWorkerThread(thread *phpThread, worker *worker, restored bool) {
-	handler := &backgroundWorkerThread{
-		workerLifecycle: newWorkerLifecycle(thread, worker),
-		restored:        restored,
-		// before the handoff: the script may ask for it as soon as it runs
-		poolIndex: worker.claimPoolIndex(thread),
-	}
+	handler := &backgroundWorkerThread{workerLifecycle: newWorkerLifecycle(thread, worker), restored: restored}
 	handler.stopSock.Store(-1)
 	thread.setHandler(handler)
 	worker.attachThread(thread)
 }
 
 // addBackgroundWorkerThread brings a pool back to size after a failed reboot,
-// without waiting for the first tick: a slow boot would hold scalingMu
+// without waiting for its ready point: a slow boot would hold scalingMu
 func addBackgroundWorkerThread(worker *worker) (*phpThread, error) {
 	thread, err := inactivePHPThread()
 	if err != nil {
@@ -135,11 +128,11 @@ func (handler *backgroundWorkerThread) startScript() string {
 // setupScript marks the thread as a background worker on the C side and takes
 // ownership of the Go side's end of its stop socket pair.
 func (handler *backgroundWorkerThread) setupScript() error {
-	// only Init() waits for the first tick: a thread given back after a failed
+	// only Init() waits for the ready point: a thread given back after a failed
 	// reboot is stable from its first run, or the next reboot and Shutdown(),
 	// which wait for a stable state, would wait for good on a script that never
-	// ticks, or on a run that cannot even get its socket pair. Published here,
-	// on the PHP thread, which saw the handoff complete
+	// gets ready, or on a run that cannot even get its socket pair. Published
+	// here, on the PHP thread, which saw the handoff complete
 	if handler.restored {
 		handler.state.CompareAndSwap(state.TransitionComplete, state.Ready)
 	}
@@ -174,7 +167,7 @@ func (handler *backgroundWorkerThread) setupScript() error {
 	logger, ctx, name, threadIndex := fc.logger, fc.ctx, handler.worker.name, handler.thread.threadIndex
 	handler.bootTimer = time.AfterFunc(backgroundBootWarnDelay, func() {
 		if logger.Enabled(ctx, slog.LevelWarn) {
-			logger.LogAttrs(ctx, slog.LevelWarn, "background worker has not called WorkerHandle::tick() yet, it is not ready", slog.String("worker", name), slog.Int("thread", threadIndex))
+			logger.LogAttrs(ctx, slog.LevelWarn, "background worker has not called BackgroundWorker::ready() yet, it is not ready", slog.String("worker", name), slog.Int("thread", threadIndex))
 		}
 	})
 
@@ -183,12 +176,15 @@ func (handler *backgroundWorkerThread) setupScript() error {
 	}
 
 	// the thread stays in TransitionComplete until the script calls
-	// WorkerHandle::tick(), see go_frankenphp_background_worker_ready
+	// BackgroundWorker::ready(), see go_frankenphp_background_worker_ready
 
 	return nil
 }
 
 func (handler *backgroundWorkerThread) afterScriptExecution(exitStatus int) {
+	// FrankenPHP drained the run before it ended: a restart, the shutdown, a
+	// boot timeout or a failed start
+	drained := handler.stopSock.Load() < 0
 	// release the socket on every exit path so the next run gets a fresh
 	// pair; drain() already took it when the exit was drain-triggered
 	handler.drain()
@@ -231,7 +227,20 @@ func (handler *backgroundWorkerThread) afterScriptExecution(exitStatus int) {
 		return
 	}
 
-	// the script exited before calling WorkerHandle::tick(), a clean exit
+	// a bootstrap that leaves on the drain, as one that waits or retries does,
+	// stops cleanly: neither a failure nor a restart. Its next run, if any,
+	// comes from the state the drain set
+	if drained && exitStatus == 0 {
+		metrics.StopWorker(worker.name, StopReasonBootInterrupted)
+
+		if globalLogger.Enabled(globalCtx, slog.LevelDebug) {
+			globalLogger.LogAttrs(globalCtx, slog.LevelDebug, "background worker drained before it was ready", slog.String("worker", worker.name), slog.Int("thread", handler.thread.threadIndex))
+		}
+
+		return
+	}
+
+	// the script exited before calling BackgroundWorker::ready(), a clean exit
 	// included; StopReasonBootFailure skips the ready-gauge decrement,
 	// matching the ReadyWorker call that never happened
 	metrics.StopWorker(worker.name, StopReasonBootFailure)
@@ -254,7 +263,7 @@ func (handler *backgroundWorkerThread) afterScriptExecution(exitStatus int) {
 	if pastCap {
 		var err error
 		if exitStatus == 0 {
-			err = fmt.Errorf("background worker %s exits without calling WorkerHandle::tick()", worker.fileName)
+			err = fmt.Errorf("background worker %s exits without calling BackgroundWorker::ready()", worker.fileName)
 		} else {
 			err = fmt.Errorf("too many consecutive failures: background worker %s keeps crashing", worker.fileName)
 		}
@@ -265,9 +274,9 @@ func (handler *backgroundWorkerThread) afterScriptExecution(exitStatus int) {
 	}
 
 	logLevel := slog.LevelWarn
-	logMsg := "background worker failed before calling WorkerHandle::tick(), restarting"
+	logMsg := "background worker failed before calling BackgroundWorker::ready(), restarting"
 	if exitStatus == 0 {
-		logMsg = "background worker exited without calling WorkerHandle::tick(), restarting"
+		logMsg = "background worker exited without calling BackgroundWorker::ready(), restarting"
 	}
 	if pastCap {
 		logLevel = slog.LevelError
@@ -287,7 +296,7 @@ func (handler *backgroundWorkerThread) stopBootTimer() {
 	}
 }
 
-// go_frankenphp_worker_name hands WorkerHandle::getName() the name of the
+// go_frankenphp_worker_name hands BackgroundWorker::getName() the name of the
 // calling worker, in C memory for the C side to copy and free; the C side
 // refuses the other threads
 //
@@ -298,24 +307,22 @@ func go_frankenphp_worker_name(threadIndex C.uintptr_t) (*C.char, C.size_t) {
 	return C.CString(name), C.size_t(len(name))
 }
 
-// go_frankenphp_worker_pool hands WorkerHandle::getPoolIndex() and
-// getPoolSize() the index of the calling thread in the pool of its worker and
-// the size of that pool; the C side refuses the other threads
+// go_frankenphp_background_worker_running answers BackgroundWorker::isRunning()
+// and wait(): false once the thread is drained, which takes its socket; the C
+// side refuses the other threads
 //
-//export go_frankenphp_worker_pool
-func go_frankenphp_worker_pool(threadIndex C.uintptr_t) (C.int, C.int) {
-	handler := phpThreads[threadIndex].handler.(*backgroundWorkerThread)
-
-	return C.int(handler.poolIndex), C.int(handler.worker.num)
+//export go_frankenphp_background_worker_running
+func go_frankenphp_background_worker_running(threadIndex C.uintptr_t) C.bool {
+	return C.bool(phpThreads[threadIndex].handler.(*backgroundWorkerThread).stopSock.Load() >= 0)
 }
 
 //export go_frankenphp_background_worker_ready
 func go_frankenphp_background_worker_ready(threadIndex C.uintptr_t) {
-	// called on the PHP thread by the first WorkerHandle::tick() of a run;
+	// called on the PHP thread by the first BackgroundWorker::ready() of a run;
 	// that function throws on every other thread kind
 	handler, ok := phpThreads[threadIndex].handler.(*backgroundWorkerThread)
 	if !ok {
-		panic("WorkerHandle::tick() called on a thread that is not a background worker")
+		panic("BackgroundWorker::ready() called on a thread that is not a background worker")
 	}
 
 	if handler.isBootingScript {
@@ -328,7 +335,7 @@ func go_frankenphp_background_worker_ready(threadIndex C.uintptr_t) {
 		handler.state.MarkAsWaiting(true)
 
 		// initWorkers() waits for this state, so a script that fails before
-		// its first tick still fails Init()
+		// its ready point still fails Init()
 		// a CAS, so a boot timeout that won the race keeps its ShuttingDown
 		handler.state.CompareAndSwap(state.TransitionComplete, state.Ready)
 	}

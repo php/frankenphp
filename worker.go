@@ -41,9 +41,6 @@ type worker struct {
 	server             *Server
 	stopped            atomic.Bool
 	isBackgroundWorker bool
-	// the thread holding each index of the pool of a background worker, nil
-	// for a free one, see claimPoolIndex(). Guarded by threadMutex
-	poolSlots []*phpThread
 }
 
 var (
@@ -64,10 +61,10 @@ var (
 )
 
 // defaultWorkerBootTimeout is how long a background worker may take to reach
-// its first WorkerHandle::tick() before Init() fails, on PHP builds without
-// Zend max execution timers: FrankenPHP disables max_execution_time there,
-// and this matches its default. Elsewhere max_execution_time bounds the
-// bootstrap instead. WithWorkerBootTimeout() sets it on any build.
+// BackgroundWorker::ready() before Init() fails, on every build: it matches
+// the default of max_execution_time, which also bounds the bootstrap where
+// Zend max execution timers enforce it, and still holds where they don't, or
+// with max_execution_time 0
 const defaultWorkerBootTimeout = 30 * time.Second
 
 func initWorkers(opts []workerOpt) error {
@@ -180,7 +177,7 @@ func startupHasFailed() bool {
 }
 
 // waitForBackgroundBoot waits for a thread of a background worker to reach its
-// first tick. The boot ends without it once its boot timeout passes, which
+// ready point. The boot ends without it once its boot timeout passes, which
 // fails the start, or once another boot failed the start: the thread is then
 // stopped, so no run starts after this one, which ends at once if it waits on
 // its handle and through the force-kill otherwise. Init() returns the first
@@ -213,7 +210,7 @@ func waitForBackgroundBoot(thread *phpThread, w *worker) {
 	}
 	if timedOut {
 		w.bootTimedOut.Store(true)
-		reportStartupFailure(fmt.Errorf("background worker %q did not call WorkerHandle::tick() within %s", w.name, w.bootTimeout))
+		reportStartupFailure(fmt.Errorf("background worker %q did not call BackgroundWorker::ready() within %s", w.name, w.bootTimeout))
 	}
 	if handler, ok := thread.handler.(*backgroundWorkerThread); ok {
 		handler.drain()
@@ -275,6 +272,10 @@ func checkWorkerDeclaration(o workerOpt, nameTaken func(string) bool, pathTaken 
 		if o.extensionWorkers != nil {
 			return fmt.Errorf("background worker %q cannot be an extension worker, those handle requests", o.name)
 		}
+	} else if o.bootTimeoutIsSet {
+		// the ready point of an HTTP worker is its first request, which no
+		// timeout bounds
+		return fmt.Errorf("worker %q sets a boot timeout, only background workers have one", o.name)
 	} else if o.server == nil {
 		if pathTaken(nil, o.fileName) {
 			return fmt.Errorf("two global workers cannot have the same filename: %q", o.fileName)
@@ -331,20 +332,21 @@ func newWorker(o workerOpt) (*worker, error) {
 		}
 	}
 
-	// a script serving both roles tests which of the two is set; a background
-	// worker gets its name from WorkerHandle::getName()
+	// FrankenPHP alone sets the variables that tell a worker what it is: a
+	// script serving both roles tests which of the two flags is set, and
+	// Symfony Runtime calls frankenphp_handle_request() where it finds
+	// FRANKENPHP_WORKER
+	deleteReservedEnv(o.env)
 	if o.isBackgroundWorker {
 		o.env["FRANKENPHP_WORKER_BACKGROUND\x00"] = "1"
 	} else {
 		o.env["FRANKENPHP_WORKER\x00"] = "1"
 	}
+	o.env["FRANKENPHP_WORKER_NAME\x00"] = o.name
 
 	// a background worker that never reaches its ready point would keep Init()
-	// waiting for ever where max_execution_time is disabled, see initWorkers()
-	bootTimeout := time.Duration(0)
-	if !Config().ZendMaxExecutionTimers {
-		bootTimeout = defaultWorkerBootTimeout
-	}
+	// waiting for ever, see initWorkers()
+	bootTimeout := defaultWorkerBootTimeout
 	if o.bootTimeoutIsSet {
 		bootTimeout = o.bootTimeout
 	}
@@ -372,7 +374,7 @@ func newWorker(o workerOpt) (*worker, error) {
 	w.requestOptions = append(
 		w.requestOptions,
 		WithRequestDocumentRoot(filepath.Dir(o.fileName), false),
-		WithRequestPreparedEnv(o.env),
+		withWorkerEnv(o.env),
 	)
 
 	if o.extensionWorkers != nil {
@@ -440,29 +442,7 @@ func (worker *worker) detachThread(thread *phpThread) {
 			break
 		}
 	}
-	if i := slices.Index(worker.poolSlots, thread); i >= 0 {
-		worker.poolSlots[i] = nil
-	}
 	worker.threadMutex.Unlock()
-}
-
-// claimPoolIndex gives a thread joining the pool of a background worker the
-// lowest free index, see WorkerHandle::getPoolIndex(): the threads of a pool
-// hold the indexes 0 to num-1, a run restarted on a thread keeps its index, and
-// a thread given back after a failed reboot takes the one of the thread it
-// replaces, which left the pool first
-func (worker *worker) claimPoolIndex(thread *phpThread) int {
-	worker.threadMutex.Lock()
-	defer worker.threadMutex.Unlock()
-
-	if i := slices.Index(worker.poolSlots, nil); i >= 0 {
-		worker.poolSlots[i] = thread
-
-		return i
-	}
-	worker.poolSlots = append(worker.poolSlots, thread)
-
-	return len(worker.poolSlots) - 1
 }
 
 func (worker *worker) threadsSnapshot() []*phpThread {
@@ -559,5 +539,28 @@ func (worker *worker) handleRequest(fc *frankenPHPContext) error {
 
 			return ErrMaxWaitTimeExceeded
 		}
+	}
+}
+
+// the variables FrankenPHP sets to tell a worker what it is, as prepared env
+// keys: no env given by the configuration or the process may set them
+var reservedEnv = [...]string{"FRANKENPHP_WORKER\x00", "FRANKENPHP_WORKER_BACKGROUND\x00", "FRANKENPHP_WORKER_NAME\x00"}
+
+// deleteReservedEnv removes the reserved variables from a prepared env
+func deleteReservedEnv(env PreparedEnv) {
+	for _, k := range reservedEnv {
+		delete(env, k)
+	}
+}
+
+// withWorkerEnv sets the env of a worker's script, reserved variables
+// included, where WithRequestPreparedEnv() drops them
+func withWorkerEnv(env PreparedEnv) RequestOption {
+	env = ensurePreparedEnv(env)
+
+	return func(o *frankenPHPContext) error {
+		o.env = env
+
+		return nil
 	}
 }

@@ -1,5 +1,5 @@
 /* This is a generated file, edit the .stub.php file instead.
- * Stub hash: e6a055e91d47b661fd7397e67c3a479959a0485a */
+ * Stub hash: 7a2d246510ecd46e3765c75c700036594c2a1239 */
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_frankenphp_handle_request, 0, 1, _IS_BOOL, 0)
 	ZEND_ARG_TYPE_INFO(0, callback, IS_CALLABLE, 0)
@@ -41,22 +41,25 @@ ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_frankenphp_log, 0, 1, IS_VOID, 0
 	ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, context, IS_ARRAY, 0, "[]")
 ZEND_END_ARG_INFO()
 
-ZEND_BEGIN_ARG_INFO_EX(arginfo_class_FrankenPHP_WorkerHandle___construct, 0, 0, 0)
+ZEND_BEGIN_ARG_INFO_EX(arginfo_class_FrankenPHP_BackgroundWorker___construct, 0, 0, 0)
 ZEND_END_ARG_INFO()
 
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_class_FrankenPHP_WorkerHandle_getName, 0, 0, IS_STRING, 0)
+ZEND_BEGIN_ARG_WITH_RETURN_OBJ_INFO_EX(arginfo_class_FrankenPHP_BackgroundWorker_current, 0, 0, FrankenPHP\\BackgroundWorker, 0)
 ZEND_END_ARG_INFO()
 
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_class_FrankenPHP_WorkerHandle_getPoolIndex, 0, 0, IS_LONG, 0)
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_class_FrankenPHP_BackgroundWorker_getName, 0, 0, IS_STRING, 0)
 ZEND_END_ARG_INFO()
 
-#define arginfo_class_FrankenPHP_WorkerHandle_getPoolSize arginfo_class_FrankenPHP_WorkerHandle_getPoolIndex
-
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_class_FrankenPHP_WorkerHandle_tick, 0, 0, _IS_BOOL, 0)
-	ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, timeout, IS_DOUBLE, 1, "0.0")
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_class_FrankenPHP_BackgroundWorker_ready, 0, 0, IS_VOID, 0)
 ZEND_END_ARG_INFO()
 
-#define arginfo_class_FrankenPHP_WorkerHandle_getStream arginfo_class_FrankenPHP_WorkerHandle___construct
+#define arginfo_class_FrankenPHP_BackgroundWorker_isRunning arginfo_frankenphp_finish_request
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_class_FrankenPHP_BackgroundWorker_wait, 0, 0, _IS_BOOL, 0)
+	ZEND_ARG_TYPE_INFO_WITH_DEFAULT_VALUE(0, timeout, IS_DOUBLE, 1, "null")
+ZEND_END_ARG_INFO()
+
+#define arginfo_class_FrankenPHP_BackgroundWorker_getStream arginfo_class_FrankenPHP_BackgroundWorker___construct
 
 ZEND_FUNCTION(frankenphp_handle_request);
 ZEND_FUNCTION(headers_send);
@@ -65,12 +68,13 @@ ZEND_FUNCTION(frankenphp_request_headers);
 ZEND_FUNCTION(frankenphp_response_headers);
 ZEND_FUNCTION(mercure_publish);
 ZEND_FUNCTION(frankenphp_log);
-ZEND_METHOD(FrankenPHP_WorkerHandle, __construct);
-ZEND_METHOD(FrankenPHP_WorkerHandle, getName);
-ZEND_METHOD(FrankenPHP_WorkerHandle, getPoolIndex);
-ZEND_METHOD(FrankenPHP_WorkerHandle, getPoolSize);
-ZEND_METHOD(FrankenPHP_WorkerHandle, tick);
-ZEND_METHOD(FrankenPHP_WorkerHandle, getStream);
+ZEND_METHOD(FrankenPHP_BackgroundWorker, __construct);
+ZEND_METHOD(FrankenPHP_BackgroundWorker, current);
+ZEND_METHOD(FrankenPHP_BackgroundWorker, getName);
+ZEND_METHOD(FrankenPHP_BackgroundWorker, ready);
+ZEND_METHOD(FrankenPHP_BackgroundWorker, isRunning);
+ZEND_METHOD(FrankenPHP_BackgroundWorker, wait);
+ZEND_METHOD(FrankenPHP_BackgroundWorker, getStream);
 
 static const zend_function_entry ext_functions[] = {
 	ZEND_FE(frankenphp_handle_request, arginfo_frankenphp_handle_request)
@@ -103,13 +107,14 @@ static const zend_function_entry ext_functions[] = {
 	ZEND_FE_END
 };
 
-static const zend_function_entry class_FrankenPHP_WorkerHandle_methods[] = {
-	ZEND_ME(FrankenPHP_WorkerHandle, __construct, arginfo_class_FrankenPHP_WorkerHandle___construct, ZEND_ACC_PUBLIC)
-	ZEND_ME(FrankenPHP_WorkerHandle, getName, arginfo_class_FrankenPHP_WorkerHandle_getName, ZEND_ACC_PUBLIC)
-	ZEND_ME(FrankenPHP_WorkerHandle, getPoolIndex, arginfo_class_FrankenPHP_WorkerHandle_getPoolIndex, ZEND_ACC_PUBLIC)
-	ZEND_ME(FrankenPHP_WorkerHandle, getPoolSize, arginfo_class_FrankenPHP_WorkerHandle_getPoolSize, ZEND_ACC_PUBLIC)
-	ZEND_ME(FrankenPHP_WorkerHandle, tick, arginfo_class_FrankenPHP_WorkerHandle_tick, ZEND_ACC_PUBLIC)
-	ZEND_ME(FrankenPHP_WorkerHandle, getStream, arginfo_class_FrankenPHP_WorkerHandle_getStream, ZEND_ACC_PUBLIC)
+static const zend_function_entry class_FrankenPHP_BackgroundWorker_methods[] = {
+	ZEND_ME(FrankenPHP_BackgroundWorker, __construct, arginfo_class_FrankenPHP_BackgroundWorker___construct, ZEND_ACC_PRIVATE)
+	ZEND_ME(FrankenPHP_BackgroundWorker, current, arginfo_class_FrankenPHP_BackgroundWorker_current, ZEND_ACC_PUBLIC|ZEND_ACC_STATIC)
+	ZEND_ME(FrankenPHP_BackgroundWorker, getName, arginfo_class_FrankenPHP_BackgroundWorker_getName, ZEND_ACC_PUBLIC)
+	ZEND_ME(FrankenPHP_BackgroundWorker, ready, arginfo_class_FrankenPHP_BackgroundWorker_ready, ZEND_ACC_PUBLIC)
+	ZEND_ME(FrankenPHP_BackgroundWorker, isRunning, arginfo_class_FrankenPHP_BackgroundWorker_isRunning, ZEND_ACC_PUBLIC)
+	ZEND_ME(FrankenPHP_BackgroundWorker, wait, arginfo_class_FrankenPHP_BackgroundWorker_wait, ZEND_ACC_PUBLIC)
+	ZEND_ME(FrankenPHP_BackgroundWorker, getStream, arginfo_class_FrankenPHP_BackgroundWorker_getStream, ZEND_ACC_PUBLIC)
 	ZEND_FE_END
 };
 
@@ -135,11 +140,11 @@ static zend_class_entry *register_class_FrankenPHP_RequestBodyTooLargeException(
 	return class_entry;
 }
 
-static zend_class_entry *register_class_FrankenPHP_WorkerHandle(void)
+static zend_class_entry *register_class_FrankenPHP_BackgroundWorker(void)
 {
 	zend_class_entry ce, *class_entry;
 
-	INIT_NS_CLASS_ENTRY(ce, "FrankenPHP", "WorkerHandle", class_FrankenPHP_WorkerHandle_methods);
+	INIT_NS_CLASS_ENTRY(ce, "FrankenPHP", "BackgroundWorker", class_FrankenPHP_BackgroundWorker_methods);
 #if (PHP_VERSION_ID >= 80400)
 	class_entry = zend_register_internal_class_with_flags(&ce, NULL, ZEND_ACC_FINAL|ZEND_ACC_NO_DYNAMIC_PROPERTIES|ZEND_ACC_NOT_SERIALIZABLE);
 #else

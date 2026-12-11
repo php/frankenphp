@@ -68,15 +68,21 @@ namespace FrankenPHP {
      * @strict-properties
      * @not-serializable
      *
-     * EXPERIMENTAL: the handle of the current background worker, the one
-     * point where the script and FrankenPHP meet. Constructing it outside
-     * a background worker throws. It implements Io\Poll\Handle, so an
-     * Io\Poll\Context waits on it directly, the one of PHP 8.6 or the one
-     * of symfony/polyfill-io-poll below that.
+     * EXPERIMENTAL: the background worker running the current thread, the
+     * one point where its script and FrankenPHP meet. It implements
+     * Io\Poll\Handle, so an Io\Poll\Context waits on it directly, the one
+     * of PHP 8.6 or the one of symfony/polyfill-io-poll below that.
      */
-    final class WorkerHandle
+    final class BackgroundWorker
     {
-        public function __construct() {}
+        private function __construct() {}
+
+        /**
+         * The background worker of the calling thread, the same object for
+         * as long as something holds it. It marks nothing, so the bootstrap
+         * can prepare before ready(). Throws outside a background worker.
+         */
+        public static function current(): BackgroundWorker {}
 
         /**
          * The name of the worker, as declared or generated from the script
@@ -85,45 +91,36 @@ namespace FrankenPHP {
         public function getName(): string {}
 
         /**
-         * The index of this thread in the pool of the worker, from 0 to
-         * getPoolSize() - 1, so that each thread can claim its share of the
-         * work: a run restarted on the thread keeps it, and a thread replacing
-         * another one after a failed reboot takes its index.
+         * The ready point of the worker, the background analog of the first
+         * frankenphp_handle_request(): the server start waits for it, and an
+         * exit before it counts as a failure, unless FrankenPHP drained the
+         * worker meanwhile. max_execution_time applies until this call and
+         * not after. Later calls do nothing.
          */
-        public function getPoolIndex(): int {}
+        public function ready(): void {}
 
         /**
-         * The number of threads of the worker, its num.
+         * False once FrankenPHP drains the worker, on shutdown, reboot or
+         * restart, so the script can leave its loop, and from then on. A
+         * query, valid before ready() too.
          */
-        public function getPoolSize(): int {}
+        public function isRunning(): bool {}
 
         /**
-         * The ready point and liveness check of a background worker, the
-         * background analog of frankenphp_handle_request(). The first call
-         * of a run marks the worker ready: the server start waits for it,
-         * and an exit before it counts as a failure. max_execution_time
-         * applies until that call and not after. It returns false once
-         * FrankenPHP drains the worker, on shutdown, reboot or restart, so
-         * the script can leave its loop, and true otherwise. It never
-         * hands out work. Given a timeout, in seconds, it waits that long
-         * at most for FrankenPHP to need the script, without a limit when
-         * null: all a script with nothing else to wait on needs. Without
-         * one it never waits: the script waits on the handle, or on the
-         * stream of getStream(), and calls this when it is readable, which
-         * also consumes whatever FrankenPHP wrote there.
+         * Sleeps until FrankenPHP needs the script, or the timeout in
+         * seconds passes, without a limit when null, then returns
+         * isRunning(). Valid before ready() too, so a bootstrap that
+         * retries can leave on a drain.
          */
-        public function tick(?float $timeout = 0.0): bool {}
+        public function wait(?float $timeout = null): bool {}
 
         /**
-         * The stream to wait on, alone or with the script's own streams: it
-         * becomes readable when FrankenPHP needs the script's attention,
-         * its drain included. Only waiting on it is supported, through
-         * stream_select() or a blocking read; what it carries is not part
-         * of the contract and tick() consumes it. Reading it steals those
-         * bytes from tick(), and throws before the first tick() when the
-         * read would block. Writing to it goes nowhere. Closing it is
-         * safe: a handle hands out one stream, a fresh one over the same
-         * socket once the script closed it.
+         * Not recommended: pass the worker itself to an Io\Poll\Context. The
+         * stream is for the event loops that take one, until they accept
+         * Io\Poll\Handle: it becomes readable when FrankenPHP needs the
+         * script, its drain included. Reads return nothing at once, writes
+         * fail, and feof() does not tell the drain, isRunning() does.
+         * Closing it is safe: the next call hands out a fresh one.
          *
          * @return resource
          */

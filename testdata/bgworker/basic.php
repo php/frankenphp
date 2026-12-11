@@ -9,12 +9,13 @@ if (!empty($_SERVER['BG_SENTINEL'])) {
     @touch($_SERVER['BG_SENTINEL']);
 }
 
-// Ready, then park on the handle until FrankenPHP drains us: the drain
-// closes the other end of the socket pair, which lands as EOF here and
-// makes the next tick return false.
-$handle = new \FrankenPHP\WorkerHandle();
-$stream = $handle->getStream();
-while ($handle->tick()) {
+// Ready, then park on the stream until FrankenPHP drains us: the drain
+// closes the other end of the socket pair, which makes the stream readable
+// and isRunning() return false.
+$worker = \FrankenPHP\BackgroundWorker::current();
+$worker->ready();
+$stream = $worker->getStream();
+while ($worker->isRunning()) {
     $read = [$stream];
     $write = $except = null;
     stream_select($read, $write, $except, null);

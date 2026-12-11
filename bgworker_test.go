@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dunglas/frankenphp"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -108,7 +109,7 @@ func TestBackgroundWorkerOnServer(t *testing.T) {
 		frankenphp.WithNumThreads(2),
 	)
 
-	// named.php touches "<BG_SENTINEL_DIR>/<WorkerHandle::getName()>"
+	// named.php touches "<BG_SENTINEL_DIR>/<BackgroundWorker::getName()>"
 	requireFileEventually(t, filepath.Join(tmp, "jobs"), "background worker did not touch its per-name sentinel")
 
 	body := serverGet(t, server, "http://example.com/index.php")
@@ -126,32 +127,26 @@ func TestBackgroundWorkerValidation(t *testing.T) {
 			),
 			frankenphp.WithNumThreads(2),
 		)
-		require.ErrorContains(t, err, "without calling WorkerHandle::tick()")
+		require.ErrorContains(t, err, "without calling BackgroundWorker::ready()")
 	})
 
-	t.Run("fetching the handle without ticking fails startup", func(t *testing.T) {
+	t.Run("taking the worker without calling ready() fails startup", func(t *testing.T) {
 		err := frankenphp.Init(
-			frankenphp.WithWorkers("bg-no-tick", "testdata/bgworker/fetch-no-tick.php", 1,
+			frankenphp.WithWorkers("bg-no-tick", "testdata/bgworker/no-ready.php", 1,
 				frankenphp.WithWorkerBackground(),
 				frankenphp.WithWorkerMaxFailures(2),
 			),
 			frankenphp.WithNumThreads(2),
 		)
-		require.ErrorContains(t, err, "without calling WorkerHandle::tick()")
+		require.ErrorContains(t, err, "without calling BackgroundWorker::ready()")
 	})
 
-	t.Run("a read that would block before the first tick fails startup", func(t *testing.T) {
-		sentinel := filepath.Join(t.TempDir(), "error.txt")
+	t.Run("a boot timeout on an HTTP worker is rejected", func(t *testing.T) {
 		err := frankenphp.Init(
-			frankenphp.WithWorkers("bg-reads", "testdata/bgworker/read-before-tick.php", 1,
-				frankenphp.WithWorkerBackground(),
-				frankenphp.WithWorkerMaxFailures(1),
-				frankenphp.WithWorkerEnv(map[string]string{"BG_SENTINEL": sentinel}),
-			),
+			frankenphp.WithWorkers("http-timed", "testdata/worker.php", 1, frankenphp.WithWorkerBootTimeout(time.Second)),
 			frankenphp.WithNumThreads(2),
 		)
-		require.ErrorContains(t, err, "keeps crashing")
-		assert.Equal(t, `FrankenPHP\WorkerHandle: reading the stream would block before the first tick()`, requireFileContentEventually(t, sentinel))
+		require.ErrorContains(t, err, `worker "http-timed" sets a boot timeout, only background workers have one`)
 	})
 
 	t.Run("max_threads is rejected", func(t *testing.T) {
@@ -190,61 +185,6 @@ func TestBackgroundWorkerCannotHandleRequests(t *testing.T) {
 	require.ErrorContains(t, err, `background worker "jobs" cannot handle requests`)
 }
 
-// a blocking read is a wait too: it reports the worker ready, and the EOF of
-// the drain unblocks it
-func TestBackgroundWorkerParksOnRead(t *testing.T) {
-	tmp := t.TempDir()
-	sentinel := filepath.Join(tmp, "bg-read.sentinel")
-
-	t.Cleanup(frankenphp.Shutdown)
-	require.NoError(t, frankenphp.Init(
-		frankenphp.WithWorkers("bg-read", "testdata/bgworker/read.php", 1,
-			frankenphp.WithWorkerBackground(),
-			frankenphp.WithWorkerEnv(map[string]string{"BG_SENTINEL": sentinel}),
-		),
-		frankenphp.WithNumThreads(2),
-	))
-	requireFileEventually(t, sentinel, "background worker parked on a read did not start")
-
-	done := make(chan struct{})
-	go func() {
-		frankenphp.Shutdown()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Shutdown did not return within 10s: the read did not observe EOF")
-	}
-}
-
-// a blocking receive reaches the stream through the transport API rather than
-// the read op, so Init() would hang if only reads reported readiness
-func TestBackgroundWorkerParksOnReceive(t *testing.T) {
-	sentinel := filepath.Join(t.TempDir(), "bg-recv.sentinel")
-
-	t.Cleanup(frankenphp.Shutdown)
-	require.NoError(t, frankenphp.Init(
-		frankenphp.WithWorkers("bg-recv", "testdata/bgworker/recv.php", 1,
-			frankenphp.WithWorkerBackground(),
-			frankenphp.WithWorkerEnv(map[string]string{"BG_SENTINEL": sentinel}),
-		),
-		frankenphp.WithNumThreads(2),
-	))
-	requireFileEventually(t, sentinel, "background worker parked on a receive did not start")
-
-	done := make(chan struct{})
-	go func() {
-		frankenphp.Shutdown()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Shutdown did not return within 10s: the receive did not observe EOF")
-	}
-}
-
 func TestBackgroundWorkerRestartDrainsParkedScript(t *testing.T) {
 	tmp := t.TempDir()
 	countFile := filepath.Join(tmp, "bg-count.log")
@@ -267,53 +207,48 @@ func TestBackgroundWorkerRestartDrainsParkedScript(t *testing.T) {
 	require.Eventually(t, func() bool { return runs() == 2 }, 5*time.Second, 25*time.Millisecond, "background worker was not re-run after the restart")
 }
 
-func TestWorkerHandleOutsideBackgroundWorker(t *testing.T) {
+func TestBackgroundWorkerOutsideABackgroundWorker(t *testing.T) {
 	server, err := frankenphp.NewServer(testDataDir)
 	require.NoError(t, err)
 	initServers(t, frankenphp.WithServer(server), frankenphp.WithNumThreads(1))
 
 	body := serverGet(t, server, "http://example.com/handle-outside.php")
 
-	assert.Contains(t, body, `FrankenPHP\WorkerHandle can only be created from a background worker`)
+	assert.Contains(t, body, `FrankenPHP\BackgroundWorker can only be used from a background worker`)
 }
 
-// without the wake-up sent at start, a script that only ticks when its handle
-// is readable would keep Init() waiting until the drain
-func TestBackgroundWorkerLoopTicksOnItsOwn(t *testing.T) {
-	sentinel := filepath.Join(t.TempDir(), "loop.sentinel")
-	initServers(t,
-		frankenphp.WithWorkers("bg-loop", "testdata/bgworker/loop.php", 1,
-			frankenphp.WithWorkerBackground(),
-			frankenphp.WithWorkerEnv(map[string]string{"BG_SENTINEL": sentinel}),
-		),
-		frankenphp.WithNumThreads(2),
-	)
-	requireFileEventually(t, sentinel, "background worker did not start")
-}
-
-// the handle is readable at start and quiet once a tick returned, so a loop
-// selecting on it blocks instead of spinning
-func TestBackgroundWorkerTickLeavesTheHandleQuiet(t *testing.T) {
+// the stream of the worker only serves to wait: quiet until the drain, since
+// nothing is written at start, reads return nothing at once and writes fail;
+// once drained it is readable and isRunning() says false
+func TestBackgroundWorkerStreamOnlyWaits(t *testing.T) {
 	sentinel := filepath.Join(t.TempDir(), "readable.txt")
-	initServers(t,
+
+	t.Cleanup(frankenphp.Shutdown)
+	require.NoError(t, frankenphp.Init(
 		frankenphp.WithWorkers("bg-readable", "testdata/bgworker/readable.php", 1,
 			frankenphp.WithWorkerBackground(),
 			frankenphp.WithWorkerEnv(map[string]string{"BG_SENTINEL": sentinel}),
 		),
 		frankenphp.WithNumThreads(2),
-	)
+	))
+	const before = "start:quiet after ready:quiet read:'' write:false"
+	assert.Equal(t, before, requireFileContentEventually(t, sentinel))
 
-	assert.Equal(t, "start:readable after tick:quiet after second tick:quiet", requireFileContentEventually(t, sentinel))
+	// Shutdown() waits for the script to leave, so the file is final after it
+	frankenphp.Shutdown()
+	b, err := os.ReadFile(sentinel)
+	require.NoError(t, err)
+	assert.Equal(t, before+" drained:readable running:false", string(b))
 }
 
-// true while the worker runs, false once it is drained, and still false on the
-// next call
-func TestBackgroundWorkerTick(t *testing.T) {
-	sentinel := filepath.Join(t.TempDir(), "ticks.txt")
+// isRunning() is true before ready() and after it while the worker runs, false
+// once it is drained, and still false on the next call
+func TestBackgroundWorkerIsRunning(t *testing.T) {
+	sentinel := filepath.Join(t.TempDir(), "running.txt")
 
 	t.Cleanup(frankenphp.Shutdown)
 	require.NoError(t, frankenphp.Init(
-		frankenphp.WithWorkers("bg-tick", "testdata/bgworker/tick.php", 1,
+		frankenphp.WithWorkers("bg-running", "testdata/bgworker/running.php", 1,
 			frankenphp.WithWorkerBackground(),
 			frankenphp.WithWorkerEnv(map[string]string{"BG_SENTINEL": sentinel}),
 		),
@@ -328,14 +263,14 @@ func TestBackgroundWorkerTick(t *testing.T) {
 	assert.Equal(t, "true true false false", string(b))
 }
 
-// tickWaitLines starts a worker that waits in tick() with the given timeout
-// and returns what reads the returns of tick() it recorded so far
-func tickWaitLines(t *testing.T, timeout string) func() []string {
-	sentinel := filepath.Join(t.TempDir(), "tick-wait.txt")
+// waitLines starts a worker that waits in wait() with the given timeout and
+// returns what reads the returns of wait() it recorded so far
+func waitLines(t *testing.T, timeout string) func() []string {
+	sentinel := filepath.Join(t.TempDir(), "wait.txt")
 
 	t.Cleanup(frankenphp.Shutdown)
 	require.NoError(t, frankenphp.Init(
-		frankenphp.WithWorkers("bg-tick-wait", "testdata/bgworker/tick-wait.php", 1,
+		frankenphp.WithWorkers("bg-wait", "testdata/bgworker/wait.php", 1,
 			frankenphp.WithWorkerBackground(),
 			frankenphp.WithWorkerEnv(map[string]string{"BG_SENTINEL": sentinel, "BG_TIMEOUT": timeout}),
 		),
@@ -349,19 +284,18 @@ func tickWaitLines(t *testing.T, timeout string) func() []string {
 	}
 }
 
-// given a timeout, tick() is where the script waits: the timeout ends each
-// wait, the first one included whatever was written on the handle at start,
-// and the drain ends the last one
-func TestBackgroundWorkerTickWaits(t *testing.T) {
-	lines := tickWaitLines(t, "0.2")
-	require.Eventually(t, func() bool { return len(lines()) >= 3 }, 5*time.Second, 25*time.Millisecond, "tick() did not return on its timeout")
+// given a timeout, wait() returns once it passed, and the drain ends the last
+// wait at once
+func TestBackgroundWorkerWaits(t *testing.T) {
+	lines := waitLines(t, "0.2")
+	require.Eventually(t, func() bool { return len(lines()) >= 3 }, 5*time.Second, 25*time.Millisecond, "wait() did not return on its timeout")
 
 	seen := lines()
-	assert.Equal(t, `FrankenPHP\WorkerHandle::tick(): Argument #1 ($timeout) must be greater than or equal to 0`, seen[0])
+	assert.Equal(t, `FrankenPHP\BackgroundWorker::wait(): Argument #1 ($timeout) must be greater than or equal to 0`, seen[0])
 	for _, line := range seen[1:] {
-		ms, err := strconv.Atoi(strings.TrimPrefix(line, "tick "))
+		ms, err := strconv.Atoi(strings.TrimPrefix(line, "wait "))
 		require.NoError(t, err, line)
-		assert.GreaterOrEqual(t, ms, 190, "tick() returned ahead of its timeout")
+		assert.GreaterOrEqual(t, ms, 190, "wait() returned ahead of its timeout")
 	}
 
 	frankenphp.Shutdown()
@@ -369,12 +303,12 @@ func TestBackgroundWorkerTickWaits(t *testing.T) {
 	assert.True(t, strings.HasPrefix(seen[len(seen)-1], "drained "), seen[len(seen)-1])
 }
 
-// with null, tick() waits until FrankenPHP needs the script: nothing but the
+// with null, wait() waits until FrankenPHP needs the script: nothing but the
 // drain here, which ends the wait at once
-func TestBackgroundWorkerTickWaitsForTheDrain(t *testing.T) {
-	lines := tickWaitLines(t, "null")
+func TestBackgroundWorkerWaitsForTheDrain(t *testing.T) {
+	lines := waitLines(t, "null")
 	require.Eventually(t, func() bool { return len(lines()) == 1 }, 5*time.Second, 25*time.Millisecond, "the script did not start")
-	require.Never(t, func() bool { return len(lines()) > 1 }, 300*time.Millisecond, 25*time.Millisecond, "tick() did not wait")
+	require.Never(t, func() bool { return len(lines()) > 1 }, 300*time.Millisecond, 25*time.Millisecond, "wait() did not wait")
 
 	start := time.Now()
 	frankenphp.Shutdown()
@@ -386,29 +320,36 @@ func TestBackgroundWorkerTickWaitsForTheDrain(t *testing.T) {
 }
 
 // an HTTP worker sees FRANKENPHP_WORKER as it always did, a background one
-// FRANKENPHP_WORKER_BACKGROUND and no FRANKENPHP_WORKER, its declared name
-// coming from WorkerHandle::getName()
+// FRANKENPHP_WORKER_BACKGROUND and no FRANKENPHP_WORKER, both their name in
+// FRANKENPHP_WORKER_NAME, and a classic request none of the three. FrankenPHP
+// alone sets them: an env of the server or of the worker giving them other
+// values is ignored, so that a background worker never looks like an HTTP one
 func TestWorkerNameInServerVars(t *testing.T) {
 	sentinel := filepath.Join(t.TempDir(), "flag.txt")
-	server, err := frankenphp.NewServer(testDataDir)
+	forged := map[string]string{"FRANKENPHP_WORKER": "forged", "FRANKENPHP_WORKER_BACKGROUND": "forged", "FRANKENPHP_WORKER_NAME": "forged"}
+	server, err := frankenphp.NewServer(testDataDir, frankenphp.WithServerEnv(forged))
 	require.NoError(t, err)
 	initServers(t,
 		frankenphp.WithServer(server),
-		frankenphp.WithWorkers("web", testDataDir+"worker-name.php", 1, frankenphp.WithWorkerServerScope(server)),
+		frankenphp.WithWorkers("web", testDataDir+"worker-name.php", 1, frankenphp.WithWorkerServerScope(server), frankenphp.WithWorkerEnv(forged)),
 		frankenphp.WithWorkers("jobs", "testdata/bgworker/flag.php", 1,
 			frankenphp.WithWorkerBackground(),
 			frankenphp.WithWorkerServerScope(server),
-			frankenphp.WithWorkerEnv(map[string]string{"BG_SENTINEL": sentinel}),
+			frankenphp.WithWorkerEnv(map[string]string{"BG_SENTINEL": sentinel, "FRANKENPHP_WORKER": "forged", "FRANKENPHP_WORKER_NAME": "forged"}),
 		),
 		frankenphp.WithNumThreads(3),
 	)
 
-	assert.Equal(t, "1 http", serverGet(t, server, "http://example.com/worker-name.php"))
+	assert.True(t, strings.HasPrefix(serverGet(t, server, "http://example.com/worker-name.php"), "boot: 1 http web,"))
 
 	flag := requireFileContentEventually(t, sentinel)
 	assert.Contains(t, flag, "'worker' => 'unset'")
 	assert.Contains(t, flag, "'background' => '1'")
+	assert.Contains(t, flag, "'name_var' => 'jobs'")
+	assert.Contains(t, flag, `'getenv' => '[false,"1","jobs"]'`)
 	assert.Contains(t, flag, "'name' => 'jobs'")
+
+	assert.JSONEq(t, `{"worker":[null,false],"background":[null,false],"name":[null,false]}`, serverGet(t, server, "http://example.com/worker-vars.php"))
 }
 
 // the threads of a pool share the name, park on a handle each, and one drain
@@ -438,26 +379,6 @@ func TestBackgroundWorkerPool(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Shutdown did not drain the whole pool within 10s")
 	}
-}
-
-// each thread of a pool gets an index of its own, from 0 to the size of the
-// pool, to claim its share of the work
-func TestBackgroundWorkerPoolIndex(t *testing.T) {
-	dir := t.TempDir()
-	initServers(t,
-		frankenphp.WithWorkers("pool", "testdata/bgworker/pool-index.php", 3,
-			frankenphp.WithWorkerBackground(),
-			frankenphp.WithWorkerEnv(map[string]string{"BG_SENTINEL_DIR": dir}),
-		),
-		frankenphp.WithNumThreads(4),
-	)
-
-	for i := range 3 {
-		assert.Equal(t, strconv.Itoa(i)+"/3", requireFileContentEventually(t, filepath.Join(dir, strconv.Itoa(i))))
-	}
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	assert.Len(t, entries, 3, "an index was given twice, or out of the pool")
 }
 
 // two named background workers of one server may share a script, they are not
@@ -539,7 +460,7 @@ func TestBackgroundWorkerDefaultsToOneThread(t *testing.T) {
 	assert.Len(t, debug.ThreadDebugStates, 2)
 }
 
-// max_execution_time applies until the first tick, a setup that outlives it
+// max_execution_time applies until ready(), a setup that outlives it
 // fails Init(). The limit is PHP's, so the test only runs where its timers are
 // known to fire under FrankenPHP: the max execution timers of Linux ZTS builds
 func TestBackgroundWorkerBootstrapIsBounded(t *testing.T) {
@@ -566,9 +487,9 @@ func TestBackgroundWorkerBootstrapIsBounded(t *testing.T) {
 	assert.Equal(t, 1, bytes.Count(b, []byte("\n")), "the limit should have ended the one and only boot")
 }
 
-// past its first tick, a parked script is cut short by neither of the two
-// limits it never disables itself: max_execution_time, disarmed by the tick,
-// and default_socket_timeout, which the handle's stream overrides
+// past ready(), a parked script is cut short by neither of the two limits it
+// never disables itself: max_execution_time, disarmed by ready(), and
+// default_socket_timeout, which wait() does not use
 func TestBackgroundWorkerParkingIsNotInterrupted(t *testing.T) {
 	countFile := filepath.Join(t.TempDir(), "runs")
 	initServers(t,
@@ -591,8 +512,8 @@ func TestBackgroundWorkerParkingIsNotInterrupted(t *testing.T) {
 	assert.Equal(t, 1, runs(), "the worker was restarted, so a limit interrupted its park")
 }
 
-// the same stream every time, a fresh one once the script closed it, one per
-// handle, and the drain reaches the script through all of them
+// the same stream every time, a fresh one once the script closed it, the same
+// object from current(), and the drain reaches the script through the stream
 func TestBackgroundWorkerStreamClosedAndFetchedAgain(t *testing.T) {
 	sentinel := filepath.Join(t.TempDir(), "refetch.txt")
 
@@ -604,7 +525,7 @@ func TestBackgroundWorkerStreamClosedAndFetchedAgain(t *testing.T) {
 		),
 		frankenphp.WithNumThreads(2),
 	))
-	assert.Equal(t, "same then fresh then its own", requireFileContentEventually(t, sentinel))
+	assert.Equal(t, "same then fresh then shared", requireFileContentEventually(t, sentinel))
 
 	done := make(chan struct{})
 	go func() {
@@ -661,11 +582,40 @@ func TestBackgroundWorkerCrashAfterReadyRestarts(t *testing.T) {
 	assert.Less(t, time.Since(start), 500*time.Millisecond, "Shutdown() waited for the backoff")
 }
 
-// a script returning right after its tick is re-run with the crash backoff
+// a bootstrap that leaves on a drain stops cleanly: neither a crash nor a
+// boot failure, and the run after it boots as usual
+func TestBackgroundWorkerBootLeftOnADrain(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "go")
+	require.NoError(t, os.WriteFile(gate, nil, 0o644))
+	registry := prometheus.NewRegistry()
+	initServers(t,
+		frankenphp.WithWorkers("bg-retry", "testdata/bgworker/retry-boot.php", 1,
+			frankenphp.WithWorkerBackground(),
+			frankenphp.WithWorkerMaxFailures(0),
+			frankenphp.WithWorkerEnv(map[string]string{"BG_GO": gate}),
+		),
+		frankenphp.WithNumThreads(2),
+		frankenphp.WithMetrics(frankenphp.NewPrometheusMetrics(registry)),
+	)
+
+	// the next run waits in its bootstrap, the restart after it drains that
+	require.NoError(t, os.Remove(gate))
+	require.True(t, frankenphp.RestartWorkers())
+	time.Sleep(100 * time.Millisecond)
+	require.True(t, frankenphp.RestartWorkers())
+
+	families, err := registry.Gather()
+	require.NoError(t, err)
+	for _, family := range families {
+		assert.NotEqual(t, "frankenphp_worker_crashes", family.GetName(), "a bootstrap left on a drain was counted as a crash")
+	}
+}
+
+// a script returning right after ready() is re-run with the crash backoff
 func TestBackgroundWorkerCleanExitIsPaced(t *testing.T) {
 	countFile := filepath.Join(t.TempDir(), "runs")
 	initServers(t,
-		frankenphp.WithWorkers("bg-exit", "testdata/bgworker/exit-after-tick.php", 1,
+		frankenphp.WithWorkers("bg-exit", "testdata/bgworker/exit-after-ready.php", 1,
 			frankenphp.WithWorkerBackground(),
 			frankenphp.WithWorkerEnv(map[string]string{"BG_COUNT_FILE": countFile}),
 		),
@@ -753,8 +703,8 @@ func TestBackgroundWorkerPollHandle(t *testing.T) {
 		frankenphp.WithNumThreads(2),
 	)
 
-	// the server only starts once the worker ticked, which it does through
-	// the context: a backend name means the wait came back on its own
+	// the server only starts once the worker is ready: a backend name means
+	// it got there with the context in place
 	assert.NotEmpty(t, requireFileContentEventually(t, sentinel))
 }
 
@@ -773,21 +723,23 @@ func TestBackgroundWorkerHandleIsAPollHandle(t *testing.T) {
 	assert.JSONEq(t, `{"handle":true,"internal":true}`, requireFileContentEventually(t, sentinel))
 }
 
-// the methods do not trust the constructor's guard: unserialize() is refused
-// outright, and a handle Reflection built on a request thread throws instead
-// of reaching the Go side, which would panic and take the process with it
-func TestWorkerHandleBuiltBehindTheConstructor(t *testing.T) {
+// current() is the only way to a worker object: new, unserialize() and
+// Reflection are refused, and current() refuses a request thread, where the
+// Go side would panic and take the process with it
+func TestBackgroundWorkerCannotBeForged(t *testing.T) {
 	server, err := frankenphp.NewServer(testDataDir)
 	require.NoError(t, err)
 	initServers(t, frankenphp.WithServer(server), frankenphp.WithNumThreads(1))
 
 	body := serverGet(t, server, "http://example.com/handle-bypass.php")
-	assert.Contains(t, body, "unserialize: Exception: Unserialization of 'FrankenPHP\\WorkerHandle' is not allowed")
+	assert.Contains(t, body, "unserialize: Exception: Unserialization of 'FrankenPHP\\BackgroundWorker' is not allowed")
 	assert.Contains(t, body, "reflection: ReflectionException:")
-	assert.Contains(t, body, "construct: LogicException: FrankenPHP\\WorkerHandle can only be created from a background worker")
+	assert.Contains(t, body, "construct: Error: Call to private FrankenPHP\\BackgroundWorker::__construct()")
+	assert.Contains(t, body, "current: LogicException: FrankenPHP\\BackgroundWorker can only be used from a background worker")
 }
 
-// a script that parks without ever ticking fails Init() instead of hanging it,
+// a script that parks without ever calling ready() fails Init() instead of
+// hanging it,
 // the only failure mode available where Zend max execution timers are not
 func TestBackgroundWorkerBootTimeout(t *testing.T) {
 	// a hang fails the test instead of the whole run
@@ -810,7 +762,7 @@ func TestBackgroundWorkerBootTimeout(t *testing.T) {
 		}
 	}
 	mute := func(name string, timeout time.Duration, env map[string]string) frankenphp.Option {
-		return frankenphp.WithWorkers(name, "testdata/bgworker/never-ticks.php", 1,
+		return frankenphp.WithWorkers(name, "testdata/bgworker/never-ready.php", 1,
 			frankenphp.WithWorkerBackground(),
 			frankenphp.WithWorkerBootTimeout(timeout),
 			frankenphp.WithWorkerEnv(env),
@@ -819,7 +771,7 @@ func TestBackgroundWorkerBootTimeout(t *testing.T) {
 
 	t.Run("one worker", func(t *testing.T) {
 		err := initWithin(t, mute("bg-mute", 300*time.Millisecond, nil), frankenphp.WithNumThreads(2))
-		require.ErrorContains(t, err, `background worker "bg-mute" did not call WorkerHandle::tick() within 300ms`)
+		require.ErrorContains(t, err, `background worker "bg-mute" did not call BackgroundWorker::ready() within 300ms`)
 	})
 
 	// a boot stuck out of the drain's reach is force-killed, Init() does not
@@ -831,7 +783,7 @@ func TestBackgroundWorkerBootTimeout(t *testing.T) {
 
 		start := time.Now()
 		err := initWithin(t, mute("bg-asleep", 300*time.Millisecond, map[string]string{"BG_SLEEP": "1"}), frankenphp.WithNumThreads(2))
-		require.ErrorContains(t, err, `background worker "bg-asleep" did not call WorkerHandle::tick() within 300ms`)
+		require.ErrorContains(t, err, `background worker "bg-asleep" did not call BackgroundWorker::ready() within 300ms`)
 		assert.Less(t, time.Since(start), 5*time.Second)
 	})
 
@@ -842,7 +794,7 @@ func TestBackgroundWorkerBootTimeout(t *testing.T) {
 			mute("bg-mute-b", time.Second, nil),
 			frankenphp.WithNumThreads(1),
 		)
-		require.ErrorContains(t, err, `background worker "bg-mute-a" did not call WorkerHandle::tick() within 200ms`)
+		require.ErrorContains(t, err, `background worker "bg-mute-a" did not call BackgroundWorker::ready() within 200ms`)
 	})
 
 	// the first failure ends the start: a boot that would wait forever is
@@ -854,7 +806,7 @@ func TestBackgroundWorkerBootTimeout(t *testing.T) {
 			mute("bg-late", 300*time.Millisecond, nil),
 			frankenphp.WithNumThreads(1),
 		)
-		require.ErrorContains(t, err, `background worker "bg-late" did not call WorkerHandle::tick() within 300ms`)
+		require.ErrorContains(t, err, `background worker "bg-late" did not call BackgroundWorker::ready() within 300ms`)
 		assert.Less(t, time.Since(start), 5*time.Second)
 	})
 
@@ -866,7 +818,7 @@ func TestBackgroundWorkerBootTimeout(t *testing.T) {
 			mute("bg-late", 300*time.Millisecond, nil),
 			frankenphp.WithNumThreads(1),
 		)
-		require.ErrorContains(t, err, `background worker "bg-late" did not call WorkerHandle::tick() within 300ms`)
+		require.ErrorContains(t, err, `background worker "bg-late" did not call BackgroundWorker::ready() within 300ms`)
 		assert.Less(t, time.Since(start), 5*time.Second)
 	})
 
@@ -877,7 +829,7 @@ func TestBackgroundWorkerBootTimeout(t *testing.T) {
 			mute("bg-flaky", 300*time.Millisecond, map[string]string{"BG_COUNT_FILE": countFile, "BG_FAIL_UNTIL": "3"}),
 			frankenphp.WithNumThreads(1),
 		)
-		require.ErrorContains(t, err, `background worker "bg-flaky" did not call WorkerHandle::tick() within 300ms`)
+		require.ErrorContains(t, err, `background worker "bg-flaky" did not call BackgroundWorker::ready() within 300ms`)
 
 		b, err := os.ReadFile(countFile)
 		require.NoError(t, err)

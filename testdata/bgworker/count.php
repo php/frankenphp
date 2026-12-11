@@ -6,9 +6,10 @@ set_time_limit(0);
 if (!empty($_SERVER['BG_COUNT_FILE'])) {
     @file_put_contents($_SERVER['BG_COUNT_FILE'], "run\n", FILE_APPEND);
 }
-$handle = new \FrankenPHP\WorkerHandle();
-$stream = $handle->getStream();
-while ($handle->tick()) {
+$worker = \FrankenPHP\BackgroundWorker::current();
+$worker->ready();
+$stream = $worker->getStream();
+while ($worker->isRunning()) {
     $read = [$stream];
     $write = $except = null;
     stream_select($read, $write, $except, null);

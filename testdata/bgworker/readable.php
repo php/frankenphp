@@ -1,10 +1,11 @@
 <?php
 
-// Reports whether the handle is still readable after a tick: the tick
-// consumes the wake-ups, including the one sent at start, so a script that
-// ticked has nothing left to read until the next one or the drain.
-$handle = new \FrankenPHP\WorkerHandle();
-$stream = $handle->getStream();
+// Reports what the stream of the worker does: quiet until the drain, ready()
+// included since nothing is written at start, reads returning nothing at once
+// and writes failing. Once drained, it is readable and isRunning() says false.
+// Writes what it saw to BG_SENTINEL.
+$worker = \FrankenPHP\BackgroundWorker::current();
+$stream = $worker->getStream();
 $poll = static function () use ($stream): string {
     $read = [$stream];
     $write = $except = null;
@@ -13,14 +14,12 @@ $poll = static function () use ($stream): string {
 };
 
 $seen = ['start:' . $poll()];
-$handle->tick();
-$seen[] = 'after tick:' . $poll();
-$handle->tick();
-$seen[] = 'after second tick:' . $poll();
+$worker->ready();
+$seen[] = 'after ready:' . $poll();
+$seen[] = 'read:' . var_export(fread($stream, 10), true);
+$seen[] = 'write:' . var_export(@fwrite($stream, 'x'), true);
 file_put_contents($_SERVER['BG_SENTINEL'], implode(' ', $seen));
 
-while ($handle->tick()) {
-    $read = [$stream];
-    $write = $except = null;
-    stream_select($read, $write, $except, null);
-}
+$worker->wait();
+$seen[] = 'drained:' . $poll() . ' running:' . var_export($worker->isRunning(), true);
+file_put_contents($_SERVER['BG_SENTINEL'], implode(' ', $seen));

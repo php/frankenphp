@@ -22,9 +22,10 @@ if (!file_exists($marker)) {
 
 @touch($restarted);
 
-$handle = new \FrankenPHP\WorkerHandle();
-$stream = $handle->getStream();
-while ($handle->tick()) {
+$worker = \FrankenPHP\BackgroundWorker::current();
+$worker->ready();
+$stream = $worker->getStream();
+while ($worker->isRunning()) {
     $read = [$stream];
     $write = $except = null;
     stream_select($read, $write, $except, null);

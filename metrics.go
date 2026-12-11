@@ -11,7 +11,10 @@ import (
 const (
 	StopReasonCrash = iota
 	StopReasonRestart
-	StopReasonBootFailure // worker exited before reaching its ready point: frankenphp_handle_request, or WorkerHandle::tick() for background workers
+	StopReasonBootFailure // worker exited before reaching its ready point: frankenphp_handle_request, or BackgroundWorker::ready() for background workers
+	// EXPERIMENTAL: a background worker left its bootstrap on a drain: neither
+	// a failure nor a restart, its ready point never came
+	StopReasonBootInterrupted
 )
 
 type StopReason int
@@ -162,7 +165,7 @@ func (m *PrometheusMetrics) StopWorker(name string, reason StopReason) {
 	m.totalWorkers.WithLabelValues(name).Dec()
 
 	// only decrement readyWorkers if the worker actually reached its ready point
-	if reason != StopReasonBootFailure {
+	if reason != StopReasonBootFailure && reason != StopReasonBootInterrupted {
 		m.readyWorkers.WithLabelValues(name).Dec()
 	}
 
@@ -194,7 +197,7 @@ func (m *PrometheusMetrics) TotalWorkers(string, int) {
 		m.readyWorkers = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: ns,
 			Name:      "ready_workers",
-			Help:      "Running workers that have reached their ready point at least once: frankenphp_handle_request for HTTP workers, WorkerHandle::tick() for background workers",
+			Help:      "Running workers that have reached their ready point at least once: frankenphp_handle_request for HTTP workers, BackgroundWorker::ready() for background workers",
 		}, basicLabels)
 		m.mustRegister(m.readyWorkers)
 	}

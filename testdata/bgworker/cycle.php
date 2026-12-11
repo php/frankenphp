@@ -5,5 +5,5 @@
 // started, on a clock that never jumps, so a test can see whether the
 // interval between them grows.
 file_put_contents($_SERVER['BG_COUNT_FILE'], hrtime(true) / 1e9 . "\n", FILE_APPEND);
-(new \FrankenPHP\WorkerHandle())->tick();
+\FrankenPHP\BackgroundWorker::current()->ready();
 usleep(150000);

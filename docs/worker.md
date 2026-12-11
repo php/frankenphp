@@ -219,36 +219,52 @@ php_server {
 }
 ```
 
-Instead of calling `frankenphp_handle_request()`, the background worker script should interact with the
-`FrankenPHP\WorkerHandle()`, which enables non-blocking operations. The `tick()` method on the `Handle` must be called at least once to set up the worker. Not reaching `tick` in the configured `boot_timeout` or PHP's `max_execution_time` will fail startup.
+Instead of calling `frankenphp_handle_request()`, the background worker script works with `FrankenPHP\BackgroundWorker::current()`, the object of its thread. Calling `ready()` on it marks the worker as ready: the server start waits for it, and not reaching it within the configured `boot_timeout` (30 seconds by default) or PHP's `max_execution_time` fails the startup. A bootstrap that FrankenPHP drains before `ready()`, on a restart or the shutdown, stops cleanly.
 
-The `tick()` method will return immediately unless it is passed a sleep timeout in seconds. `tick()` returning `false` signals a reload or termination, in this case the worker script must commence a graceful shutdown.
+`isRunning()` returns `false` once FrankenPHP drains the worker, on a reload or the shutdown: the script must then commence a graceful shutdown. `wait()` sleeps until FrankenPHP needs the script, or for the given timeout in seconds, and returns `isRunning()`.
 
 ```php
 // example: refreshSomething() every 60s in a loop
-$handle = new FrankenPHP\WorkerHandle();
+$worker = FrankenPHP\BackgroundWorker::current();
+$worker->ready();
 
 do {
     refreshSomething();
-} while ($handle->tick(60.0));
+} while ($worker->wait(60.0));
 
-// when handle->tick() returns false we exit the loop and can handle graceful shutdown here
+// when wait() returns false we exit the loop and can handle graceful shutdown here
 ```
 
-The handle can also be used as an `Io\Poll\Handle` to execute other non-blocking operations while listening for termination. In this case a timeout on `tick()` is not necessary as we just wait for our handles to wake up.
+A bootstrap that retries can wait too, and leave on a drain:
+
+```php
+$worker = FrankenPHP\BackgroundWorker::current();
+
+while (!$db = tryConnect()) {
+    if (!$worker->wait(5.0)) {
+        return; // drained during the bootstrap: a clean stop
+    }
+}
+
+$worker->ready();
+```
+
+The worker can also be used as an `Io\Poll\Handle` to execute other non-blocking operations while listening for termination: it becomes readable once FrankenPHP needs the script.
 
 ```php
 use Io\Poll\{Context, Event};
 
-$handle = new FrankenPHP\WorkerHandle();
+$worker = FrankenPHP\BackgroundWorker::current();
 
 $poll = new Context();
-$poll->add($handle, [Event::Read]);
+$poll->add($worker, [Event::Read]);
 // plus other handles the script waits on
 
-while ($handle->tick()) {
+$worker->ready();
+
+while ($worker->isRunning()) {
     foreach ($poll->wait() as $watcher) {
-        // the worker's handle triggered, or one of the script's
+        // the worker triggered, or one of the script's handles
     }
 
     doSomeWork();
@@ -257,33 +273,35 @@ while ($handle->tick()) {
 // drained: return, FrankenPHP re-runs or stops the script
 ```
 
-`Io\Poll` comes with PHP 8.6 and polls with `epoll` or `kqueue`. On 8.2 to 8.5 the handle implements the same interface, so the loop above runs unchanged with [symfony/polyfill-io-poll](https://github.com/symfony/polyfill/tree/1.x/src/Io/Poll), which backs the context with `stream_select()`.
+`Io\Poll` comes with PHP 8.6 and polls with `epoll` or `kqueue`. On 8.2 to 8.5 the worker implements the same interface, so the loop above runs unchanged with [symfony/polyfill-io-poll](https://github.com/symfony/polyfill/tree/1.x/src/Io/Poll), which backs the context with `stream_select()`.
 
-It's also possible to integrate the handle with an existing event loop through its underlying stream. In this case `$handle->tick()` should be called when the stream gets readable.
+It's also possible to integrate the worker with an existing event loop through `getStream()`, for the loops that take streams.
 
 Example with [Revolt](https://revolt.run), the loop of amphp:
 
 ```php
 use Revolt\EventLoop;
 
-$handle = new FrankenPHP\WorkerHandle();
-EventLoop::onReadable($handle->getStream(), function () use ($handle): void {
-    if (!$handle->tick()) {
+$worker = FrankenPHP\BackgroundWorker::current();
+EventLoop::onReadable($worker->getStream(), function () use ($worker): void {
+    if (!$worker->isRunning()) {
         // drained: stop the loop, the script returns and FrankenPHP moves on
         EventLoop::getDriver()->stop();
     }
 });
 
-// the script's own watchers go here
+// the script's own watchers go here, and an async bootstrap calls
+// $worker->ready() once done
+$worker->ready();
 
 EventLoop::run();
 ```
 
-The stream is readable at worker boot, so the worker will be marked as ready as soon as the event loop starts and `tick()` is reached. The stream can also be awaited directly with `fgets()` or `stream_select()`, but it is recommended to use the newer polling API.
+The stream is only there to be waited on: reading it returns nothing, writing to it fails, and `feof()` does not tell the drain, `isRunning()` does.
 
-`FrankenPHP\WorkerHandle()` can only be used inside a background worker script. Since background workers handle no requests, they also should not be placed in the public root of the server, where they would be treated as any regular PHP file.
+`FrankenPHP\BackgroundWorker::current()` can only be called inside a background worker script. Since background workers handle no requests, they also should not be placed in the public root of the server, where they would be treated as any regular PHP file.
 
-Background workers can be distinguished by the `$_SERVER['FRANKENPHP_WORKER_BACKGROUND']` variable, which is set to `1` inside the script. `$_SERVER['FRANKENPHP_WORKER']` will be empty. Since multiple workers can execute the same script, they can also be distinguished by `getName()` on the `WorkerHandle`. When `num` is more than 1, `getPoolIndex()` returns the index of the thread in the pool, from 0 to `getPoolSize() - 1`, so that each thread can claim its share of the work, a partition of a queue for instance; a restarted run keeps its index. Like with regular workers, the background worker thread count is applied on top of the global `num_threads` configuration. Since they don't autoscale, the `max_threads` configuration is currently not allowed.
+Background workers can be distinguished by the `$_SERVER['FRANKENPHP_WORKER_BACKGROUND']` variable, which is set to `1` inside the script, while `$_SERVER['FRANKENPHP_WORKER']` is only set in HTTP workers. Since multiple workers can execute the same script, they can also be distinguished by their name, in `$_SERVER['FRANKENPHP_WORKER_NAME']` for any worker, or `getName()` on the `BackgroundWorker`. FrankenPHP alone sets these three variables: the configuration and the environment can't. Like with regular workers, the background worker thread count is applied on top of the global `num_threads` configuration. Since they don't autoscale, the `max_threads` configuration is currently not allowed.
 
 ## Superglobals behavior
 

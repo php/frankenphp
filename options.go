@@ -247,9 +247,10 @@ func WithWorkerServerScope(s *Server) WorkerOption {
 
 // EXPERIMENTAL: WithWorkerBackground marks this worker as a background
 // (non-HTTP) worker: it shares the PHP runtime with the HTTP threads but
-// never receives requests. Its script ticks a FrankenPHP\WorkerHandle: the
-// first tick() marks the worker ready, and tick() returns false once
-// FrankenPHP drains the worker, on shutdown or restart.
+// never receives requests. Its script calls ready() on
+// FrankenPHP\BackgroundWorker::current() to mark the worker ready, and
+// isRunning() returns false once FrankenPHP drains the worker, on shutdown or
+// restart.
 func WithWorkerBackground() WorkerOption {
 	return func(w *workerOpt) error {
 		w.isBackgroundWorker = true
@@ -259,11 +260,9 @@ func WithWorkerBackground() WorkerOption {
 }
 
 // EXPERIMENTAL: WithWorkerBootTimeout bounds how long a background worker may
-// take to reach its ready point, its first WorkerHandle::tick(), before Init()
-// gives up and returns an error. Zero waits for ever. Defaults to 30 seconds
-// on PHP builds without Zend max execution timers, and to zero elsewhere,
-// where max_execution_time bounds the bootstrap. It has no effect on HTTP
-// workers.
+// take to reach its ready point, BackgroundWorker::ready(), before Init()
+// gives up and returns an error. Zero waits for ever. Defaults to 30 seconds.
+// Init() refuses it on HTTP workers.
 func WithWorkerBootTimeout(timeout time.Duration) WorkerOption {
 	return func(w *workerOpt) error {
 		if timeout < 0 {
@@ -376,6 +375,8 @@ func WithServerSplitPath(splitPath []string) ServerOption {
 func WithServerEnv(env map[string]string) ServerOption {
 	return func(s *Server) error {
 		s.env = PrepareEnv(env)
+		// FrankenPHP alone sets them, see newWorker()
+		deleteReservedEnv(s.env)
 
 		return nil
 	}

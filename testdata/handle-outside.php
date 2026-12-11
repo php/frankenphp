@@ -1,7 +1,7 @@
 <?php
 
 try {
-    new \FrankenPHP\WorkerHandle();
+    \FrankenPHP\BackgroundWorker::current();
     echo 'no exception';
 } catch (\LogicException $e) {
     echo $e->getMessage();

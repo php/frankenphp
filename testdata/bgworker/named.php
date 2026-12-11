@@ -6,13 +6,14 @@
 // several workers.
 set_time_limit(0);
 
-$handle = new \FrankenPHP\WorkerHandle();
+$worker = \FrankenPHP\BackgroundWorker::current();
 if (!empty($_SERVER['BG_SENTINEL_DIR'])) {
-    @touch($_SERVER['BG_SENTINEL_DIR'] . DIRECTORY_SEPARATOR . $handle->getName());
+    @touch($_SERVER['BG_SENTINEL_DIR'] . DIRECTORY_SEPARATOR . $worker->getName());
 }
 
-$stream = $handle->getStream();
-while ($handle->tick()) {
+$worker->ready();
+$stream = $worker->getStream();
+while ($worker->isRunning()) {
     $read = [$stream];
     $write = $except = null;
     stream_select($read, $write, $except, null);

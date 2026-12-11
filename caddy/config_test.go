@@ -423,6 +423,18 @@ func TestWorkerBootTimeout(t *testing.T) {
 	require.ErrorContains(t, err, "boot_timeout must be >= 0")
 }
 
+// a JSON config skips the Caddyfile check: the boot timeout of an HTTP worker
+// still reaches the core, which refuses it
+func TestWorkerBootTimeoutReachesTheCoreWithoutBackground(t *testing.T) {
+	timeout := caddy.Duration(time.Second)
+	wc := workerConfig{FileName: "../testdata/worker-with-env.php", BootTimeout: &timeout}
+	opts, err := wc.toWorkerOptions()
+	require.NoError(t, err)
+
+	err = frankenphp.Validate(frankenphp.WithWorkers("http-timed", wc.FileName, 1, opts...))
+	require.ErrorContains(t, err, `worker "http-timed" sets a boot timeout, only background workers have one`)
+}
+
 func TestWorkerBackgroundRejectsMatch(t *testing.T) {
 	d := caddyfile.NewTestDispenser(`
 	{

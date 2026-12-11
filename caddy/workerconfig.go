@@ -39,7 +39,7 @@ type workerConfig struct {
 	MatchPath []string `json:"match_path,omitempty"`
 	// MaxConsecutiveFailures sets the maximum number of consecutive failures before panicking (defaults to 6, set to -1 to never panick)
 	MaxConsecutiveFailures *int `json:"max_consecutive_failures,omitempty"`
-	// EXPERIMENTAL: BootTimeout bounds how long a background worker may take to reach its first WorkerHandle::tick() before the start fails (defaults to 30s on PHP builds without Zend max execution timers, where max_execution_time is disabled, set to 0 to wait forever)
+	// EXPERIMENTAL: BootTimeout bounds how long a background worker may take to reach BackgroundWorker::ready() before the start fails (defaults to 30s, set to 0 to wait forever)
 	BootTimeout *caddy.Duration `json:"boot_timeout,omitempty"`
 	// EXPERIMENTAL: Background marks this worker as a background (non-HTTP) worker.
 	Background bool `json:"background,omitempty"`
@@ -201,10 +201,12 @@ func (wc *workerConfig) toWorkerOptions() ([]frankenphp.WorkerOption, error) {
 
 	if wc.Background {
 		opts = append(opts, frankenphp.WithWorkerBackground())
+	}
 
-		if wc.BootTimeout != nil {
-			opts = append(opts, frankenphp.WithWorkerBootTimeout(time.Duration(*wc.BootTimeout)))
-		}
+	// whatever the kind of worker: the core refuses a boot timeout on an HTTP
+	// one, which a JSON config reaches without the Caddyfile check
+	if wc.BootTimeout != nil {
+		opts = append(opts, frankenphp.WithWorkerBootTimeout(time.Duration(*wc.BootTimeout)))
 	}
 
 	// copy the caddy match logic and create a unique matcher function for this worker
