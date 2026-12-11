@@ -279,7 +279,7 @@ EventLoop::onReadable($handle->getStream(), function () use ($handle): void {
 EventLoop::run();
 ```
 
-The stream is readable at worker boot, so the worker will be marked as ready as soon as the event loop starts and `tick()` is reached. The stream can also be awaited directly with `fgets()` or `stream_select()`, but it is recommended to use the newer polling api.
+The stream is readable at worker boot, so the worker will be marked as ready as soon as the event loop starts and `tick()` is reached. The stream can also be awaited directly with `fgets()` or `stream_select()`, but it is recommended to use the newer polling API.
 
 `FrankenPHP\WorkerHandle()` can only be used inside a background worker script. Since background workers handle no requests, they also should not be placed in the public root of the server, where they would be treated as any regular PHP file.
 
