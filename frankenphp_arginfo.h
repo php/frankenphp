@@ -1,5 +1,5 @@
 /* This is a generated file, edit the .stub.php file instead.
- * Stub hash: 57299a756b23c7443d6b09f759106ddf0ec8df20 */
+ * Stub hash: e080290cace7f427f36598d8e2bfc8a16918c08e */
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_frankenphp_handle_request, 0, 1, _IS_BOOL, 0)
 	ZEND_ARG_TYPE_INFO(0, callback, IS_CALLABLE, 0)
@@ -93,6 +93,20 @@ static zend_class_entry *register_class_FrankenPHP_RequestBodyTooLargeException(
 	zend_class_entry ce, *class_entry;
 
 	INIT_NS_CLASS_ENTRY(ce, "FrankenPHP", "RequestBodyTooLargeException", NULL);
+#if (PHP_VERSION_ID >= 80400)
+	class_entry = zend_register_internal_class_with_flags(&ce, class_entry_Exception, 0);
+#else
+	class_entry = zend_register_internal_class_ex(&ce, class_entry_Exception);
+#endif
+
+	return class_entry;
+}
+
+static zend_class_entry *register_class_FrankenPHP_RequestBodyTimeoutException(zend_class_entry *class_entry_Exception)
+{
+	zend_class_entry ce, *class_entry;
+
+	INIT_NS_CLASS_ENTRY(ce, "FrankenPHP", "RequestBodyTimeoutException", NULL);
 #if (PHP_VERSION_ID >= 80400)
 	class_entry = zend_register_internal_class_with_flags(&ce, class_entry_Exception, 0);
 #else

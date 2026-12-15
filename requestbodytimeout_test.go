@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,7 +45,7 @@ func newH2CServer(t *testing.T, handler http.HandlerFunc) (addr string, client *
 // TestRequestBodyTimeout proves that WithRequestBodyTimeout bounds a slow-POST
 // client: it announces a large Content-Length, then stalls without sending the
 // body. Without the option the PHP thread would block in Body.Read until the
-// connection closed; with it, the read is cut off and the request completes.
+// connection closed; with it, the read is cut off and the request is rejected.
 func TestRequestBodyTimeout(t *testing.T) {
 	require.NoError(t, frankenphp.Init())
 	defer frankenphp.Shutdown()
@@ -82,9 +83,9 @@ func TestRequestBodyTimeout(t *testing.T) {
 	// The 300ms idle timeout (applied at most twice by PHP's read loop) must
 	// release the thread well before the client's 5s read deadline.
 	require.Less(t, elapsed, 4*time.Second, "slow body must be bounded by the timeout")
-	require.Contains(t, string(resp), "200 OK")
-	// PHP saw an empty body: php://input read zero bytes.
-	require.Contains(t, string(resp), "read=0")
+	require.Contains(t, string(resp), "408 Request Timeout")
+	// the script never ran on the truncated body
+	require.NotContains(t, string(resp), "read=")
 }
 
 // net/http drains an unread body smaller than 256 KiB before writing the
@@ -196,8 +197,49 @@ func TestRequestBodyTimeoutHTTP2(t *testing.T) {
 	elapsed := time.Since(start)
 
 	require.Less(t, elapsed, 4*time.Second, "slow body must be bounded by the timeout")
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.Contains(t, string(body), "read=0")
+	require.Equal(t, http.StatusRequestTimeout, resp.StatusCode)
+	require.NotContains(t, string(body), "read=")
+}
+
+// A script reading a stalled body itself gets an exception instead of a truncated body.
+func TestRequestBodyTimeoutReadByScriptHTTP2(t *testing.T) {
+	require.NoError(t, frankenphp.Init())
+	defer frankenphp.Shutdown()
+
+	cwd, _ := os.Getwd()
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		req, err := frankenphp.NewRequestWithContext(r,
+			frankenphp.WithRequestDocumentRoot(cwd+"/testdata/", false),
+			frankenphp.WithRequestBodyTimeout(300*time.Millisecond),
+		)
+		require.NoError(t, err)
+		require.NoError(t, frankenphp.ServeHTTP(w, req))
+	}
+
+	addr, client := newH2CServer(t, handler)
+
+	pr, pw := io.Pipe()
+	defer func() { _ = pw.Close() }()
+
+	// PUT bodies are not read at startup: the script reads it through php://input
+	marker := filepath.Join(t.TempDir(), "marker")
+	req, err := http.NewRequest(http.MethodPut, "http://"+addr+"/read-input-then-touch.php?marker="+marker, pr)
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/octet-stream")
+
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+
+	_, err = io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusRequestTimeout, resp.StatusCode)
+
+	// waits for the script to finish
+	frankenphp.Shutdown()
+
+	require.NoFileExists(t, marker)
+	require.FileExists(t, marker+"-caught")
 }
 
 // TestFinishRequestThenReadBodyHTTP2 reproduces php/frankenphp#2535: a script

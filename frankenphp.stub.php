@@ -63,4 +63,7 @@ namespace {
 namespace FrankenPHP {
     /** Thrown when reading a request body larger than the configured limit */
     class RequestBodyTooLargeException extends \Exception {}
+
+    /** Thrown when the client stops sending the request body for longer than the configured timeout */
+    class RequestBodyTimeoutException extends \Exception {}
 }

@@ -56,6 +56,7 @@ var (
 	ErrInvalidContentLengthHeader = ErrRejected{"invalid Content-Length header", http.StatusBadRequest}
 	ErrMaxWaitTimeExceeded        = ErrRejected{"maximum request handling time exceeded", http.StatusServiceUnavailable}
 	ErrRequestBodyTooLarge        = ErrRejected{"request body too large", http.StatusRequestEntityTooLarge}
+	ErrRequestBodyTimeout         = ErrRejected{"request body read timeout", http.StatusRequestTimeout}
 
 	contextKey   = contextKeyStruct{}
 	serverHeader = []string{"FrankenPHP"}
@@ -755,12 +756,12 @@ func go_sapi_flush(threadIndex C.uintptr_t) bool {
 }
 
 //export go_read_post
-func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (readBytes C.size_t, tooLarge C.bool) {
+func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (readBytes C.size_t, tooLarge C.bool, timedOut C.bool) {
 	fc := phpThreads[threadIndex].handler.frankenPHPContext()
 
 	// net/http forbids reading the body after the handler returns; body wrappers may touch the dead stream
 	if fc.responseWriter == nil || fc.isDone {
-		return 0, false
+		return 0, false, false
 	}
 
 	var rc *http.ResponseController
@@ -796,6 +797,14 @@ func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (r
 		}
 
 		tooLarge = true
+	}
+
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		if !fc.headersWritten {
+			fc.reject(ErrRequestBodyTimeout)
+		}
+
+		timedOut = true
 	}
 
 	return
