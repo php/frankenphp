@@ -947,7 +947,7 @@ func TestBackgroundWorkerFromCaddyfile(t *testing.T) {
 				file ../testdata/bgworker/basic.php
 				num 1
 				name bg-caddy
-				background
+				type background
 				env BG_SENTINEL `+sentinel+`
 			}
 		}

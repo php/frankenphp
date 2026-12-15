@@ -1,6 +1,7 @@
 package caddy
 
 import (
+	"fmt"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -9,6 +10,13 @@ import (
 	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 	"github.com/dunglas/frankenphp"
+)
+
+// the kinds of worker: an HTTP worker serves requests, a background worker never
+// receives any
+const (
+	workerTypeHTTP       = "http"
+	workerTypeBackground = "background"
 )
 
 // workerConfig represents the "worker" directive in the Caddyfile
@@ -41,8 +49,8 @@ type workerConfig struct {
 	MaxConsecutiveFailures *int `json:"max_consecutive_failures,omitempty"`
 	// EXPERIMENTAL: BootTimeout bounds how long a background worker may take to reach BackgroundWorker::ready() before the start fails (defaults to 30s, set to 0 to wait forever)
 	BootTimeout *caddy.Duration `json:"boot_timeout,omitempty"`
-	// EXPERIMENTAL: Background marks this worker as a background (non-HTTP) worker.
-	Background bool `json:"background,omitempty"`
+	// EXPERIMENTAL: Type sets the kind of worker: "http" (the default) or "background", a worker that never receives requests.
+	Type string `json:"type,omitempty"`
 
 	options []frankenphp.WorkerOption
 }
@@ -159,10 +167,19 @@ func unmarshalWorker(d *caddyfile.Dispenser) (workerConfig, error) {
 
 			timeout := caddy.Duration(v)
 			wc.BootTimeout = &timeout
-		case "background":
-			wc.Background = true
+		case "type":
+			if !d.NextArg() {
+				return wc, d.ArgErr()
+			}
+			wc.Type = d.Val()
+			if err := wc.checkType(); err != nil {
+				return wc, d.WrapErr(err)
+			}
+			if d.NextArg() {
+				return wc, d.ArgErr()
+			}
 		default:
-			return wc, wrongSubDirectiveError("worker", "name, file, num, env, watch, match, max_consecutive_failures, max_threads, background, boot_timeout", v)
+			return wc, wrongSubDirectiveError("worker", "name, file, num, env, watch, match, max_consecutive_failures, max_threads, type, boot_timeout", v)
 		}
 	}
 
@@ -170,11 +187,11 @@ func unmarshalWorker(d *caddyfile.Dispenser) (workerConfig, error) {
 		return wc, d.Err(`the "file" argument must be specified`)
 	}
 
-	if !wc.Background && wc.BootTimeout != nil {
+	if !wc.isBackground() && wc.BootTimeout != nil {
 		return wc, d.Err(`"boot_timeout" is only supported for background workers`)
 	}
 
-	if wc.Background && len(wc.MatchPath) != 0 {
+	if wc.isBackground() && len(wc.MatchPath) != 0 {
 		return wc, d.Err(`"match" is not supported for background workers`)
 	}
 
@@ -185,7 +202,27 @@ func unmarshalWorker(d *caddyfile.Dispenser) (workerConfig, error) {
 	return wc, nil
 }
 
+// isBackground tells if the worker never receives requests
+func (wc *workerConfig) isBackground() bool {
+	return wc.Type == workerTypeBackground
+}
+
+// checkType refuses a type that is neither "http" nor "background", which a
+// JSON config reaches without the Caddyfile check
+func (wc *workerConfig) checkType() error {
+	switch wc.Type {
+	case "", workerTypeHTTP, workerTypeBackground:
+		return nil
+	}
+
+	return fmt.Errorf(`unknown worker type %q, expected "http" or "background"`, wc.Type)
+}
+
 func (wc *workerConfig) toWorkerOptions() ([]frankenphp.WorkerOption, error) {
+	if err := wc.checkType(); err != nil {
+		return nil, err
+	}
+
 	opts := []frankenphp.WorkerOption{
 		frankenphp.WithWorkerEnv(wc.Env),
 		frankenphp.WithWorkerWatchMode(wc.Watch),
@@ -199,7 +236,7 @@ func (wc *workerConfig) toWorkerOptions() ([]frankenphp.WorkerOption, error) {
 	// options collected while provisioning the module, e.g. the Mercure hub
 	opts = append(opts, wc.options...)
 
-	if wc.Background {
+	if wc.isBackground() {
 		opts = append(opts, frankenphp.WithWorkerBackground())
 	}
 

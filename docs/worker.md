@@ -209,12 +209,12 @@ When it is not set, `num_threads` defaults to what is left of 2x the number of a
 
 This feature is experimental.
 
-A background worker runs its script in a loop outside the HTTP request cycle. It is declared like any worker, but with an additional `background` option. It will default to 1 worker thread if no `num` is defined.
+A background worker runs its script in a loop outside the HTTP request cycle. It is declared like any worker, with `type background`. It will default to 1 worker thread if no `num` is defined.
 
 ```caddyfile
 php_server {
 	worker /path/to/jobs.php {
-		background # run this worker in the background, it will not accept HTTP requests
+		type background # run this worker in the background, it will not accept HTTP requests
 	}
 }
 ```

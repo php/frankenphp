@@ -102,13 +102,13 @@ func TestGlobalBackgroundWorkersShareAFilename(t *testing.T) {
 				name first
 				file ../testdata/worker-with-env.php
 				num 1
-				background
+				type background
 			}
 			worker {
 				name second
 				file ../testdata/worker-with-env.php
 				num 1
-				background
+				type background
 			}
 		}
 	}`)
@@ -343,7 +343,7 @@ func TestWorkerBackgroundConfig(t *testing.T) {
 				name jobs
 				file ../testdata/worker-with-env.php
 				num 2
-				background
+				type background
 			}
 		}
 	}`)
@@ -351,7 +351,7 @@ func TestWorkerBackgroundConfig(t *testing.T) {
 
 	require.NoError(t, module.UnmarshalCaddyfile(d))
 	require.Len(t, module.Workers, 1)
-	require.True(t, module.Workers[0].Background)
+	require.Equal(t, "background", module.Workers[0].Type)
 	require.Equal(t, "jobs", module.Workers[0].Name)
 }
 
@@ -362,14 +362,14 @@ func TestWorkerBackgroundNameIsOptional(t *testing.T) {
 		php_server {
 			worker {
 				file ../testdata/worker-with-env.php
-				background
+				type background
 			}
 		}
 	}`)
 	module := &FrankenPHPModule{}
 
 	require.NoError(t, module.UnmarshalCaddyfile(d))
-	require.True(t, module.Workers[0].Background)
+	require.Equal(t, "background", module.Workers[0].Type)
 	require.Empty(t, module.Workers[0].Name)
 }
 
@@ -380,7 +380,7 @@ func TestWorkerBackgroundWithoutNumParses(t *testing.T) {
 			worker {
 				name jobs
 				file ../testdata/worker-with-env.php
-				background
+				type background
 			}
 		}
 	}`)
@@ -407,19 +407,19 @@ func TestWorkerBootTimeout(t *testing.T) {
 		return module, err
 	}
 
-	module, err := parse(t, "background\nboot_timeout 5s")
+	module, err := parse(t, "type background\nboot_timeout 5s")
 	require.NoError(t, err)
 	require.Equal(t, caddy.Duration(5*time.Second), *module.Workers[0].BootTimeout)
 
 	// zero waits forever
-	module, err = parse(t, "background\nboot_timeout 0")
+	module, err = parse(t, "type background\nboot_timeout 0")
 	require.NoError(t, err)
 	require.Equal(t, caddy.Duration(0), *module.Workers[0].BootTimeout)
 
 	_, err = parse(t, "boot_timeout 5s")
 	require.ErrorContains(t, err, `"boot_timeout" is only supported for background workers`)
 
-	_, err = parse(t, "background\nboot_timeout -1s")
+	_, err = parse(t, "type background\nboot_timeout -1s")
 	require.ErrorContains(t, err, "boot_timeout must be >= 0")
 }
 
@@ -435,6 +435,49 @@ func TestWorkerBootTimeoutReachesTheCoreWithoutBackground(t *testing.T) {
 	require.ErrorContains(t, err, `worker "http-timed" sets a boot timeout, only background workers have one`)
 }
 
+func TestWorkerType(t *testing.T) {
+	parse := func(t *testing.T, directives string) (*FrankenPHPModule, error) {
+		t.Helper()
+		module := &FrankenPHPModule{}
+		err := module.UnmarshalCaddyfile(caddyfile.NewTestDispenser(`
+	{
+		php_server {
+			worker {
+				file ../testdata/worker-with-env.php
+				` + directives + `
+			}
+		}
+	}`))
+
+		return module, err
+	}
+
+	// http is the default, and can be spelled out
+	module, err := parse(t, "type http\nmatch /api/*")
+	require.NoError(t, err)
+	require.False(t, module.Workers[0].isBackground())
+
+	_, err = parse(t, "type queue")
+	require.ErrorContains(t, err, `unknown worker type "queue", expected "http" or "background"`)
+
+	_, err = parse(t, "type")
+	require.ErrorContains(t, err, "wrong argument count")
+
+	_, err = parse(t, "type background http")
+	require.ErrorContains(t, err, "wrong argument count")
+
+	// the bare flag of earlier drafts is gone
+	_, err = parse(t, "background")
+	require.ErrorContains(t, err, `unknown "worker" subdirective: background`)
+}
+
+// a JSON config skips the Caddyfile check
+func TestWorkerTypeFromJSON(t *testing.T) {
+	wc := workerConfig{FileName: "../testdata/worker-with-env.php", Type: "queue"}
+	_, err := wc.toWorkerOptions()
+	require.ErrorContains(t, err, `unknown worker type "queue", expected "http" or "background"`)
+}
+
 func TestWorkerBackgroundRejectsMatch(t *testing.T) {
 	d := caddyfile.NewTestDispenser(`
 	{
@@ -443,7 +486,7 @@ func TestWorkerBackgroundRejectsMatch(t *testing.T) {
 				name jobs
 				file ../testdata/worker-with-env.php
 				match /jobs/*
-				background
+				type background
 			}
 		}
 	}`)

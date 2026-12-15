@@ -319,7 +319,7 @@ func (f *FrankenPHPModule) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 	fileNames := make(map[string]struct{}, len(f.Workers))
 	for _, w := range f.Workers {
 		// background workers are not matched by path, several may share a script
-		if w.Background {
+		if w.isBackground() {
 			continue
 		}
 		if _, ok := fileNames[w.FileName]; ok {
