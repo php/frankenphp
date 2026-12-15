@@ -159,7 +159,7 @@ func (b *signalingBody) Read(p []byte) (int, error) {
 // TestRequestBodyTimeoutHTTP2 is the HTTP/2 counterpart of the test above: over
 // HTTP/2 the deadline lands on the stream (via x/net) rather than the net.Conn,
 // so this exercises the SetReadDeadline path that HTTP/1 never touches. A slow
-// POST that trips the idle timeout must bound the read and return cleanly.
+// POST that trips the idle timeout must bound the read and reject the request.
 // The nil-dereference crash of php/frankenphp#2535 needs the writer to be used
 // after its stream is finalized; see TestSetReadDeadlineRecoversFromPanic.
 func TestRequestBodyTimeoutHTTP2(t *testing.T) {
