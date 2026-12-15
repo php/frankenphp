@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +36,8 @@ type frankenPHPContext struct {
 	scriptFilename string
 	requestURI     string
 
+	// Whether the final response headers were already sent
+	headersWritten bool
 	// Whether the request is already closed by us
 	isDone bool
 	// The client's connection state as of the moment isDone was set. Captured
@@ -57,14 +60,16 @@ type frankenPHPContext struct {
 
 // NewRequestWithContext creates a new FrankenPHP request context.
 //
-// FrankenPHP does not strip request headers whose name contains an underscore.
-// Because CGI maps dashes to underscores ("Foo-Bar" becomes the HTTP_FOO_BAR
-// variable), a client-supplied "Foo_Bar" header is indistinguishable from the
-// legitimate "Foo-Bar" in $_SERVER and can spoof it. This affects any such
-// header an application or upstream proxy trusts (forwarded-for, auth, etc.).
-// Drop headers containing an underscore before calling this function, unless
-// you explicitly need (and whitelist) them. The Caddy-based server and reverse
-// proxies such as nginx (underscores_in_headers off) already do this.
+// FrankenPHP does not strip request headers whose name contains an underscore
+// or a dot. Because CGI maps dashes to underscores ("Foo-Bar" becomes the
+// HTTP_FOO_BAR variable) and PHP maps dots to underscores when registering
+// variables ("Foo.Bar" also becomes HTTP_FOO_BAR), a client-supplied "Foo_Bar"
+// or "Foo.Bar" header is indistinguishable from the legitimate "Foo-Bar" in
+// $_SERVER and can spoof it. This affects any such header an application or
+// upstream proxy trusts (forwarded-for, auth, etc.). Drop headers containing
+// an underscore or a dot before calling this function, unless you explicitly
+// need (and whitelist) them. The Caddy-based server and reverse proxies such
+// as nginx (underscores_in_headers off) already do this.
 func NewRequestWithContext(r *http.Request, opts ...RequestOption) (*http.Request, error) {
 	c := context.WithValue(r.Context(), contextKey, opts)
 
@@ -86,18 +91,32 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 
 	for _, o := range opts {
 		if err := o(fc); err != nil {
+			if _, rejected := errors.AsType[ErrRejected](err); rejected {
+				fc.reject(err)
+			}
+
 			return nil, err
 		}
 	}
 
 	// assign a worker directly if it has a request matcher
+	matched := false
 	if fc.worker == nil {
 		for _, w := range s.workersWithRequestMatcher {
 			if w.matchRequest(request) {
 				fc.worker = w
+				matched = true
+
 				break
 			}
 		}
+	}
+
+	// if no originalRequest was passed, use the URI from the actual request
+	// when using Caddy's http module, the original unchanged uri will be used here
+	// request.URL is often already rewritten to match a PHP script path
+	if fc.requestURI == "" {
+		fc.requestURI = fc.request.URL.RequestURI()
 	}
 
 	if fc.documentRoot == "" {
@@ -111,14 +130,22 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 		}
 	}
 
-	// if no originalRequest was passed, use the URI from the actual request
-	// when using Caddy's http module, the original unchanged uri will be used here
-	// request.URL is often already rewritten to match a PHP script path
-	if fc.requestURI == "" {
-		fc.requestURI = fc.request.URL.RequestURI()
+	if matched {
+		fc.scriptFilename = fc.worker.fileName
+
+		// frameworks derive their base URL from SCRIPT_NAME, so keep it for a worker inside the document root
+		if rest, ok := strings.CutPrefix(fc.worker.fileName, fc.documentRoot); ok && rest != "" && rest[0] == filepath.Separator {
+			fc.scriptName = filepath.ToSlash(rest)
+		}
+
+		return fc, nil
 	}
 
-	splitCgiPath(fc)
+	if err := splitCgiPath(fc); err != nil {
+		fc.reject(err)
+
+		return nil, err
+	}
 
 	return fc, nil
 }
@@ -153,7 +180,13 @@ func newWorkerDummyContext(w *worker) (*frankenPHPContext, error) {
 		}
 	}
 
-	splitCgiPath(fc)
+	if fc.requestURI == "" {
+		fc.requestURI = r.URL.RequestURI()
+	}
+
+	if err := splitCgiPath(fc); err != nil {
+		return nil, err
+	}
 
 	return fc, nil
 }
@@ -174,6 +207,7 @@ func newContextFromMessage(message any, rw http.ResponseWriter, ctx context.Cont
 		startedAt:         time.Now(),
 		server:            server,
 		worker:            w,
+		scriptFilename:    w.fileName,
 		logger:            server.logger,
 		responseWriter:    rw,
 		handlerParameters: message,
@@ -197,7 +231,7 @@ func (fc *frankenPHPContext) closeContext() {
 
 // validate checks if the request should be outright rejected
 func (fc *frankenPHPContext) validate() error {
-	if strings.Contains(fc.request.URL.Path, "\x00") {
+	if strings.Contains(fc.request.URL.Path, "\x00") || escapedPathSelectsAnotherScript(fc.request.URL, fc.splitPath, runtime.GOOS == "windows") {
 		fc.reject(ErrInvalidRequestPath)
 
 		return ErrInvalidRequestPath

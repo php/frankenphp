@@ -97,11 +97,26 @@ func TestServer(t *testing.T) {
 		assert.Contains(t, body, "PHP_SELF: /split-path.custom/pathinfo\n")
 	})
 
+	t.Run("split_path_no_match", func(t *testing.T) {
+		server, _ := frankenphp.NewServer(testDataDir, frankenphp.WithServerSplitPath([]string{".inc"}))
+		initServers(t, frankenphp.WithServer(server))
+
+		w := httptest.NewRecorder()
+		require.ErrorIs(t, server.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://example.com/hello.%C4%B0nc", nil)), frankenphp.ErrInvalidScriptPath)
+		assert.Equal(t, http.StatusNotFound, w.Code)
+		assert.Equal(t, "invalid script path", w.Body.String())
+
+		w = httptest.NewRecorder()
+		require.ErrorIs(t, server.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://example.com/hello.txt", nil)), frankenphp.ErrInvalidScriptPath)
+		assert.Equal(t, http.StatusNotFound, w.Code)
+	})
+
 	t.Run("workers_by_path_and_request_matcher", func(t *testing.T) {
 		server1, _ := frankenphp.NewServer(testDataDir)
 		server2, _ := frankenphp.NewServer(testDataDir)
 		initServers(
 			t,
+			frankenphp.WithPhpIni(map[string]string{"display_errors": "1"}),
 			frankenphp.WithServer(server1),
 			frankenphp.WithServer(server2),
 			frankenphp.WithWorkers("counter", testDataDir+"worker-with-counter.php", 1, frankenphp.WithWorkerServerScope(server1)),
@@ -118,14 +133,47 @@ func TestServer(t *testing.T) {
 		body3 := serverGet(t, server2, "http://example.com/match/anything")
 		body4 := serverGet(t, server2, "http://example.com/match/anything")
 		body5 := serverGet(t, server2, "http://example.com/index.php")
-		body6 := serverGet(t, server1, "http://example.com/match/anything")
+		w := httptest.NewRecorder()
+		err6 := server1.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://example.com/match/anything", nil))
 
 		assert.Equal(t, "requests:1", body1, "could not access the worker by path on server 1")
 		assert.Equal(t, "requests:2", body2, "could not access the worker by path on server 1")
 		assert.Equal(t, "requests:1", body3, "could not access the worker by matcher on server 2")
 		assert.Equal(t, "requests:2", body4, "could not access the worker by matcher on server 2")
 		assert.Contains(t, body5, "I am by birth a Genevese (i not set)", "could not access the worker by path on server 2")
-		assert.Contains(t, body6, "Failed opening required", "worker is scoped to server 1, so should not be found on server 2")
+		assert.ErrorIs(t, err6, frankenphp.ErrInvalidScriptPath, "the matcher worker is scoped to server 2, so server 1 has no script for this path")
+	})
+
+	t.Run("request_matcher_clears_script_vars", func(t *testing.T) {
+		// worker filenames are resolved, so a symlinked checkout path would leave SCRIPT_NAME empty
+		root, err := filepath.EvalSymlinks(testDataDir)
+		require.NoError(t, err)
+
+		server, _ := frankenphp.NewServer(root)
+		initServers(
+			t,
+			frankenphp.WithServer(server),
+			frankenphp.WithWorkers("match", filepath.Join(root, "server-globals.php"), 1,
+				frankenphp.WithWorkerServerScope(server),
+				frankenphp.WithWorkerMatcher(func(r *http.Request) bool {
+					return strings.HasPrefix(r.URL.Path, "/match/")
+				}),
+			),
+		)
+
+		// without the matcher, "/server-globals.php/extra" is split into SCRIPT_NAME and PATH_INFO (control)
+		unmatched := serverGet(t, server, "http://example.com/server-globals.php/extra")
+		assert.Contains(t, unmatched, "SCRIPT_NAME: /server-globals.php\n")
+		assert.Contains(t, unmatched, "PATH_INFO: /extra\n")
+
+		// the matched worker bypasses path splitting: SCRIPT_NAME names the worker, PATH_INFO stays empty
+		matched := serverGet(t, server, "http://example.com/match/server-globals.php/extra")
+		assert.Contains(t, matched, "SCRIPT_NAME: /server-globals.php\n")
+		assert.Contains(t, matched, "PHP_SELF: /server-globals.php\n")
+		assert.Contains(t, matched, "PATH_INFO:\n")
+		assert.Contains(t, matched, "DOCUMENT_URI:\n")
+		assert.Contains(t, matched, "SCRIPT_FILENAME: "+filepath.Join(root, "server-globals.php")+"\n")
+		assert.Contains(t, matched, "REQUEST_URI: /match/server-globals.php/extra\n")
 	})
 
 	t.Run("worker_env_inheritance", func(t *testing.T) {

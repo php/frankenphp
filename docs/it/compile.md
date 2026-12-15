@@ -1,9 +1,18 @@
+---
+title: Compilare FrankenPHP dai sorgenti con libphp.so
+description: Compila FrankenPHP da zero su Linux, macOS, FreeBSD e Windows, collegando PHP come libreria condivisa tramite xcaddy o go build, e aggiungi moduli Caddy ed estensioni personalizzate.
+---
+
 # Compilazione dai sorgenti
 
 Questo documento spiega come creare un binario FrankenPHP che caricherà PHP come libreria condivisa.
 Questo è il metodo consigliato.
 
 In alternativa, è possibile creare anche [build completamente e prevalentemente statiche](static.md).
+
+> [!NOTE]
+>
+> Per compilare FrankenPHP su Windows, segui [la sezione sullo sviluppo per Windows nella documentazione di contribuzione](https://frankenphp.dev/docs/contributing/#windows-development).
 
 ## Installare PHP
 
@@ -34,7 +43,7 @@ cd php-*/
 ```
 
 Quindi, eseguire lo script `configure` con le opzioni necessarie per la propria piattaforma.
-I seguenti flag `./configure` sono obbligatori, ma se ne possono aggiungerne altri, ad esempio, per compilare estensioni o funzionalità aggiuntive.
+I seguenti flag `./configure` sono obbligatori, ma se ne possono aggiungere altri, ad esempio, per compilare estensioni o funzionalità aggiuntive.
 
 #### Linux e FreeBSD
 
@@ -79,10 +88,10 @@ sudo make install
 Alcune funzionalità di FrankenPHP dipendono da dipendenze di sistema opzionali che devono essere installate.
 In alternativa, queste funzionalità possono essere disabilitate passando i tag di build al compilatore Go.
 
-| Caratteristica | Dipendenza | Crea tag per disabilitarlo |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------- |
+| Caratteristica | Dipendenza | Tag di build per disabilitarla |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------ | ----------------------- |
 | Compressione Brotli | [Brotli](https://github.com/google/brotli) | nobrotli |
-| Riavvia i worker alla modifica del file | [Osservatore C](https://github.com/e-dant/watcher/tree/release/watcher-c) | nowatcher |
+| Riavvia i worker alla modifica del file | [Watcher C](https://github.com/e-dant/watcher/tree/release/watcher-c) | nowatcher |
 | [Mercure](mercure.md) | [Libreria Mercure Go](https://pkg.go.dev/github.com/dunglas/mercure) (installata automaticamente, licenza AGPL) | nomercure |
 
 ## Compilare l'app Go
@@ -96,7 +105,7 @@ Il modo consigliato è utilizzare [xcaddy](https://github.com/caddyserver/xcaddy
 
 ```console
 CGO_ENABLED=1 \
-XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
+XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
 CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
@@ -106,11 +115,16 @@ xcaddy build \
     --with github.com/dunglas/vulcain/caddy \
     --with github.com/dunglas/caddy-cbrotli
     # Aggiungere qui moduli Caddy ed estensioni FrankenPHP aggiuntivi
-    # facoltativo: se si vuole compilare dai propri sorgenti frankenphp:
+    # facoltativo, se si desidera compilare dai propri sorgenti di frankenphp:
     # --with github.com/dunglas/frankenphp=$(pwd) \
     # --with github.com/dunglas/frankenphp/caddy=$(pwd)/caddy
 
 ```
+
+Per compilare senza Brotli, aggiungi `nobrotli` a `XCADDY_GO_BUILD_FLAGS` e rimuovi
+`--with github.com/dunglas/caddy-cbrotli` dal comando precedente.
+Il tag di build disabilita il supporto Brotli di FrankenPHP, ma non rimuove i moduli Caddy inclusi esplicitamente.
+Mantenere il modulo `caddy-cbrotli` richiede comunque la libreria Brotli, anche con `nobrotli`.
 
 > [!TIP]
 >
@@ -129,5 +143,8 @@ In alternativa, è possibile compilare FrankenPHP senza `xcaddy` utilizzando dir
 ```console
 curl -L https://github.com/php/frankenphp/archive/refs/heads/main.tar.gz | tar xz
 cd frankenphp-main/caddy/frankenphp
-CGO_CFLAGS=$(php-config --includes) CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" go build -tags=nobadger,nomysql,nopgx
+CGO_CFLAGS=$(php-config --includes) CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" go build -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim
 ```
+
+Per compilare senza Brotli, aggiungi `nobrotli` all'elenco dei `-tags` sopra.
+Questo esclude anche il modulo Caddy Brotli importato dal comando incluso, quindi la libreria Brotli non è necessaria.

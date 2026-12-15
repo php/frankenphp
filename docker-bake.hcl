@@ -7,7 +7,7 @@ variable "VERSION" {
 }
 
 variable "PHP_VERSION" {
-    default = "8.2,8.3,8.4,8.5"
+    default = "8.2,8.3,8.4,8.5,8.6"
 }
 
 variable "GO_VERSION" {
@@ -29,10 +29,6 @@ variable "CREATED" {
     default = ""
 }
 
-variable "SPC_OPT_BUILD_ARGS" {
-    default = ""
-}
-
 variable "SHA" {}
 
 variable "LATEST" {
@@ -49,7 +45,7 @@ variable "CI" {
 }
 
 variable DEFAULT_PHP_VERSION {
-    default = "8.5"
+    default = "8.6"
 }
 
 function "tag" {
@@ -97,6 +93,17 @@ function "_php_version" {
     result = "${m.major}.${m.minor}" == DEFAULT_PHP_VERSION ? [v, "${m.major}.${m.minor}", "${m.major}"] : [v, "${m.major}.${m.minor}"]
 }
 
+# Official images are always ZTS since PHP 8.6, which dropped the zts variant
+function "php_base_variant" {
+    params = [v]
+    result = _php_base_variant(regexall("(?P<major>\\d+)\\.(?P<minor>\\d+)", v)[0])
+}
+
+function "_php_base_variant" {
+    params = [m]
+    result = m.major * 100 + m.minor >= 806 ? "cli" : "zts"
+}
+
 target "default" {
     name = "${tgt}-php-${replace(php-version, ".", "-")}-${os}"
     matrix = {
@@ -105,7 +112,7 @@ target "default" {
         tgt = ["builder", "runner"]
     }
     contexts = {
-        php-base = "docker-image://php:${php-version}-zts-${os}"
+        php-base = "docker-image://php:${php-version}-${php_base_variant(php-version)}-${os}"
         golang-base = "docker-image://golang:${GO_VERSION}-${os}"
     }
     dockerfile = os == "alpine" ? "alpine.Dockerfile" : "Dockerfile"
@@ -118,13 +125,12 @@ target "default" {
         "linux/arm/v6",
         "linux/arm/v7",
         "linux/arm64",
-    ] : compact([
+    ] : [
         "linux/amd64",
-        # PHP 8.5 Debian images are not published for 386.
-        substr(php-version, 0, 3) == "8.5" ? "" : "linux/386",
+        "linux/386",
         "linux/arm/v7",
         "linux/arm64"
-    ])
+    ]
     tags = distinct(flatten(
         [for pv in php_version(php-version) : flatten([
             LATEST ? tag("latest", os, pv, tgt) : [],
@@ -151,21 +157,13 @@ target "default" {
     secret = ["id=github-token,env=GITHUB_TOKEN"]
 }
 
-target "static-builder-musl" {
-    contexts = {
-        golang-base = "docker-image://golang:${GO_VERSION}-alpine"
-    }
-    dockerfile = "static-builder-musl.Dockerfile"
+target "static-builder" {
+    dockerfile = "static-builder.Dockerfile"
     context = "./"
     platforms = [
         "linux/amd64",
         "linux/arm64",
     ]
-    tags = distinct(flatten([
-        LATEST ? "${IMAGE_NAME}:static-builder-musl" : "",
-        SHA == "" || VERSION != "dev" ? "" : "${IMAGE_NAME}:static-builder-musl-sha-${substr(SHA, 0, 7)}",
-        VERSION == "dev" ? [] : [for v in semver(VERSION) : "${IMAGE_NAME}:static-builder-musl-${v}"]
-    ]))
     labels = {
         "org.opencontainers.image.created" = CREATED != "" ? CREATED : timestamp()
         "org.opencontainers.image.version" = VERSION
@@ -174,35 +172,28 @@ target "static-builder-musl" {
     }
     args = {
         FRANKENPHP_VERSION = VERSION
-        CI = CI
-        SPC_OPT_BUILD_ARGS = SPC_OPT_BUILD_ARGS
     }
-    secret = ["id=github-token,env=GITHUB_TOKEN"]
+}
+
+# static_builder_tags builds the tag list for one libc flavor
+function "static_builder_tags" {
+    params = [libc]
+    result = distinct(flatten([
+        LATEST ? "${IMAGE_NAME}:static-builder-${libc}" : "",
+        SHA == "" || VERSION != "dev" ? "" : "${IMAGE_NAME}:static-builder-${libc}-sha-${substr(SHA, 0, 7)}",
+        VERSION == "dev" ? [] : [for v in semver(VERSION) : "${IMAGE_NAME}:static-builder-${libc}-${v}"]
+    ]))
+}
+
+target "static-builder-musl" {
+    inherits = ["static-builder"]
+    tags = static_builder_tags("musl")
+    args = {
+        LIBC = "musl"
+    }
 }
 
 target "static-builder-gnu" {
-    dockerfile = "static-builder-gnu.Dockerfile"
-    context = "./"
-    platforms = [
-        "linux/amd64",
-        "linux/arm64"
-    ]
-    tags = distinct(flatten([
-        LATEST ? "${IMAGE_NAME}:static-builder-gnu" : "",
-        SHA == "" || VERSION != "dev" ? "" : "${IMAGE_NAME}:static-builder-gnu-sha-${substr(SHA, 0, 7)}",
-        VERSION == "dev" ? [] : [for v in semver(VERSION) : "${IMAGE_NAME}:static-builder-gnu-${v}"]
-    ]))
-    labels = {
-        "org.opencontainers.image.created" = CREATED != "" ? CREATED : timestamp()
-        "org.opencontainers.image.version" = VERSION
-        "org.opencontainers.image.revision" = SHA
-        "dev.frankenphp.base.fingerprint" = BASE_FINGERPRINT
-    }
-    args = {
-        FRANKENPHP_VERSION = VERSION
-        GO_VERSION = GO_VERSION
-        CI = CI
-        SPC_OPT_BUILD_ARGS = SPC_OPT_BUILD_ARGS
-    }
-    secret = ["id=github-token,env=GITHUB_TOKEN"]
+    inherits = ["static-builder"]
+    tags = static_builder_tags("gnu")
 }

@@ -1,53 +1,62 @@
+---
+title: FrankenPHP performans ayarlama kılavuzu
+description: FrankenPHP'yi daha yüksek aktarım hızı ve daha düşük gecikme için ayarlayın: iş parçacığı sayısı, işçi modu, glibc ve musl karşılaştırması, Go çalışma zamanı, OPcache ve Caddyfile seçenekleri.
+---
+
 # Performans
 
 Varsayılan olarak, FrankenPHP performans ve kullanım kolaylığı arasında iyi bir denge sunmaya çalışır.
 Ancak, uygun bir yapılandırma kullanılarak performansı önemli ölçüde artırmak mümkündür.
 
-## İş parçacığı ve işçi sayısı
+## FrankenPHP iş parçacıklarını ve işçilerini ayarlama
 
 Varsayılan olarak, FrankenPHP mevcut CPU çekirdeği sayısının 2 katı kadar iş parçacığı ve işçi (işçi modunda) başlatır.
 
 Uygun değerler, uygulamanızın nasıl yazıldığına, ne yaptığına ve donanımınıza büyük ölçüde bağlıdır.
-Bu değerleri değiştirmenizi şiddetle tavsiye ederiz. En iyi sistem kararlılığı için, `num_threads` x `memory_limit` < `available_memory` olması önerilir.
+Bu değerleri değiştirmenizi şiddetle tavsiye ederiz. En iyi sistem kararlılığı için, `max_threads` x `memory_limit` < `available_memory` olması önerilir, çünkü `max_threads` işlemin çalıştırdığı her iş parçacığını sınırlandırır.
 
 Doğru değerleri bulmak için gerçek trafiği simüle eden yük testleri yapmak en iyisidir.
 [k6](https://k6.io) ve [Gatling](https://gatling.io) bunun için iyi araçlardır.
 
-İş parçacığı sayısını yapılandırmak için `php_server` ve `php` yönergelerinin `num_threads` seçeneğini kullanın.
+İş parçacığı sayısını yapılandırmak için küresel `frankenphp` yönergesinin `num_threads` seçeneğini kullanın.
+
 İşçi sayısını değiştirmek için `frankenphp` yönergesinin `worker` bölümünün `num` seçeneğini kullanın.
+
+`num_threads`, hiçbir işçinin hizmet vermediği istekleri sunan iş parçacıklarını sayar ve bir işçinin başlattığı iş parçacıkları bunun üzerine eklenir; bu nedenle bir işçiye daha fazla iş parçacığı vermek asla sitenin geri kalanından kapasite çalmaz. `max_threads` ise işçiler dahil tüm süreci sınırlandırır; `auto` bellek sezgisinin sınırladığı şey budur. Başlangıç günlüğü bunu `total_threads` ve `worker_threads` olarak raporlar.
 
 ### `max_threads`
 
 Trafiğinizin neye benzeyeceğini tam olarak bilmek her zaman daha iyi olsa da, gerçek dünya uygulamaları daha
-tahmin edilemez olma eğilimindedir. `max_threads` [yapılandırması](config.md#caddyfile-konfigürasyonu), FrankenPHP'nin çalışma zamanında belirtilen sınıra kadar ek iş parçacıkları otomatik olarak oluşturmasına olanak tanır.
+tahmin edilemez olma eğilimindedir. `max_threads` [yapılandırması](config.md#caddyfile-config), FrankenPHP'nin çalışma zamanında belirtilen sınıra kadar ek iş parçacıkları otomatik olarak oluşturmasına olanak tanır.
 `max_threads`, trafiğinizi yönetmek için kaç iş parçacığına ihtiyacınız olduğunu anlamanıza yardımcı olabilir ve sunucuyu gecikme artışlarına karşı daha dirençli hale getirebilir.
-Eğer `auto` olarak ayarlanırsa, sınır `php.ini` dosyanızdaki `memory_limit` değerine göre tahmin edilecektir. Bunu yapamazsa,
-`auto` bunun yerine varsayılan olarak 2x `num_threads` olacaktır. `auto`'nun ihtiyaç duyulan iş parçacığı sayısını büyük ölçüde küçümseyebileceğini unutmayın.
-`max_threads`, PHP FPM'nin [pm.max_children](https://www.php.net/manual/install.fpm.configuration.php#pm.max-children) ile benzerdir. Temel fark, FrankenPHP'nin süreçler yerine
-iş parçacıkları kullanması ve gerektiğinde bunları farklı işçi komut dosyaları ve 'klasik mod' arasında otomatik olarak devretmesidir.
+Eğer `auto` olarak ayarlanırsa, sınır `php.ini` dosyanızdaki `memory_limit` değerine bölünerek tahmin edilecektir.
+Mevcut bellek, Go çalışma zamanının bellek sınırı ile sınırlandırılmış sistem belleğidir: `frankenphp run` ve `frankenphp php-server`
+bunu konteynerin bellek sınırının %90'ına veya sınırsızsa sistem belleğine ayarlar (`AUTOMEMLIMIT` bu oranı değiştirir),
+ve `GOMEMLIMIT` bunu açıkça belirler. Linux dışında `GOMEMLIMIT` olmadan olduğu gibi bunu yapamıyorsa,
+`auto` bunun yerine başlangıçta başlatılan iş parçacıklarının iki katı varsayılan olarak atanır. `auto`'nun ihtiyaç duyulan iş parçacığı sayısını büyük ölçüde küçümseyebileceğini unutmayın.
+`max_threads`, PHP-FPM'nin [pm.max_children](https://www.php.net/manual/install.fpm.configuration.php#pm.max-children) seçeneğine benzerdir. Temel fark, FrankenPHP'nin süreçler yerine iş parçacıkları kullanması ve gerektiğinde bunları farklı işçi komut dosyaları ve 'klasik mod' arasında otomatik olarak dağıtmasıdır.
 
-## İşçi modu
+## Daha yüksek aktarım hızı için işçi modu
 
-[İşçi modunu](worker.md) etkinleştirmek performansı önemli ölçüde artırır,
+[FrankenPHP işçi modunu](worker.md) etkinleştirmek performansı önemli ölçüde artırır,
 ancak uygulamanızın bu modla uyumlu olacak şekilde uyarlanması gerekir:
 bir işçi komut dosyası oluşturmanız ve uygulamanın bellek sızdırmadığından emin olmanız gerekir.
 
-## musl kullanmayın
+## Üretimde musl kullanmaktan kaçının: glibc derlemelerini tercih edin
 
 Resmi Docker imajlarının Alpine Linux varyantı ve sağladığımız varsayılan ikili dosyalar [musl libc](https://musl.libc.org) kullanmaktadır.
 
-PHP'nin, geleneksel GNU kitaplığı yerine bu alternatif C kitaplığını kullandığında [daha yavaş olduğu](https://gitlab.alpinelinux.org/alpine/aports/-/issues/14381) bilinmektedir,
-özellikle de FrankenPHP için gerekli olan ZTS modunda (iş parçacığı güvenli) derlendiğinde. Fark, yoğun iş parçacıklı bir ortamda önemli olabilir.
+PHP'nin, geleneksel GNU kitaplığı yerine bu alternatif C kitaplığını kullandığında, özellikle de FrankenPHP için gerekli olan ZTS modunda (iş parçacığı güvenli) derlendiğinde [daha yavaş olduğu](https://gitlab.alpinelinux.org/alpine/aports/-/issues/14381) bilinmektedir. Fark, yoğun iş parçacıklı bir ortamda önemli olabilir.
 
 Ayrıca, [bazı hatalar yalnızca musl kullanıldığında ortaya çıkar](https://github.com/php/php-src/issues?q=sort%3Aupdated-desc+is%3Aissue+is%3Aopen+label%3ABug+musl).
 
-Üretim ortamlarında, glibc'ye bağlı, uygun bir optimizasyon seviyesiyle derlenmiş FrankenPHP kullanmanızı öneririz.
+Üretim ortamlarında, glibc'ye bağlanmış ve uygun bir optimizasyon seviyesiyle derlenmiş FrankenPHP kullanmanızı öneririz.
 
 Bu, Debian Docker imajlarını kullanarak, [bakımcılarımızın .deb, .rpm veya .apk paketlerini](https://pkgs.henderkes.com) kullanarak veya [FrankenPHP'yi kaynak koddan derleyerek](compile.md) başarılabilir.
 
 Daha yalın veya daha güvenli konteynerler için Alpine yerine [güçlendirilmiş bir Debian imajı](docker.md#hardening-images) kullanmayı düşünebilirsiniz.
 
-## Go çalışma zamanı yapılandırması
+## FrankenPHP için Go çalışma zamanı yapılandırması
 
 FrankenPHP Go ile yazılmıştır.
 
@@ -56,15 +65,14 @@ Genel olarak, Go çalışma zamanı özel bir yapılandırma gerektirmez, ancak 
 
 Muhtemelen `GODEBUG` ortam değişkenini `cgocheck=0` olarak ayarlamak isteyeceksiniz (FrankenPHP Docker imajlarındaki varsayılan değer).
 
-FrankenPHP'yi konteynerlerde (Docker, Kubernetes, LXC...) çalıştırıyorsanız ve konteynerler için ayrılan belleği sınırlıyorsanız,
+FrankenPHP'yi konteynerlerde (Docker, Kubernetes, LXC...) çalıştırıyorsanız ve konteynerler için bellek sınırlandırılmışsa,
 `GOMEMLIMIT` ortam değişkenini mevcut bellek miktarına ayarlayın.
 
-Daha fazla ayrıntı için, [Go dokümantasyon sayfasının bu konuya ayrılmış bölümünü](https://pkg.go.dev/runtime#hdr-Environment_Variables) okumanız, çalışma zamanından en iyi şekilde yararlanmak için zorunludur.
+Daha fazla ayrıntı için, çalışma zamanından en iyi şekilde yararlanmak üzere [Go çalışma zamanı ortam değişkenleri referansını okuyun](https://pkg.go.dev/runtime#hdr-Environment_Variables).
 
 ## `file_server`
 
-Varsayılan olarak, `php_server` yönergesi,
-kök dizinde depolanan statik dosyaları (varlıkları) sunmak için otomatik olarak bir dosya sunucusu kurar.
+Varsayılan olarak, `php_server` yönergesi, kök dizinde depolanan statik dosyaları (varlıkları) sunmak için otomatik olarak bir dosya sunucusu kurar.
 
 Bu özellik kullanışlıdır, ancak bir maliyeti vardır.
 Bunu devre dışı bırakmak için aşağıdaki yapılandırmayı kullanın:
@@ -77,7 +85,7 @@ php_server {
 
 ## `try_files`
 
-Statik dosyalar ve PHP dosyaları dışında, `php_server` uygulamanızın dizin dizini ve dizin dizini dosyalarını (`/path/` -> `/path/index.php`) da sunmaya çalışacaktır. Dizin dizinlerine ihtiyacınız yoksa,
+Statik dosyalar ve PHP dosyaları dışında, `php_server` uygulamanızın index ve dizin index dosyalarını da sunmaya çalışacaktır (`/path/` -> `/path/index.php`). Dizin indexlerine ihtiyacınız yoksa,
 `try_files` değerini açıkça şu şekilde tanımlayarak bunları devre dışı bırakabilirsiniz:
 
 ```caddyfile
@@ -88,7 +96,7 @@ php_server {
 ```
 
 Bu, gereksiz dosya işlemlerinin sayısını önemli ölçüde azaltabilir.
-Önceki yapılandırmanın bir işçi eşdeğeri şöyle olacaktır:
+Önceki yapılandırmanın işçi eşdeğeri şöyle olacaktır:
 
 ```caddyfile
 route {
@@ -101,10 +109,11 @@ route {
 }
 ```
 
-0 gereksiz dosya sistemi işlemiyle alternatif bir yaklaşım, bunun yerine `php` yönergesini kullanmak ve dosyaları PHP'den yola göre ayırmaktır. Bu yaklaşım, tüm uygulamanızın tek bir giriş dosyası tarafından sunulması durumunda iyi çalışır.
-Statik dosyaları bir `/assets` klasörünün arkasında sunan bir örnek [yapılandırma](config.md#caddyfile-konfigürasyonu) şöyle görünebilir:
+Sıfır gereksiz dosya sistemi işlemi içeren alternatif bir yaklaşım, bunun yerine `php` yönergesini kullanmak ve dosyaları PHP'den yola göre ayırmaktır. Bu yaklaşım, tüm uygulamanızın tek bir giriş dosyası tarafından sunulması durumunda iyi çalışır.
+Statik dosyaları bir `/assets` klasörünün arkasında sunan bir örnek [yapılandırma](config.md#caddyfile-config) şöyle görünebilir:
 
 ```caddyfile
+# Caddyfile: dosya sistemi aramalarını atlamak için statik varlıkları ve PHP isteklerini ayırın
 route {
     @assets {
         path /assets/*
@@ -115,7 +124,7 @@ route {
         root /root/to/your/app
     }
 
-    # /assets içinde olmayan her şey dizininiz veya işçi PHP dosyanız tarafından işlenir
+    # /assets içinde olmayan her şey index veya işçi PHP dosyanız tarafından işlenir
     rewrite index.php
     php {
         root /root/to/your/app # kökü buraya açıkça eklemek daha iyi önbelleğe alma sağlar
@@ -123,10 +132,10 @@ route {
 }
 ```
 
-## Yer tutucular
+## Sıcak yollarda Caddyfile yer tutucularından kaçının
 
 `root` ve `env` yönergelerinde [yer tutucular](https://caddyserver.com/docs/conventions#placeholders) kullanabilirsiniz.
-Ancak bu, bu değerlerin önbelleğe alınmasını engeller ve önemli bir performans maliyetiyle birlikte gelir.
+Ancak bu, bu değerlerin önbelleğe alınmasını engeller ve önemli bir performans maliyeti getirir.
 
 Mümkünse, bu yönergelerde yer tutuculardan kaçının.
 
@@ -144,52 +153,52 @@ php_server {
 Bu, `root` yönergesi [yer tutucular](https://caddyserver.com/docs/conventions#placeholders) içeriyorsa performansı artıracaktır.
 Diğer durumlarda kazanç ihmal edilebilir olacaktır.
 
-## Günlükler
+## FrankenPHP günlük kaydı performansı
 
-Günlük kaydı açıkça çok faydalıdır, ancak tanım gereği,
-giriş/çıkış işlemleri ve bellek ayırmaları gerektirir, bu da performansı önemli ölçüde azaltır.
-[Günlük seviyesini](https://caddyserver.com/docs/caddyfile/options#log) doğru bir şekilde ayarladığınızdan emin olun,
+Günlük kaydı kuşkusuz çok faydalıdır, ancak tanım gereği
+giriş/çıkış (I/O) işlemleri ve bellek tahsisleri gerektirir, bu da performansı önemli ölçüde düşürür.
+[Günlük seviyesini](https://caddyserver.com/docs/caddyfile/options#log) doğru ayarladığınızdan emin olun
 ve yalnızca gerekli olanı günlüğe kaydedin.
 
-## PHP performansı
+## FrankenPHP için PHP performans ayarlaması
 
 FrankenPHP resmi PHP yorumlayıcısını kullanır.
-Tüm olağan PHP ile ilgili performans optimizasyonları FrankenPHP ile de geçerlidir.
+PHP ile ilgili tüm olağan performans optimizasyonları FrankenPHP için de geçerlidir.
 
 Özellikle:
 
-- [OPcache](https://www.php.net/manual/book.opcache.php)'in kurulu, etkin ve doğru şekilde yapılandırıldığını kontrol edin
+- [OPcache](https://www.php.net/manual/book.opcache.php) eklentisinin kurulu, etkin ve doğru yapılandırılmış olduğunu kontrol edin
 - [Composer otomatik yükleyici optimizasyonlarını](https://getcomposer.org/doc/articles/autoloader-optimization.md) etkinleştirin
 - `realpath` önbelleğinin uygulamanızın ihtiyaçları için yeterince büyük olduğundan emin olun
-- [ön yüklemeyi](https://www.php.net/manual/opcache.preloading.php) kullanın
+- [ön yükleme (preloading)](https://www.php.net/manual/opcache.preloading.php) kullanın
 
-Daha fazla ayrıntı için, [Symfony'nin bu konuya ayrılmış dokümantasyon girişini](https://symfony.com/doc/current/performance.html) okuyun
+Daha fazla ayrıntı için [Symfony performans ayarlama belgelerini](https://symfony.com/doc/current/performance.html) okuyun
 (ipuçlarının çoğu Symfony kullanmasanız bile faydalıdır).
 
-## İş parçacığı havuzunu bölme
+## Yavaş uç noktalar için FrankenPHP iş parçacığı havuzunu bölme
 
-Uygulamaların, yüksek yük altında güvenilmez olma eğiliminde olan veya sürekli olarak 10 saniyeden fazla yanıt veren bir
-API gibi yavaş harici hizmetlerle etkileşime girmesi yaygındır.
-Bu gibi durumlarda, özel "yavaş" havuzlara sahip olmak için iş parçacığı havuzunu bölmek faydalı olabilir.
+Uygulamaların, yüksek yük altında güvenilmez olma eğiliminde olan veya sürekli olarak 10+ saniyede yanıt veren bir API gibi yavaş harici hizmetlerle etkileşime girmesi yaygındır.
+Bu gibi durumlarda, adanmış "yavaş" havuzlara sahip olmak için iş parçacığı havuzunu bölmek faydalı olabilir.
 Bu, yavaş uç noktaların tüm sunucu kaynaklarını/iş parçacıklarını tüketmesini önler ve
-bağlantı havuzuna benzer şekilde, yavaş uç noktaya giden isteklerin eş zamanlılığını sınırlar.
+bir bağlantı havuzuna benzer şekilde, yavaş uç noktaya giden isteklerin eşzamanlılığını sınırlar.
 
 ```caddyfile
+# Caddyfile: yavaş uç noktalar için adanmış FrankenPHP iş parçacığı havuzu
 example.com {
     php_server {
         root /app/public # uygulamanızın kök dizini
         worker index.php {
-            match /slow-endpoint/* # /slow-endpoint/* yoluyla eşleşen tüm istekler bu iş parçacığı havuzu tarafından işlenir
+            match /slow-endpoint/* # /slow-endpoint/* yollu tüm istekler bu iş parçacığı havuzu tarafından işlenir
             num 1 # /slow-endpoint/* ile eşleşen istekler için minimum 1 iş parçacığı
-            max_threads 20 # /slow-endpoint/* ile eşleşen istekler için gerektiğinde 20 iş parçacığına kadar izin ver
+            max_threads 20 # gerekirse /slow-endpoint/* ile eşleşen istekler için 20 iş parçacığına kadar izin ver
         }
         worker index.php {
-            match * # diğer tüm istekler ayrı ayrı işlenir
-            num 1 # diğer istekler için minimum 1 iş parçacığı, yavaş uç noktalar asılı kalmaya başlasa bile
-            max_threads 20 # diğer istekler için gerektiğinde 20 iş parçacığına kadar izin ver
+            match * # diğer tüm istekler ayrı olarak işlenir
+            num 1 # yavaş uç noktalar takılmaya başlasa bile diğer istekler için minimum 1 iş parçacığı
+            max_threads 20 # gerekirse diğer istekler için 20 iş parçacığına kadar izin ver
         }
     }
 }
 ```
 
-Genel olarak, çok yavaş uç noktaları, mesaj kuyrukları gibi ilgili mekanizmalar kullanarak eşzamansız olarak ele almak da tavsiye edilir.
+Genel olarak, mesaj kuyrukları gibi ilgili mekanizmaları kullanarak çok yavaş uç noktaları eşzamansız olarak ele almak da tavsiye edilir.

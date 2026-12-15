@@ -41,8 +41,6 @@ RUN apt-get update && \
 	llvm \
 	gdb \
 	valgrind \
-	neovim \
-	zsh \
 	libtool-bin && \
 	echo 'set auto-load safe-path /' > /root/.gdbinit && \
 	echo '* soft core unlimited' >> /etc/security/limits.conf \
@@ -50,7 +48,7 @@ RUN apt-get update && \
 	apt-get clean
 
 WORKDIR /usr/local/src/php
-RUN git clone --branch=PHP-8.5 https://github.com/php/php-src.git . && \
+RUN git clone --branch=PHP-8.6 https://github.com/php/php-src.git . && \
 	# --enable-embed is only necessary to generate libphp.so, we don't use this SAPI directly
 	./buildconf --force && \
 	EXTENSION_DIR=/usr/lib/frankenphp/modules ./configure \
@@ -82,8 +80,11 @@ RUN git clone https://github.com/e-dant/watcher . && \
 WORKDIR /go/src/app
 COPY --link . ./
 
+# Cache test dependencies too, so tests run offline
+RUN go mod download && go -C caddy mod download
+
 WORKDIR /go/src/app/caddy/frankenphp
 RUN ../../go.sh build -buildvcs=false
 
 WORKDIR /go/src/app
-CMD [ "zsh" ]
+CMD [ "bash" ]

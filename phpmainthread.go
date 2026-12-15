@@ -6,6 +6,7 @@ package frankenphp
 // #include <php_variables.h>
 import "C"
 import (
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -75,11 +76,16 @@ func initPHPThreads(numThreads int, numMaxThreads int, phpIni map[string]string)
 	// start the underlying C threads
 	var ready sync.WaitGroup
 
+	bootErrors := make([]error, numThreads)
 	for i := range numThreads {
-		ready.Go(phpThreads[i].boot)
+		ready.Go(func() { bootErrors[i] = phpThreads[i].boot() })
 	}
 
 	ready.Wait()
+
+	if err := errors.Join(bootErrors...); err != nil {
+		return nil, err
+	}
 
 	return mainThread, nil
 }
@@ -202,7 +208,7 @@ func (mainThread *phpMainThread) rebootAllThreads() bool {
 
 	mainThread.state.Set(state.Rebooting)
 	mainThread.state.WaitFor(state.YieldingForReboot)
-	if C.frankenphp_new_main_thread(C.int(mainThread.numThreads)) != 0 {
+	if !retryThreadCreation(func() bool { return C.frankenphp_new_main_thread(C.int(mainThread.numThreads)) == 0 }) {
 		panic("unable to recreate main thread after reboot")
 	}
 	mainThread.state.WaitFor(state.Ready)
@@ -229,20 +235,29 @@ func (mainThread *phpMainThread) rebootAllThreads() bool {
 }
 
 func getInactivePHPThread() *phpThread {
+	thread, _ := inactivePHPThread()
+
+	return thread
+}
+
+func inactivePHPThread() (*phpThread, error) {
 	for _, thread := range phpThreads {
 		if thread.state.Is(state.Inactive) {
-			return thread
+			return thread, nil
 		}
 	}
 
 	for _, thread := range phpThreads {
 		if thread.state.CompareAndSwap(state.Reserved, state.BootRequested) {
-			thread.boot()
-			return thread
+			if err := thread.boot(); err != nil {
+				return nil, err
+			}
+
+			return thread, nil
 		}
 	}
 
-	return nil
+	return nil, ErrMaxThreadsReached
 }
 
 //export go_frankenphp_main_thread_is_ready
@@ -257,23 +272,21 @@ func go_frankenphp_main_thread_is_ready() {
 }
 
 // max_threads = auto
-// setAutomaticMaxThreads estimates the amount of threads based on php.ini and system memory_limit
-// If unable to get the system's memory limit, simply double num_threads
+// setAutomaticMaxThreads divides the available memory by the memory_limit of php.ini, or doubles num_threads if either is unknown
 func (mainThread *phpMainThread) setAutomaticMaxThreads() {
 	if mainThread.maxThreads >= 0 {
 		return
 	}
 	perThreadMemoryLimit := int64(C.frankenphp_get_current_memory_limit())
-	totalSysMemory := memory.TotalSysMemory()
-	if perThreadMemoryLimit <= 0 || totalSysMemory == 0 {
+	availableMemory := memory.Available()
+	if perThreadMemoryLimit <= 0 || availableMemory == 0 {
 		mainThread.maxThreads = mainThread.numThreads * 2
 		return
 	}
-	maxAllowedThreads := totalSysMemory / uint64(perThreadMemoryLimit)
-	mainThread.maxThreads = int(maxAllowedThreads)
+	mainThread.maxThreads = max(int(availableMemory/uint64(perThreadMemoryLimit)), mainThread.numThreads)
 
 	if globalLogger.Enabled(globalCtx, slog.LevelDebug) {
-		globalLogger.LogAttrs(globalCtx, slog.LevelDebug, "Automatic thread limit", slog.Int("perThreadMemoryLimitMB", int(perThreadMemoryLimit/1024/1024)), slog.Int("maxThreads", mainThread.maxThreads))
+		globalLogger.LogAttrs(globalCtx, slog.LevelDebug, "Automatic thread limit", slog.Int("perThreadMemoryLimitMB", int(perThreadMemoryLimit/1024/1024)), slog.Int("availableMemoryMB", int(availableMemory/1024/1024)), slog.Int("maxThreads", mainThread.maxThreads))
 	}
 }
 
@@ -283,6 +296,11 @@ func go_frankenphp_shutdown_main_thread() {
 		return
 	}
 	mainThread.state.Set(state.Reserved)
+}
+
+//export go_is_hot_reload_enabled
+func go_is_hot_reload_enabled() C.bool {
+	return C.bool(hotReloadEnabled)
 }
 
 //export go_get_custom_php_ini

@@ -36,19 +36,18 @@ RUN apk add --no-cache \
 	libstdc++ \
 	linux-headers \
 	# Dev tools \
+	bash \
 	git \
 	clang \
 	cmake \
 	llvm \
 	gdb \
 	valgrind \
-	neovim \
-	zsh \
 	libtool && \
 	echo 'set auto-load safe-path /' > /root/.gdbinit
 
 WORKDIR /usr/local/src/php
-RUN git clone --branch=PHP-8.5 https://github.com/php/php-src.git . && \
+RUN git clone --branch=PHP-8.6 https://github.com/php/php-src.git . && \
 	# --enable-embed is necessary to generate libphp.so, but we don't use this SAPI directly
 	./buildconf --force && \
 	EXTENSION_DIR=/usr/lib/frankenphp/modules ./configure \
@@ -78,8 +77,11 @@ RUN git clone https://github.com/e-dant/watcher . && \
 WORKDIR /go/src/app
 COPY . .
 
+# Cache test dependencies too, so tests run offline
+RUN go mod download && go -C caddy mod download
+
 WORKDIR /go/src/app/caddy/frankenphp
 RUN ../../go.sh build -buildvcs=false
 
 WORKDIR /go/src/app
-CMD [ "zsh" ]
+CMD [ "bash" ]

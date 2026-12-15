@@ -1,8 +1,15 @@
+---
+title: FrankenPHP'yi Caddyfile, php.ini ve ortam değişkenleri ile Yapılandırma
+description: FrankenPHP ve Caddy'yi Caddyfile, JSON veya ortam değişkenleri aracılığıyla yapılandırın; PHP çalışma zamanı ayarlamaları, işçi modu, dosya izleme ve modül seçenekleri dahil.
+---
+
 # Konfigürasyon
 
-FrankenPHP, Caddy'nin yanı sıra [Mercure](mercure.md) ve [Vulcain](https://vulcain.rocks) modülleri [Caddy tarafından desteklenen formatlar](https://caddyserver.com/docs/getting-started#your-first-config) kullanılarak yapılandırılabilir.
+FrankenPHP, Caddy, asıl [Mercure](mercure.md) ve [Vulcain](https://vulcain.rocks) modülleri, [Caddy tarafından desteklenen formatlar](https://caddyserver.com/docs/getting-started#your-first-config) kullanılarak yapılandırılabilir.
 
-En yaygın format, basit, insan tarafından okunabilir bir metin formatı olan `Caddyfile`'dır. Varsayılan olarak, FrankenPHP mevcut dizinde bir `Caddyfile` arar. Özel bir yol belirtmek için `-c` veya `--config` seçeneğini kullanabilirsiniz.
+En yaygın format, basit, insan tarafından okunabilir bir metin formatı olan `Caddyfile`'dır.
+Varsayılan olarak, FrankenPHP mevcut dizinde bir `Caddyfile` arayacaktır.
+Özel bir yol belirtmek için `-c` veya `--config` seçeneğini kullanabilirsiniz.
 
 Bir PHP uygulamasını sunmak için minimal bir `Caddyfile` aşağıda gösterilmiştir:
 
@@ -15,7 +22,8 @@ localhost
 php_server
 ```
 
-Daha fazla özellik sağlayan ve kullanışlı ortam değişkenleri sunan daha gelişmiş bir `Caddyfile`, [FrankenPHP deposunda](https://github.com/php/frankenphp/blob/main/caddy/frankenphp/Caddyfile) ve Docker imajlarıyla birlikte sağlanır.
+Daha fazla özellik sağlayan ve kullanışlı ortam değişkenleri sunan daha gelişmiş bir `Caddyfile`, [FrankenPHP deposunda](https://github.com/php/frankenphp/blob/main/caddy/frankenphp/Caddyfile)
+ve Docker imajlarıyla birlikte sağlanır.
 
 PHP'nin kendisi [bir `php.ini` dosyası kullanılarak yapılandırılabilir](https://www.php.net/manual/configuration.file.php).
 
@@ -38,10 +46,10 @@ PHP:
 ```dockerfile
 FROM dunglas/frankenphp
 
-# Production:
+# Üretim için:
 RUN cp $PHP_INI_DIR/php.ini-production $PHP_INI_DIR/php.ini
 
-# Veya development:
+# Veya geliştirme için:
 RUN cp $PHP_INI_DIR/php.ini-development $PHP_INI_DIR/php.ini
 ```
 
@@ -68,9 +76,9 @@ PHP:
 - `php.ini`: `frankenphp run` veya `frankenphp php-server` komutunun çalıştırıldığı dizin, ardından `/etc/frankenphp/php.ini`
 - ek yapılandırma dosyaları: `/etc/frankenphp/php.d/*.ini`
 - PHP uzantıları: yüklenemez, bunları doğrudan ikili dosyaya dahil edin
-- [PHP kaynak kodu](https://github.com/php/php-src/) ile birlikte verilen `php.ini-production` veya `php.ini-development` dosyalarından birini kopyalayın.
+- [PHP kaynak kodunda](https://github.com/php/php-src/) sağlanan `php.ini-production` veya `php.ini-development` dosyalarından birini kopyalayın.
 
-## Caddyfile konfigürasyonu
+## Caddyfile yapılandırması
 
 PHP uygulamanızı sunmak için site blokları içinde `php_server` veya `php` [HTTP yönergeleri](https://caddyserver.com/docs/caddyfile/concepts#directives) kullanılabilir.
 
@@ -90,17 +98,18 @@ Ayrıca, FrankenPHP'yi [global seçenek](https://caddyserver.com/docs/caddyfile/
 ```caddyfile
 {
 	frankenphp {
-		num_threads <num_threads> # Başlatılacak PHP iş parçacığı sayısını ayarlar. Varsayılan: Mevcut CPU'ların 2 katı.
-		max_threads <num_threads> # Çalışma zamanında başlatılabilecek ek PHP iş parçacığı sayısını sınırlar. Varsayılan: num_threads. 'auto' olarak ayarlanabilir.
+		num_threads <num_threads> # Herhangi bir işçi tarafından hizmet verilmeyen istekler için başlatılacak PHP iş parçacığı sayısını ayarlar. İşçi iş parçacıkları bunun üzerine eklenir. Varsayılan: İşçilerin iş parçacıklarına sahip olduktan sonra mevcut CPU sayısının 2 katından kalan miktar, en az bir tane.
+		max_threads <num_threads> # İşçiler dahil olmak üzere aynı anda çalışabilecek PHP iş parçacığı sayısını sınırlar. Varsayılan: başlangıçta başlatılan iş parçacıkları. 'auto' olarak ayarlanabilir.
 		max_wait_time <duration> # Bir isteğin boş bir PHP iş parçacığı bekleme süresinin zaman aşımına uğramadan önceki maksimum süresini ayarlar. Varsayılan: devre dışı.
 		max_idle_time <duration> # Otomatik ölçeklenen bir iş parçacığının devre dışı bırakılmadan önce ne kadar süre boş kalabileceğini ayarlar. Varsayılan: 5s.
+		max_requests <num> # (deneysel) Bir PHP iş parçacığının yeniden başlatılmadan önce işleyeceği maksimum istek sayısını ayarlar, bellek sızıntılarını azaltmak için faydalıdır. Hem normal hem de işçi iş parçacıkları için geçerlidir. Varsayılan: 0 (sınırsız).
 		php_ini <key> <value> # Bir php.ini yönergesi ayarlar. Birden fazla yönerge ayarlamak için birden fazla kez kullanılabilir.
 		worker {
-			file <path> # Çalışan komut dosyasının yolunu ayarlar.
+			file <path> # Worker betiğinin yolunu ayarlar.
 			num <num> # Başlatılacak PHP iş parçacığı sayısını ayarlar, varsayılan değer mevcut CPU'ların 2 katıdır.
 			env <key> <value> # Ek bir ortam değişkenini verilen değere ayarlar. Birden fazla ortam değişkeni için birden fazla kez belirtilebilir.
 			watch <path> # Dosya değişikliklerini izlemek için yolu ayarlar. Birden fazla yol için birden fazla kez belirtilebilir.
-			name <name> # İşçinin adını ayarlar, günlüklerde ve metriklerde kullanılır. Varsayılan: işçi dosyasının mutlak yolu.
+			name <name> # İşçinin adını ayarlar, günlüklerde ve metriklerde kullanılır. Varsayılan: worker dosyasının mutlak yolu
 			max_consecutive_failures <num> # İşçinin sağlıksız kabul edilmeden önceki maksimum ardışık hata sayısını ayarlar, -1 işçinin her zaman yeniden başlayacağı anlamına gelir. Varsayılan: 6.
 		}
 	}
@@ -146,6 +155,7 @@ other.example.com {
 Genellikle ihtiyacınız olan şey `php_server` yönergesini kullanmaktır,
 ancak tam kontrole ihtiyacınız varsa, daha düşük seviyeli `php` yönergesini kullanabilirsiniz.
 `php` yönergesi, önce bir PHP dosyası olup olmadığını kontrol etmek yerine tüm girdiyi PHP'ye iletir. Daha fazla bilgiyi [performans sayfasında](performance.md#try_files) okuyun.
+Yolu `split_path` uzantılarından hiçbirini içermeyen bir istek, bir işçi tarafından işlenmediği sürece 404 alır.
 
 `php_server` yönergesini kullanmak bu yapılandırmayla aynıdır:
 
@@ -156,7 +166,7 @@ route {
 		file {path}/index.php
 		not path */
 	}
-	redir @canonicalPath {path}/ 308
+	redir @canonicalPath ./{http.request.orig_uri.path.file_escaped}/{http.request.orig_uri.prefixed_query} 308
 	# İstenen dosya mevcut değilse, dizin dosyalarını deneyin
 	@indexFiles file {
 		try_files {path} {path}/index.php index.php
@@ -175,16 +185,21 @@ route {
 ```caddyfile
 php_server [<matcher>] {
 	root <directory> # Sitenin kök klasörünü ayarlar. Varsayılan: `root` yönergesi.
-	split_path <delim...> # URI'yi iki parçaya bölmek için alt dizgeleri ayarlar. İlk eşleşen alt dizge "yol bilgisini" yoldan ayırmak için kullanılır. İlk parça eşleşen alt dizeyle sonlandırılır ve gerçek kaynak (CGI betiği) adı olarak kabul edilir. İkinci parça betiğin kullanması için PATH_INFO olarak ayarlanacaktır. Varsayılan: `.php`
+	split_path <delim...> # URI'yi iki parçaya bölmek için alt dizgeleri ayarlar. İlk eşleşen alt dizge bir yol segmentini bitiren "yol bilgisini" yoldan ayırmak için kullanılır. İlk parça eşleşen alt dizeyle sonlandırılır ve gerçek kaynak (CGI betiği) adı olarak kabul edilir. İkinci parça betiğin kullanması için PATH_INFO olarak ayarlanacaktır. Varsayılan: `.php`
 	resolve_root_symlink false # Varsa, sembolik bir bağlantıyı değerlendirerek `root` dizininin gerçek değerine çözümlenmesini devre dışı bırakır (varsayılan olarak etkindir).
+	name <name> # Bu sunucu için, işçileri, metrikleri ve günlükleri ilişkilendirmek için kullanılan adı ayarlar. Varsayılan: kapsayan rotanın ilk ana bilgisayar eşleştiricisi veya ilk dinleyici adresi.
 	env <key> <value> # Ek bir ortam değişkenini verilen değere ayarlar. Birden fazla ortam değişkeni için birden fazla kez belirtilebilir.
 	file_server off # Yerleşik file_server yönergesini devre dışı bırakır.
-	worker { # Bu sunucuya özgü bir worker oluşturur. Birden fazla worker için birden fazla kez belirtilebilir.
-		file <path> # Worker betiğinin yolunu ayarlar, php_server köküne göre göreceli olabilir
-		num <num> # Başlatılacak PHP iş parçacığı sayısını ayarlar, varsayılan değer mevcut CPU'ların 2 katıdır.
-		name <name> # Worker için günlüklerde ve metriklerde kullanılan bir ad ayarlar. Varsayılan: worker dosyasının mutlak yolu. Bir php_server bloğunda tanımlandığında her zaman m# ile başlar.
+	file_server { # Yerleşik file_server yönergesini yapılandırır. root hariç tüm file_server seçeneklerini kabul eder, ör. `precompressed zstd br gzip`.
+		<options...>
+	}
+	request_body_timeout <duration> # İstek gövdesi okumalarında bir boşta kalma zaman aşımı ayarlar: takılan (yavaş POST) bir istemci kesilirken, herhangi bir boyuttaki sürekli bir yükleme başarılı olur. Varsayılan: 60s. Devre dışı bırakmak için 0 olarak ayarlayın.
+	worker { # Bu sunucuya özgü bir işçi oluşturur. Birden fazla işçi için birden fazla kez belirtilebilir.
+		file <path> # İşçi betiğinin yolunu ayarlar, php_server köküne göre göreceli olabilir
+		num <num> # Başlatılacak PHP iş parçacığı sayısını ayarlar, varsayılan değer mevcut CPU'ların 2 katıdır
+		name <name> # İşçi için günlüklerde ve metriklerde kullanılan adı ayarlar. Varsayılan: işçi dosyasının mutlak yolu. Ad zaten kullanımda ise sonuna bir sayı eklenir.
 		watch <path> # Dosya değişikliklerini izlemek için yolu ayarlar. Birden fazla yol için birden fazla kez belirtilebilir.
-		env <key> <value> # Ek bir ortam değişkenini verilen değere ayarlar. Birden fazla ortam değişkeni için birden fazla kez belirtilebilir. Bu worker için ortam değişkenleri ayrıca php_server üst öğesinden devralınır, ancak burada geçersiz kılınabilir.
+		env <key> <value> # Ek bir ortam değişkenini verilen değere ayarlar. Birden fazla ortam değişkeni için birden fazla kez belirtilebilir. Bu işçi için ortam değişkenleri ayrıca php_server üst öğesinden devralınır, ancak burada geçersiz kılınabilir.
 		match <path> # İşçiyi bir yol desenine eşleştirir. try_files'ı geçersiz kılar ve yalnızca php_server yönergesinde kullanılabilir.
 	}
 	worker <other_file> <num> # Global frankenphp bloğundaki gibi kısa formu da kullanabilirsiniz.
@@ -193,9 +208,10 @@ php_server [<matcher>] {
 
 ### Dosya değişikliklerini izleme
 
-Workers yalnızca uygulamanızı bir kez başlatır ve bellekte tutar, bu nedenle PHP dosyalarınızdaki herhangi bir değişiklik hemen yansımaz.
+İşçiler uygulamanızı yalnızca bir kez başlattığı ve bellekte tuttuğu için, PHP dosyalarınızdaki herhangi bir değişiklik hemen yansıtılmaz.
 
-Bunun yerine işçiler, `watch` yönergesi aracılığıyla dosya değişikliklerinde yeniden başlatılabilir. Bu, geliştirme ortamları için kullanışlıdır.
+Bunun yerine işçiler, `watch` yönergesi aracılığıyla dosya değişikliklerinde yeniden başlatılabilir.
+Bu, geliştirme ortamları için kullanışlıdır.
 
 ```caddyfile
 {
@@ -228,26 +244,46 @@ Eğer `watch` dizini belirtilmezse, FrankenPHP sürecinin başlatıldığı dizi
 
 - `**` deseni, özyinelemeli izlemeyi belirtir
 - Dizinler göreceli de olabilir (FrankenPHP sürecinin başlatıldığı yere göre)
-- Birden fazla işçi tanımladıysanız, bir dosya değiştiğinde hepsi yeniden başlatılacaktır.
+- Birden fazla işçi tanımladıysanız, bir dosya değiştiğinde hepsi yeniden başlatılacaktır
 - Çalışma zamanında oluşturulan dosyaları (günlükler gibi) izlerken dikkatli olun, zira bunlar istenmeyen işçi yeniden başlatmalarına neden olabilir.
 
 Dosya izleyici [e-dant/watcher](https://github.com/e-dant/watcher) üzerine kuruludur.
 
 ## İşçiyi yola eşleştirme
 
-Geleneksel PHP uygulamalarında, betikler her zaman public dizininde bulunur. Bu, diğer tüm PHP betikleri gibi ele alınan işçi betikleri için de geçerlidir. İşçi betiğini public dizininin dışına koymak isterseniz, bunu `match` yönergesi aracılığıyla yapabilirsiniz.
+Geleneksel PHP uygulamalarında, betikler her zaman public dizininde bulunur.
+Bu durum, diğer tüm PHP betikleri gibi ele alınan işçi betikleri için de geçerlidir.
+İşçi betiğini public dizininin dışına koymak isterseniz, bunu `match` yönergesi aracılığıyla yapabilirsiniz.
 
-`match` yönergesi, yalnızca `php_server` ve `php` içinde bulunan `try_files`'a optimize edilmiş bir alternatiftir. Aşağıdaki örnek, varsa her zaman public dizinindeki bir dosyayı sunacak, aksi takdirde isteği yol desenine uyan işçiye iletecektir.
+`match` yönergesi, yalnızca `php_server` ve `php` içinde bulunan `try_files`'a optimize edilmiş bir alternatiftir.
+Aşağıdaki örnek, varsa her zaman public dizinindeki bir dosyayı sunacak
+ve aksi takdirde isteği yol desenine uyan işçiye iletecektir.
+
+```caddyfile
+php_server {
+	worker {
+		file /path/to/worker.php # dosya public yolunun dışında olabilir
+		match /api/* # /api/ ile başlayan tüm istekler bu işçi tarafından işlenecektir
+	}
+}
+```
+
+`match` bir isteği bir işçiye yönlendirdiğinde, `PATH_INFO` ve `DOCUMENT_URI` her zaman boştur. `SCRIPT_NAME` ve `PHP_SELF`, işçi betiği belge kök dizininin içindeyse onu adlandırır, aksi takdirde boştur.
+
+## İstek sayısına göre iş parçacıklarını yeniden başlatma (deneysel)
+
+FrankenPHP, PHP iş parçacıklarını belirli bir sayıda isteği işledikten sonra otomatik olarak yeniden başlatabilir.
+Bir iş parçacığı sınıra ulaştığında, tüm belleği ve durumu temizleyerek tamamen yeniden başlatılır.
+Diğer iş parçacıkları yeniden başlatma sırasında isteklere hizmet vermeye devam eder.
+
+Zamanla bellek büyümesi fark ederseniz, ideal çözüm sızıntıyı ilgili uzantı veya kütüphane bakımcısına bildirmektir.
+Ancak çözüm, kontrol edemediğiniz üçüncü bir tarafa bağlı olduğunda,
+`max_requests` üretim için pratik ve umarız geçici bir çözüm sunar:
 
 ```caddyfile
 {
 	frankenphp {
-		php_server {
-			worker {
-				file /path/to/worker.php # dosya public yolunun dışında olabilir
-				match /api/* # /api/ ile başlayan tüm istekler bu worker tarafından işlenecektir
-			}
-		}
+		max_requests 500
 	}
 }
 ```
@@ -263,11 +299,11 @@ Aşağıdaki ortam değişkenleri `Caddyfile` içinde değişiklik yapmadan Cadd
 
 FPM ve CLI SAPI'lerinde olduğu gibi, ortam değişkenleri varsayılan olarak `$_SERVER` süper globalinde gösterilir.
 
-[`variables_order`'a ait PHP yönergesinin](https://www.php.net/manual/ini.core.php#ini.variables-order) `S` değeri bu yönergede `E`'nin başka bir yere yerleştirilmesinden bağımsız olarak her zaman `ES` ile eş değerdir.
+[PHP yönergesi `variables_order`'ın](https://www.php.net/manual/ini.core.php#ini.variables-order) `S` değeri, bu yönergede `E`'nin nerede bulunduğundan bağımsız olarak her zaman `ES` ile eşdeğerdir.
 
-## PHP konfigürasyonu
+## PHP yapılandırması
 
-Ek olarak [PHP yapılandırma dosyalarını](https://www.php.net/manual/configuration.file.php#configuration.file.scan) yüklemek için,
+[Ek PHP yapılandırma dosyalarını](https://www.php.net/manual/configuration.file.php#configuration.file.scan) yüklemek için
 `PHP_INI_SCAN_DIR` ortam değişkeni kullanılabilir.
 Ayarlandığında, PHP verilen dizinlerde bulunan `.ini` uzantılı tüm dosyaları yükleyecektir.
 
@@ -290,7 +326,8 @@ PHP yapılandırmasını `Caddyfile` içindeki `php_ini` yönergesini kullanarak
 
 ### HTTPS'i devre dışı bırakma
 
-Varsayılan olarak, FrankenPHP tüm ana bilgisayar adları için (localhost dahil) HTTPS'i otomatik olarak etkinleştirir. HTTPS'i devre dışı bırakmak isterseniz (örneğin bir geliştirme ortamında), `SERVER_NAME` ortam değişkenini `http://` veya `:80` olarak ayarlayabilirsiniz:
+Varsayılan olarak, FrankenPHP `localhost` dahil tüm ana bilgisayar adları için HTTPS'i otomatik olarak etkinleştirir.
+HTTPS'i devre dışı bırakmak isterseniz (örneğin bir geliştirme ortamında), `SERVER_NAME` ortam değişkenini `http://` veya `:80` olarak ayarlayabilirsiniz:
 
 Alternatif olarak, [Caddy belgelerinde](https://caddyserver.com/docs/automatic-https#activation) açıklanan diğer tüm yöntemleri kullanabilirsiniz.
 
@@ -298,7 +335,7 @@ Eğer `localhost` ana bilgisayar adı yerine `127.0.0.1` IP adresiyle HTTPS kull
 
 ### Tam çift yönlü (HTTP/1)
 
-HTTP/1.x kullanırken, tüm gövde okunmadan önce bir yanıt yazmaya izin vermek için tam çift yönlü modun etkinleştirilmesi istenebilir. (örneğin: [Mercure](mercure.md), WebSocket, Sunucu Tarafından Gönderilen Olaylar vb.)
+HTTP/1.x kullanırken, tüm gövde okunmadan önce bir yanıt yazmaya izin vermek için tam çift yönlü modun etkinleştirilmesi istenebilir (örneğin: [Mercure](mercure.md), WebSocket, Server-Sent Events vb.).
 
 Bu, `Caddyfile`'daki global seçeneklere eklenmesi gereken isteğe bağlı bir yapılandırmadır:
 
@@ -323,7 +360,21 @@ CADDY_GLOBAL_OPTIONS="servers {
 
 Bu ayar hakkında daha fazla bilgiyi [Caddy belgelerinde](https://caddyserver.com/docs/caddyfile/options#enable-full-duplex) bulabilirsiniz.
 
-## Hata ayıklama modunu etkinleştirin
+### İstek gövdesi boyut sınırı
+
+İstek gövdelerinin boyutunu sınırlamak için [`request_body`](https://caddyserver.com/docs/caddyfile/directives/request_body) yönergesini kullanın:
+
+```caddyfile
+request_body {
+	max_size 10MB
+}
+```
+
+Daha büyük gövdeye sahip istekler `413 Request Entity Too Large` yanıtı alır.
+PHP, komut dosyası başlamadan önce gövdeyi okursa (`Content-Type` içeren `POST` istekleri, formlar ve dosya yüklemeleri gibi), komut dosyası çalışmaz.
+Komut dosyası gövdeyi `php://input` veya `request_parse_body()` aracılığıyla kendisi okursa, sınıra ulaşıldığında okuma bir `FrankenPHP\RequestBodyTooLargeException` fırlatır, böylece kesilmiş bir gövde asla tam bir gövde olarak algılanmaz.
+
+## Hata ayıklama modunu etkinleştirme
 
 Docker imajını kullanırken, hata ayıklama modunu etkinleştirmek için `CADDY_GLOBAL_OPTIONS` ortam değişkenini `debug` olarak ayarlayın:
 
@@ -334,9 +385,9 @@ docker run -v $PWD:/app/public \
     dunglas/frankenphp
 ```
 
-## Shell completion
+## Kabuk tamamlama
 
-FrankenPHP, Bash, Zsh, Fish ve PowerShell için yerleşik kabuk tamamlama desteği sağlar. Bu, tüm komutlar ( `php-server`, `php-cli` ve `extension-init` gibi özel komutlar dahil) ve bunların bayrakları için otomatik tamamlama sağlar.
+FrankenPHP, Bash, Zsh, Fish ve PowerShell için yerleşik kabuk tamamlama desteği sağlar. Bu, tüm komutlar (`php-server`, `php-cli` ve `extension-init` gibi özel komutlar dahil) ve bunların bayrakları için otomatik tamamlama sağlar.
 
 ### Bash
 
@@ -346,7 +397,7 @@ Geçerli kabuk oturumunuzda tamamlamaları yüklemek için:
 source <(frankenphp completion bash)
 ```
 
-Her yeni oturum için tamamlamaları yüklemek için şunu çalıştırın:
+Her yeni oturum için tamamlamaları yüklemek üzere çalıştırın:
 
 **Linux:**
 
@@ -368,7 +419,7 @@ Ortamınızda kabuk tamamlama zaten etkin değilse, bunu etkinleştirmeniz gerek
 echo "autoload -U compinit; compinit" >> ~/.zshrc
 ```
 
-Her oturum için tamamlamaları yüklemek için, bir kez çalıştırın:
+Her oturum için tamamlamaları yüklemek üzere bir kez çalıştırın:
 
 ```console
 frankenphp completion zsh > "${fpath[1]}/_frankenphp"
@@ -384,7 +435,7 @@ Geçerli kabuk oturumunuzda tamamlamaları yüklemek için:
 frankenphp completion fish | source
 ```
 
-Her yeni oturum için tamamlamaları yüklemek için, bir kez çalıştırın:
+Her yeni oturum için tamamlamaları yüklemek üzere bir kez çalıştırın:
 
 ```console
 frankenphp completion fish > ~/.config/fish/completions/frankenphp.fish
@@ -398,13 +449,11 @@ Geçerli kabuk oturumunuzda tamamlamaları yüklemek için:
 frankenphp completion powershell | Out-String | Invoke-Expression
 ```
 
-Her yeni oturum için tamamlamaları yüklemek için, bir kez çalıştırın:
+Her yeni oturum için tamamlamaları yüklemek üzere bir kez çalıştırın:
 
 ```powershell
 frankenphp completion powershell | Out-File -FilePath (Join-Path (Split-Path $PROFILE) "frankenphp.ps1")
 Add-Content -Path $PROFILE -Value '. (Join-Path (Split-Path $PROFILE) "frankenphp.ps1")'
 ```
-
-Bu kurulumun etkili olması için yeni bir kabuk başlatmanız gerekecektir.
 
 Bu kurulumun etkili olması için yeni bir kabuk başlatmanız gerekecektir.

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/KimMachineGun/automemlimit/memlimit"
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/caddyconfig"
 	caddycmd "github.com/caddyserver/caddy/v2/cmd"
@@ -19,6 +20,7 @@ import (
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp/rewrite"
 	"github.com/caddyserver/certmagic"
 	"github.com/dunglas/frankenphp"
+	"go.uber.org/zap/exp/zapslog"
 
 	"github.com/spf13/cobra"
 )
@@ -61,6 +63,7 @@ For more advanced use cases, see https://github.com/php/frankenphp/blob/main/doc
 // cmdPHPServer is freely inspired from the file-server command of the Caddy server (Apache License 2.0, Matthew Holt and The Caddy Authors)
 func cmdPHPServer(fs caddycmd.Flags) (int, error) {
 	caddy.TrapSignals()
+	setMemoryLimit()
 
 	domain := fs.String("domain")
 	root := fs.String("root")
@@ -91,12 +94,12 @@ func cmdPHPServer(fs caddycmd.Flags) (int, error) {
 		for _, worker := range workers {
 			parts := strings.SplitN(worker, ",", 2)
 
-			var num uint64
+			var num int
 			if len(parts) > 1 {
-				num, _ = strconv.ParseUint(parts[1], 10, 32)
+				num, _ = strconv.Atoi(parts[1])
 			}
 
-			workersOption = append(workersOption, workerConfig{FileName: parts[0], Num: int(num)})
+			workersOption = append(workersOption, workerConfig{FileName: parts[0], Num: num})
 		}
 		workersOption[0].Watch = watch
 	}
@@ -155,7 +158,7 @@ func cmdPHPServer(fs caddycmd.Flags) (int, error) {
 	}
 	redirHandler := caddyhttp.StaticResponse{
 		StatusCode: caddyhttp.WeakString(strconv.Itoa(http.StatusPermanentRedirect)),
-		Headers:    http.Header{"Location": []string{"{http.request.orig_uri.path}/"}},
+		Headers:    http.Header{"Location": []string{canonicalPathLocation}},
 	}
 	redirRoute := caddyhttp.Route{
 		MatcherSetsRaw: []caddy.ModuleMap{redirMatcherSet},
@@ -325,4 +328,13 @@ func cmdPHPServer(fs caddycmd.Flags) (int, error) {
 	log.Printf("Caddy serving PHP app on %s", listen)
 
 	select {}
+}
+
+// setMemoryLimit mirrors what "caddy run" does, as max_threads auto is sized from this limit.
+func setMemoryLimit() {
+	_, _ = memlimit.Set(
+		// the stacktrace level is above all levels so that errors don't dump traces, as in Caddy
+		memlimit.WithLogger(slog.New(zapslog.NewHandler(caddy.Log().Core(), zapslog.WithName("memlimit"), zapslog.AddStacktraceAt(slog.Level(127))))),
+		memlimit.WithProvider(memlimit.ApplyFallback(memlimit.FromCgroup, memlimit.FromSystem)),
+	)
 }
