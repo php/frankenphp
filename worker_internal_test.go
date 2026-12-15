@@ -258,3 +258,12 @@ func (h *workerStartupLogCapture) Handle(_ context.Context, record slog.Record) 
 }
 func (h *workerStartupLogCapture) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *workerStartupLogCapture) WithGroup(string) slog.Handler      { return h }
+
+// a background worker gets the same boot timeout on every build, with or
+// without Zend max execution timers
+func TestBackgroundWorkerBootTimeoutDefault(t *testing.T) {
+	require.NoError(t, Init(WithNumThreads(1), WithWorkers("bg-default-timeout", filepath.Join(testDataPath, "bgworker", "basic.php"), 1, WithWorkerBackground())))
+	t.Cleanup(Shutdown)
+
+	assert.Equal(t, 30*time.Second, workers[0].bootTimeout)
+}
