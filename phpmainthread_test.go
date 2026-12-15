@@ -4,9 +4,11 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -15,6 +17,7 @@ import (
 	"github.com/dunglas/frankenphp/internal/memory"
 	"github.com/dunglas/frankenphp/internal/state"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var testDataPath, _ = filepath.Abs("./testdata")
@@ -359,6 +362,13 @@ func TestCorrectThreadCalculation(t *testing.T) {
 	testThreadCalculation(t, 2, 5, &opt{maxThreads: 5, workers: []workerOpt{{num: 1, maxThreads: 3}}})
 	testThreadCalculation(t, 3, 5, &opt{maxThreads: 5, workers: []workerOpt{{num: 1, maxThreads: 4}, {num: 1, maxThreads: 4}}})
 
+	// a background worker counts like any worker, with one thread unless told otherwise
+	oneBackgroundWorker := []workerOpt{{isBackgroundWorker: true}}
+	testThreadCalculation(t, maxProcs, maxProcs, &opt{workers: oneBackgroundWorker})
+	testThreadCalculation(t, 2, 2, &opt{numThreads: 1, workers: oneBackgroundWorker})
+	testThreadCalculation(t, 2, 4, &opt{maxThreads: 4, workers: oneBackgroundWorker})
+	testThreadCalculationError(t, &opt{numThreads: 1, maxThreads: 1, workers: oneBackgroundWorker})
+
 	// a worker never eats into num_threads, so there is no floor to miss;
 	// max_threads still has to fit what starts
 	testThreadCalculationError(t, &opt{numThreads: 1, maxThreads: 1, workers: oneWorkerThread})
@@ -526,6 +536,88 @@ func TestRebootThreadCreationFailure(t *testing.T) {
 
 			Shutdown()
 		})
+	}
+}
+
+// a background worker gets its thread back too
+func TestRebootThreadCreationFailureBackgroundWorker(t *testing.T) {
+	assert.NoError(t, Init(WithNumThreads(1), WithWorkers("basic", filepath.Join(testDataPath, "bgworker", "basic.php"), 1, WithWorkerBackground())))
+
+	var failing atomic.Bool
+	failing.Store(true)
+	original := newCThread
+	newCThread = func(threadIndex int) bool { return !failing.Load() && original(threadIndex) }
+	t.Cleanup(func() { newCThread = original })
+	t.Cleanup(Shutdown)
+
+	w := workers[0]
+	thread := w.threadsSnapshot()[0]
+	RestartWorkers()
+	thread.state.WaitFor(state.Reserved)
+	assert.NotContains(t, w.threadsSnapshot(), thread)
+
+	failing.Store(false)
+	assert.Eventually(t, func() bool {
+		threads := w.threadsSnapshot()
+
+		return len(threads) == 1 && threads[0].state.Is(state.Ready)
+	}, 10*time.Second, 10*time.Millisecond, "the pool must get its thread back once threads can be created again")
+}
+
+// nothing waits for the ready point of a thread given back to a background
+// worker after a failed reboot, Init() is over: neither may the next restart
+// or Shutdown(), which a script crashing before ready() never reaches
+func TestRestoredBackgroundWorkerThreadNeverTicks(t *testing.T) {
+	runs := filepath.Join(t.TempDir(), "runs")
+	assert.NoError(t, Init(WithNumThreads(1), WithWorkers("ready-once", filepath.Join(testDataPath, "bgworker", "ready-once.php"), 1,
+		WithWorkerBackground(),
+		WithWorkerEnv(map[string]string{"BG_COUNT_FILE": runs}),
+	)))
+
+	var failing atomic.Bool
+	failing.Store(true)
+	original := newCThread
+	newCThread = func(threadIndex int) bool { return !failing.Load() && original(threadIndex) }
+	t.Cleanup(func() { newCThread = original })
+	shutDown := false
+	t.Cleanup(func() {
+		if !shutDown {
+			Shutdown()
+		}
+	})
+
+	thread := workers[0].threadsSnapshot()[0]
+	RestartWorkers()
+	thread.state.WaitFor(state.Reserved)
+	failing.Store(false)
+
+	// the thread the pool gets back runs the script again, which crashes before ready()
+	require.Eventually(t, func() bool {
+		b, _ := os.ReadFile(runs)
+		n, _ := strconv.Atoi(string(b))
+
+		return n >= 3
+	}, 10*time.Second, 10*time.Millisecond, "the pool did not get its thread back")
+
+	// a hung step holds what a cleanup Shutdown() would wait for
+	shutDown = true
+	for _, step := range []struct {
+		name string
+		call func()
+	}{
+		{"RestartWorkers()", func() { RestartWorkers() }},
+		{"Shutdown()", Shutdown},
+	} {
+		done := make(chan struct{})
+		go func() {
+			step.call()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s waits for the ready point of the restored thread", step.name)
+		}
 	}
 }
 
