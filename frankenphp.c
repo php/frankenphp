@@ -1441,10 +1441,33 @@ static zend_module_entry frankenphp_cli_module = {
     TOSTRING(FRANKENPHP_VERSION),
     STANDARD_MODULE_PROPERTIES};
 
+static zend_string_init_interned_func_t frankenphp_default_init_interned;
+
+/* Like OPcache: a worker never empties CG(interned_strings), so names sent by
+ * clients (request variables...) must not be added to it. Other requests empty
+ * it when they end and keep deduplicating */
+static zend_string *ZEND_FASTCALL frankenphp_init_interned(const char *str,
+                                                           size_t size,
+                                                           bool permanent) {
+  if (permanent || !is_worker_thread) {
+    return frankenphp_default_init_interned(str, size, permanent);
+  }
+
+  return zend_string_init_existing_interned(str, size, permanent);
+}
+
 static int frankenphp_startup(sapi_module_struct *sapi_module) {
   php_import_environment_variables = get_full_env;
 
   int result = php_module_startup(sapi_module, &frankenphp_module);
+  if (result == SUCCESS &&
+      zend_string_init_interned != frankenphp_init_interned) {
+    frankenphp_default_init_interned = zend_string_init_interned;
+    zend_interned_strings_set_request_storage_handlers(
+        zend_new_interned_string, frankenphp_init_interned,
+        zend_string_init_existing_interned);
+    zend_interned_strings_switch_storage(1);
+  }
 #ifndef PHP_WIN32
   if (result == SUCCESS) {
     for (int sig = 1; sig < NSIG; sig++) {

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -446,4 +447,46 @@ func TestWorkerUncaughtExceptionIsNotACrash(t *testing.T) {
 	}, &testOptions{logger: logger, workerScript: "worker-uncaught-exception.php", nbWorkers: 1, nbParallelRequests: 1, phpIni: map[string]string{"display_errors": "1"}})
 
 	assert.NotRegexp(t, "exit_status=[1-9]", buf.String())
+}
+
+func TestWorkerDoesNotInternRequestVariableNames(t *testing.T) {
+	if os.Getenv("USE_ZEND_ALLOC") == "0" {
+		t.Skip("memory_get_usage() is not tracked without the Zend allocator")
+	}
+
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		memoryUsage := func(i int) int {
+			q := url.Values{}
+			for j := range 50 {
+				q.Set(fmt.Sprintf("query_%d_%d", i, j), "1")
+			}
+			req := httptest.NewRequest("GET", "http://example.com/worker-memory-usage.php?"+q.Encode(), nil)
+			for j := range 20 {
+				req.Header.Set(fmt.Sprintf("X-Header-%d-%d", i, j), "1")
+			}
+			w := httptest.NewRecorder()
+			handler(w, req)
+
+			body, _ := io.ReadAll(w.Result().Body)
+			usage, err := strconv.Atoi(string(body))
+			require.NoError(t, err, string(body))
+
+			return usage
+		}
+
+		for i := range 20 {
+			memoryUsage(i)
+		}
+		before := memoryUsage(20)
+		for i := 21; i < 300; i++ {
+			memoryUsage(i)
+		}
+
+		assert.Less(t, memoryUsage(300)-before, 100_000, "request variable names accumulate in the interned strings table")
+	}, &testOptions{
+		workerScript:       "worker-memory-usage.php",
+		nbWorkers:          1,
+		nbParallelRequests: 1,
+		phpIni:             map[string]string{"opcache.enable": "0", "variables_order": "EGPCS"},
+	})
 }
