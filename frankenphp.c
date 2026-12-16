@@ -237,8 +237,14 @@ static void bind_cli_pcntl(void) {
 #define cli_resent(i) ((i)->si_code != SI_USER && (i)->si_pid == getpid())
 #define cli_sigaction sigaction
 
+#if __has_feature(memory_sanitizer)
+/* Let MSan track the previous action and signal handler arguments. */
+extern __typeof__(sigaction) __interceptor_sigaction;
+static _Atomic(__typeof__(&sigaction)) libc_sigaction = __interceptor_sigaction;
+#else
 extern __typeof__(sigaction) __sigaction __attribute__((weak));
 static _Atomic(__typeof__(&sigaction)) libc_sigaction = __sigaction;
+#endif
 
 #if defined(RTLD_DEEPBIND) && PHP_VERSION_ID < 80500
 /* Before PHP 8.5, glibc's deep binding lets pcntl.so bypass our sigaction
