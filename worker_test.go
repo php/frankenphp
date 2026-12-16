@@ -282,6 +282,37 @@ func TestWorkerClosedRequestBody(t *testing.T) {
 	}, &testOptions{workerScript: "worker-input-stream.php", nbWorkers: 1, nbParallelRequests: 1})
 }
 
+// A php://input handle closed in a later request must not keep its body alive.
+func TestWorkerInputStreamClosedLate(t *testing.T) {
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		for i := range 5 {
+			req := httptest.NewRequest("POST", "http://example.com/worker-input-late-close.php", strings.NewReader(fmt.Sprintf("body%d", i)))
+			req.Header.Set("Content-Type", "text/plain")
+			w := httptest.NewRecorder()
+			handler(w, req)
+
+			body, _ := io.ReadAll(w.Result().Body)
+			assert.Contains(t, []string{"1", "2"}, string(body), "request %d: bodies of previous requests are still open", i)
+		}
+	}, &testOptions{workerScript: "worker-input-late-close.php", nbWorkers: 1, nbParallelRequests: 1})
+}
+
+// A stream reusing the address of a kept body closed by the application must stay open.
+func TestWorkerInputStreamReusedAddress(t *testing.T) {
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		req := httptest.NewRequest("POST", "http://example.com/worker-input-reused-address.php?step=keep", strings.NewReader("body"))
+		req.Header.Set("Content-Type", "text/plain")
+		handler(httptest.NewRecorder(), req)
+
+		handler(httptest.NewRecorder(), httptest.NewRequest("GET", "http://example.com/worker-input-reused-address.php?step=close", nil))
+
+		w := httptest.NewRecorder()
+		handler(w, httptest.NewRequest("GET", "http://example.com/worker-input-reused-address.php?step=check", nil))
+		body, _ := io.ReadAll(w.Result().Body)
+		assert.Equal(t, "open", string(body))
+	}, &testOptions{workerScript: "worker-input-reused-address.php", nbWorkers: 1, nbParallelRequests: 1})
+}
+
 func TestWorkerHasOSEnvironmentVariableInSERVER(t *testing.T) {
 	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, i int) {
 		req := httptest.NewRequest("GET", "http://example.com/worker.php", nil)
