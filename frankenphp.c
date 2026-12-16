@@ -179,6 +179,8 @@ static void frankenphp_fork_prepare(void) { fork_parent_pid = getpid(); }
 
 #if defined(ZTS) && !defined(ZEND_SIGNALS)
 /* Only the PHP CLI thread has access to pcntl's thread-local signal queue. */
+static THREAD_LOCAL bool cli_active;
+
 #ifdef __APPLE__
 /* pthread_kill takes a non-reentrant lock when targeting another thread. */
 extern int __pthread_kill(mach_port_t, int);
@@ -188,6 +190,16 @@ extern int __pthread_kill(mach_port_t, int);
 
 static _Atomic(__typeof__(&sigaction)) libc_sigaction = sigaction;
 static __typeof__(sigaction) cli_sigaction;
+static __typeof__(&sigprocmask) volatile libc_sigprocmask = sigprocmask;
+
+/* Keep dispatch thread-local but honor explicit process-wide masks. */
+static int cli_sigprocmask(int how, const sigset_t *set, sigset_t *old) {
+  const char *name = cli_active ? get_active_function_name() : NULL;
+  if (!cli_active || (name && !strcmp(name, "pcntl_sigprocmask"))) {
+    return libc_sigprocmask(how, set, old);
+  }
+  return pthread_sigmask(how, set, old);
+}
 
 /* Mach-O binds libphp and independently loaded pcntl bundles to libSystem. */
 static void bind_cli_image(const struct mach_header *mh, intptr_t slide) {
@@ -208,7 +220,7 @@ static void bind_cli_image(const struct mach_header *mh, intptr_t slide) {
         lazy ? "__la_symbol_ptr" : "__got", &size);
 
     for (size_t i = 0; slots && i < size / sizeof(*slots); i++) {
-      if (slots[i] != libc_sigaction && slots[i] != sigprocmask) {
+      if (slots[i] != libc_sigaction && slots[i] != libc_sigprocmask) {
         continue;
       }
 
@@ -217,9 +229,8 @@ static void bind_cli_image(const struct mach_header *mh, intptr_t slide) {
         continue;
       }
 
-      /* Keep pcntl's signal mask local to the dispatching thread. */
-      slots[i] = slots[i] == sigprocmask ? (void *)pthread_sigmask
-                                         : (void *)cli_sigaction;
+      slots[i] = slots[i] == libc_sigprocmask ? (void *)cli_sigprocmask
+                                              : (void *)cli_sigaction;
       if (!lazy) {
         vm_protect(task, addr, sizeof(*slots), false, VM_PROT_READ);
       }
@@ -263,7 +274,6 @@ void *dlopen(const char *path, int flags) {
 typedef void (*cli_signal_handler)(int, siginfo_t *, void *);
 
 static _Atomic(__typeof__(cli_self())) cli_thread;
-static THREAD_LOCAL bool cli_active;
 static struct cli_signal {
   _Atomic(cli_signal_handler) handler;
   atomic_uint users;
