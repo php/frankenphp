@@ -435,3 +435,15 @@ func TestWorkerMaxRequestsHighConcurrency(t *testing.T) {
 		initOpts:           []frankenphp.Option{frankenphp.WithNumThreads(5), frankenphp.WithMaxRequests(maxRequests)},
 	})
 }
+
+// An uncaught exception is reported to the client and the worker keeps running: its next clean stop isn't a crash.
+func TestWorkerUncaughtExceptionIsNotACrash(t *testing.T) {
+	logger, buf := newTestLogger(t)
+
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, i int) {
+		body, _ := testGet("http://example.com/worker-uncaught-exception.php", handler, t)
+		assert.Contains(t, body, "Uncaught Exception: uncaught")
+	}, &testOptions{logger: logger, workerScript: "worker-uncaught-exception.php", nbWorkers: 1, nbParallelRequests: 1, phpIni: map[string]string{"display_errors": "1"}})
+
+	assert.NotRegexp(t, "exit_status=[1-9]", buf.String())
+}
