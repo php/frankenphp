@@ -499,7 +499,8 @@ func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) 
 		info.content_type = thread.pinCString(contentType)
 	}
 
-	info.request_uri = thread.pinCString(fc.requestURI)
+	// without the query string, which Phar::webPhar() would read as part of the entry; validate() rejects "?" in the path
+	info.request_uri = thread.pinCString(fc.scriptName + fc.pathInfo)
 
 	info.proto_num = C.int(request.ProtoMajor*1000 + request.ProtoMinor)
 
