@@ -105,7 +105,7 @@ func (f *FrankenPHPModule) Provision(ctx caddy.Context) error {
 
 	if f.Root == "" {
 		if frankenphp.EmbeddedAppPath == "" {
-			f.Root = "{http.vars.root}"
+			f.Root = inheritedDocumentRoot
 		} else {
 			f.Root = filepath.Join(frankenphp.EmbeddedAppPath, defaultDocumentRoot)
 
@@ -183,6 +183,46 @@ func needReplacement(s string) bool {
 	return strings.ContainsAny(s, "{}")
 }
 
+const inheritedDocumentRoot = "{http.vars.root}"
+
+// expandDocumentRoot expands f.Root like ReplaceKnown, refusing placeholder values that move the root up.
+func (f *FrankenPHPModule) expandDocumentRoot(repl *caddy.Replacer) (string, error) {
+	leading := strings.HasPrefix(f.Root, "{")
+
+	return repl.ReplaceFunc(f.Root, func(variable string, value any) (any, error) {
+		first := leading
+		leading = false
+
+		if value == nil {
+			if _, known := repl.Get(variable); !known {
+				return "{" + variable + "}", nil
+			}
+
+			return nil, nil
+		}
+
+		s, ok := value.(string)
+		if !ok {
+			s = caddy.ToString(value)
+			value = s
+		}
+
+		switch {
+		case strings.HasPrefix(variable, "env."):
+			// environment variables are set by the operator
+		case first:
+			// a leading value is a whole path, as with an inherited root
+			if fastabs.ClimbsAfterStart(s) {
+				return nil, frankenphp.ErrInvalidRequestPath
+			}
+		case fastabs.HasDotSegment(s):
+			return nil, frankenphp.ErrInvalidRequestPath
+		}
+
+		return value, nil
+	})
+}
+
 // ServeHTTP implements caddyhttp.MiddlewareHandler.
 func (f *FrankenPHPModule) ServeHTTP(w http.ResponseWriter, r *http.Request, _ caddyhttp.Handler) error {
 	if !f.app.hasStarted.Load() {
@@ -207,7 +247,25 @@ func (f *FrankenPHPModule) ServeHTTP(w http.ResponseWriter, r *http.Request, _ c
 
 	// if the root contains a caddy placeholder, it needs to be resolved here in the hot path
 	if f.resolvedDocumentRoot == "" {
-		documentRoot := repl.ReplaceKnown(f.Root, "")
+		var documentRoot string
+		if f.Root == inheritedDocumentRoot {
+			// Caddy expanded it already, so only the whole path can be checked
+			documentRoot = repl.ReplaceKnown(f.Root, "")
+			if fastabs.ClimbsAfterStart(documentRoot) {
+				return caddyhttp.Error(http.StatusBadRequest, frankenphp.ErrInvalidRequestPath)
+			}
+		} else {
+			var err error
+			if documentRoot, err = f.expandDocumentRoot(repl); err != nil {
+				return caddyhttp.Error(http.StatusBadRequest, frankenphp.ErrInvalidRequestPath)
+			}
+
+			// Placeholder values are checked, so the remaining dot segments are the operator's
+			if documentRoot != "" {
+				documentRoot = filepath.Clean(documentRoot)
+			}
+		}
+
 		if documentRoot == "" && frankenphp.EmbeddedAppPath != "" {
 			documentRoot = frankenphp.EmbeddedAppPath
 		}
