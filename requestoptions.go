@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -148,6 +150,11 @@ func WithRequestEnv(env map[string]string) RequestOption {
 
 func WithRequestPreparedEnv(env PreparedEnv) RequestOption {
 	env = ensurePreparedEnv(env)
+	if slices.ContainsFunc(reservedEnv[:], func(k string) bool { _, ok := env[k]; return ok }) {
+		// FrankenPHP alone sets them, see newWorker()
+		env = maps.Clone(env)
+		deleteReservedEnv(env)
+	}
 
 	return func(o *frankenPHPContext) error {
 		o.env = env
@@ -229,9 +236,14 @@ func WithWorkerName(name string) RequestOption {
 			return nil
 		}
 
-		if o.worker = workersByName[name]; o.worker == nil {
+		w := workersByName[name]
+		if w == nil {
 			return fmt.Errorf("%w: %q", ErrUnknownWorker, name)
 		}
+		if w.isBackgroundWorker {
+			return fmt.Errorf("background worker %q cannot handle requests", name)
+		}
+		o.worker = w
 
 		return nil
 	}
