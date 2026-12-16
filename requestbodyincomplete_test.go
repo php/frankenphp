@@ -348,3 +348,23 @@ func TestRequestBodyStreamResetHTTP2(t *testing.T) {
 	}
 	assert.NoFileExists(t, marker)
 }
+
+// Reading php://input again after catching the exception must not return the bytes buffered before the failure.
+func TestRequestBodyRereadAfterError(t *testing.T) {
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		for name, h := range map[string]func(http.ResponseWriter, *http.Request){
+			"incomplete": cutBody(20000, io.ErrUnexpectedEOF, handler),
+			"too large":  limitBody(20000, handler),
+		} {
+			t.Run(name, func(t *testing.T) {
+				marker := filepath.Join(t.TempDir(), "marker")
+				h(httptest.NewRecorder(), newBodyRequest(t, "PUT", "http://example.com/reread-input-after-error.php?marker="+marker, "application/json", 40000, false))
+				waitForThread(t, handler)
+
+				reread, err := os.ReadFile(marker)
+				require.NoError(t, err)
+				assert.Equal(t, "0", string(reread))
+			})
+		}
+	}, &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1)}})
+}

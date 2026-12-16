@@ -1542,11 +1542,22 @@ static size_t frankenphp_read_post(char *buffer, size_t count_bytes) {
   struct go_read_post_return result =
       go_read_post(frankenphp_thread_index(), buffer, count_bytes);
 
+  if (result.r1 == FRANKENPHP_READ_POST_OK) {
+    return result.r0;
+  }
+
+  /* PHP never asks again after a short read and serves php://input from its
+   * buffer: drop it so a read retried after the exception doesn't get a
+   * prefix of the body */
+  if (SG(request_info).request_body != NULL) {
+    php_stream_truncate_set_size(SG(request_info).request_body, 0);
+  }
+
   /* php://input can't report read errors, throw so user code doesn't take
    * the truncated body for a complete one. Worker request startup and
    * shutdown run in frankenphp_handle_request()'s frame, not in user code. */
   zend_execute_data *ex = EG(current_execute_data);
-  if (result.r1 != FRANKENPHP_READ_POST_OK && ex != NULL &&
+  if (ex != NULL &&
       !(ex->func != NULL && ex->func->type == ZEND_INTERNAL_FUNCTION &&
         ex->func->internal_function.handler ==
             ZEND_FN(frankenphp_handle_request))) {
@@ -1559,7 +1570,7 @@ static size_t frankenphp_read_post(char *buffer, size_t count_bytes) {
     }
   }
 
-  return result.r0;
+  return 0;
 }
 
 static char *frankenphp_read_cookies(void) {

@@ -388,7 +388,7 @@ If the script reads the body itself, through `php://input` or `request_parse_bod
 If the body can't be read entirely (the client closes the connection before the end of the body, the body ends before its announced `Content-Length`, a chunked body isn't terminated, an HTTP/2 or HTTP/3 stream is reset, or `request_body_timeout` expires), FrankenPHP rejects the request with a `400 Bad Request` response, or `408 Request Timeout` on timeout.
 If PHP reads the body before the script starts, the script doesn't run.
 If the script reads the body itself, through `php://input` or `request_parse_body()`, the read throws a `FrankenPHP\RequestBodyIncompleteException`, so a truncated body is never mistaken for a complete one. If no header was sent yet, the 400 or 408 response replaces the output of the script.
-`FrankenPHP\RequestBodyIncompleteException` and `FrankenPHP\RequestBodyTooLargeException` both extend `FrankenPHP\RequestBodyException`, so a single `catch` handles both.
+`FrankenPHP\RequestBodyIncompleteException` and `FrankenPHP\RequestBodyTooLargeException` both extend `FrankenPHP\RequestBodyException`, so a single `catch` handles both. After either one, `php://input` reads as an empty string.
 
 ## Enable the debug mode
 
