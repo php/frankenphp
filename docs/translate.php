@@ -14,6 +14,7 @@ const LANGUAGES = [
     'pt-br' => 'Portuguese (Brazilian)',
     'ru' => 'Russian',
     'tr' => 'Turkish',
+    'vi' => 'Vietnamese',
 ];
 const SYSTEM_PROMPT = <<<'MD'
 You are translating the FrankenPHP server documentation from English to other languages.
