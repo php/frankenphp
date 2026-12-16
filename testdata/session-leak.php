@@ -54,6 +54,15 @@ return function () {
             $output[] = 'session_id=' . session_id();
             break;
 
+        case 'sid':
+            if (isset($_GET['start'])) {
+                session_start();
+            }
+            $output[] = 'session_id=' . session_id();
+            // SID is deprecated since PHP 8.4
+            $output[] = 'SID=' . (defined('SID') ? var_export(@SID, true) : 'undefined');
+            break;
+
         default:
             $output[] = 'UNKNOWN_ACTION';
     }

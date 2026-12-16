@@ -652,6 +652,16 @@ static void frankenphp_worker_request_shutdown() {
   }
 
 #ifdef HAVE_PHP_SESSION
+  /* A session writes its ID to SID, whoever defined it: emptied rather than
+   * deleted, runtime caches may still point to it */
+  if (PS(id) != NULL) {
+    zval *sid = zend_get_constant_str(ZEND_STRL("SID"));
+    if (sid != NULL) {
+      zval_ptr_dtor(sid);
+      ZVAL_EMPTY_STRING(sid);
+    }
+  }
+
   frankenphp_reset_session_state();
 #endif
 

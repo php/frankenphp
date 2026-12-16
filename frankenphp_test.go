@@ -1716,6 +1716,44 @@ func TestSessionNoLeakBetweenRequests_worker(t *testing.T) {
 	})
 }
 
+func TestSessionSIDNoLeakBetweenRequests_worker(t *testing.T) {
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		body, _ := testGet("http://example.com/session-leak.php?action=sid&start=1", handler, t)
+		id, _, _ := strings.Cut(strings.TrimPrefix(body, "session_id="), "\n")
+		require.NotEmpty(t, id, body)
+		assert.Contains(t, body, "SID='PHPSESSID="+id+"'")
+
+		body, _ = testGet("http://example.com/session-leak.php?action=sid", handler, t)
+		assert.NotContains(t, body, id)
+		assert.Contains(t, body, "SID=''")
+	}, &testOptions{
+		workerScript:       "session-leak.php",
+		nbWorkers:          1,
+		nbParallelRequests: 1,
+		phpIni:             map[string]string{"session.use_only_cookies": "0"},
+	})
+}
+
+func TestUserDefinedSID_worker(t *testing.T) {
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		for range 2 {
+			body, _ := testGet("http://example.com/worker-user-sid.php", handler, t)
+			assert.Equal(t, "site-A", body)
+		}
+
+		body, _ := testGet("http://example.com/worker-user-sid.php?start=1", handler, t)
+		require.True(t, strings.HasPrefix(body, "PHPSESSID="), body)
+
+		next, _ := testGet("http://example.com/worker-user-sid.php", handler, t)
+		assert.Empty(t, next)
+	}, &testOptions{
+		workerScript:       "worker-user-sid.php",
+		nbWorkers:          1,
+		nbParallelRequests: 1,
+		phpIni:             map[string]string{"session.use_only_cookies": "0"},
+	})
+}
+
 func TestPreviousRequestCodeDoesNotWriteToNextClient_worker(t *testing.T) {
 	// with "E", $_ENV is filled from the environment
 	for _, variablesOrder := range []string{"GPCS", "EGPCS"} {
