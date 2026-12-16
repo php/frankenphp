@@ -193,6 +193,39 @@ func TestHasWindowsShortName(t *testing.T) {
 	}
 }
 
+func TestInvalidWindowsScriptPath(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		path     string
+		expected bool
+	}{
+		{"/index.php", false},
+		{"/admin/tool.php", false},
+		{"/a b/c.d-e_f~g.php", false},
+		{"/ünïcode/日本.php", false},
+		{"/index.php::$DATA", true},
+		{"/UPLOAD~1.PHP", true},
+		{"/admi>/tool.php", true},
+		{"/admi</tool.php", true},
+		{`/admi"/tool.php`, true},
+		{"/uploads/a<.php", true},
+		{"/admi|/tool.php", true},
+		{"/admi?/tool.php", true},
+		{"/admi*/tool.php", true},
+		{"/admi\x1f/tool.php", true},
+		{"/admi\x00/tool.php", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.expected, invalidWindowsScriptPath(tt.path))
+		})
+	}
+}
+
 func TestMergeSlashes(t *testing.T) {
 	t.Parallel()
 
@@ -789,4 +822,14 @@ func FuzzSplitRawHeader(f *testing.F) {
 			t.Fatalf("splitRawHeader(%q) = (%q, %q), want (%q, %q)", raw, key, value, wantKey, wantValue)
 		}
 	})
+}
+
+func BenchmarkInvalidWindowsScriptPath(b *testing.B) {
+	for _, p := range []string{"/index.php", "/very/long/path/to/some/deeply/nested/application/entrypoint/index.php", "/ünïcode/日本/パス/index.php"} {
+		b.Run(p, func(b *testing.B) {
+			for b.Loop() {
+				invalidWindowsScriptPath(p)
+			}
+		})
+	}
 }

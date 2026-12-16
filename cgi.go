@@ -228,8 +228,7 @@ func splitCgiPath(fc *frankenPHPContext) error {
 		return ErrInvalidScriptPath
 	}
 
-	// an 8.3 alias or an alternate data stream can name a non-PHP file with a PHP-looking path
-	if runtime.GOOS == "windows" && (strings.ContainsRune(path[:pos], ':') || hasWindowsShortName(path[:pos])) {
+	if runtime.GOOS == "windows" && invalidWindowsScriptPath(path[:pos]) {
 		return ErrInvalidScriptPath
 	}
 
@@ -249,6 +248,19 @@ func splitCgiPath(fc *frankenPHPContext) error {
 	}
 
 	return nil
+}
+
+// invalidWindowsScriptPath reports whether p can name another file than the one matched, through reserved characters (wildcards, alternate data streams) or an 8.3 alias.
+func invalidWindowsScriptPath(p string) bool {
+	// bytes suffice: reserved characters are ASCII, and UTF-8 continuation bytes are >= 0x80
+	for i := 0; i < len(p); i++ {
+		switch c := p[i]; {
+		case c < 0x20, c == '<', c == '>', c == ':', c == '"', c == '|', c == '?', c == '*':
+			return true
+		}
+	}
+
+	return hasWindowsShortName(p)
 }
 
 const windowsShortNamePunctuation = "$%'-_@~`!(){}^#&"
