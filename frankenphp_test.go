@@ -5,6 +5,7 @@
 package frankenphp_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -350,6 +351,32 @@ func TestDotSegmentsResolvedBeforeSplit(t *testing.T) {
 		body, _ = testGet(fmt.Sprintf("http://example.com/hello.php/a%%2fb?i=%d", i), handler, t)
 		assert.Equal(t, "Hello from PHP", body)
 	}, nil)
+}
+
+func TestOpaqueRequestTargetRejected(t *testing.T) {
+	runTest(t, func(_ func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		r, err := http.ReadRequest(bufio.NewReader(strings.NewReader("GET x:admin HTTP/1.1\r\nHost: example.com\r\n\r\n")))
+		require.NoError(t, err)
+		require.Equal(t, "admin", r.URL.Opaque)
+
+		// front controller: every path is served by the same script
+		original := r.Clone(r.Context())
+		r.URL.Path = "/server-variable.php"
+
+		req, err := frankenphp.NewRequestWithContext(r,
+			frankenphp.WithRequestDocumentRoot(testDataDir, false),
+			frankenphp.WithOriginalRequest(original),
+		)
+		require.NoError(t, err)
+
+		w := httptest.NewRecorder()
+		_ = frankenphp.ServeHTTP(w, req)
+		body := w.Body.String()
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.Contains(t, body, "invalid request path")
+		assert.NotContains(t, body, "[REQUEST_URI] => admin")
+	}, &testOptions{nbParallelRequests: 1})
 }
 
 func TestHeaders_module(t *testing.T) { testHeaders(t, nil) }

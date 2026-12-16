@@ -237,7 +237,10 @@ func (fc *frankenPHPContext) closeContext() {
 func (fc *frankenPHPContext) validate() error {
 	windows := runtime.GOOS == "windows"
 	// rewrites drop the escapes that path matchers saw, so the original URL must be checked too
-	if strings.Contains(fc.request.URL.Path, "\x00") ||
+	// an opaque target ("x:admin") has an empty path for routing rules but still becomes REQUEST_URI
+	if fc.request.URL.Opaque != "" ||
+		(fc.originalURL != nil && fc.originalURL.Opaque != "") ||
+		strings.Contains(fc.request.URL.Path, "\x00") ||
 		escapedPathSelectsAnotherScript(fc.request.URL, fc.splitPath, windows) ||
 		(fc.originalURL != nil && escapedPathSelectsAnotherScript(fc.originalURL, fc.splitPath, windows)) {
 		fc.reject(ErrInvalidRequestPath)
