@@ -1730,7 +1730,6 @@ func TestSessionSIDNoLeakBetweenRequests_worker(t *testing.T) {
 		workerScript:       "session-leak.php",
 		nbWorkers:          1,
 		nbParallelRequests: 1,
-		phpIni:             map[string]string{"session.use_only_cookies": "0"},
 	})
 }
 
@@ -1750,7 +1749,6 @@ func TestUserDefinedSID_worker(t *testing.T) {
 		workerScript:       "worker-user-sid.php",
 		nbWorkers:          1,
 		nbParallelRequests: 1,
-		phpIni:             map[string]string{"session.use_only_cookies": "0"},
 	})
 }
 
