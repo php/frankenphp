@@ -359,6 +359,24 @@ func TestEscapedPathSelectsAnotherScriptWindows(t *testing.T) {
 		{"/public/tool.php%5C..%5C..%5Cadmin%5Ctool.php", true},
 		{"/public/tool.php%2f..%2f..%2fadmin%2ftool.php", true},
 		{"/%5Cadm%20panel/tool.php", true},
+		{"/dir%2e/index.php", true},
+		{"/dir%2e/./index.php", true},
+		{"/dir%2E%2fx/./index.php", true},
+		{"/admin%2Ftool.php%2Fx/%20/../public/y.php", true},
+		{"/admin%2Ftool.php%2Fx/%2e/../public/y.php", true},
+		{"/admin%2Ftool.php%2Fx/%2E%20./../public/y.php", true},
+		{"/admin%5Ctool.php%5Cx/%20/../public/y.php", true},
+		{"/x/%2e%20/../admin/tool.php", true},
+		{"/public//%2e%20/../admin/tool.php", true},
+		{"/public/.../../admin/tool.php", true},
+		{"/index.php/releases/v1./current/../notes", false},
+		{"/x/%2e%20/a/../../admin/tool.php", true},
+		{"/admin%2Ftool.php%2Fx%2Fy/%2e%2e/../public/y.php", true},
+		{"/admin%2Ftool.php%2Fx%2Fy/.%2e/../public/y.php", true},
+		{"/admin%2Ftool.php%2Fx/%20/a%2Fb/../../public/y.php", true},
+		{"/admin%5Ctool.php%5Cx/%2e/a%5Cb/../../public/y.php", true},
+		{"/my%20folder/index.php", false},
+		{"/articles/caf%C3%A9/index.php", false},
 	}
 
 	for _, tt := range tests {
@@ -370,6 +388,19 @@ func TestEscapedPathSelectsAnotherScriptWindows(t *testing.T) {
 				return
 			}
 			assert.Equal(t, tt.expected, escapedPathSelectsAnotherScript(u, nil, true))
+		})
+	}
+}
+
+func BenchmarkEscapedPathSelectsAnotherScriptWindows(b *testing.B) {
+	for _, target := range []string{"/index.php", "/articles/caf%C3%A9/index.php", "/my%20folder/index.php"} {
+		u, _ := url.ParseRequestURI(target)
+
+		b.Run(target, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				escapedPathSelectsAnotherScript(u, nil, true)
+			}
 		})
 	}
 }

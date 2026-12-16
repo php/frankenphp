@@ -347,6 +347,10 @@ func cleanRequestPath(reqPath string, windows bool) string {
 
 // escapedPathSelectsAnotherScript reports whether cleaning the escaped path, as Caddy's path matchers do for patterns containing "%", leads to another script than cleaning the decoded one.
 func escapedPathSelectsAnotherScript(u *url.URL, splitPath []string, windows bool) bool {
+	if windows && windowsTrimmedSegment(u) {
+		return true
+	}
+
 	// on Windows, those matchers read a backslash, escaped even without RawPath, as an escaped separator
 	backslash := windows && strings.Contains(u.Path, `\`)
 	if u.RawPath == "" && !backslash {
@@ -395,6 +399,48 @@ func mergeSlashes(p string) string {
 	}
 
 	return b.String()
+}
+
+// windowsTrimmedSegment reports whether a path segment ends with an encoded dot or space, or holds only dots and spaces:
+// Windows ignores trailing dots and spaces, and Caddy's "%" matchers and FrankenPHP do not trim them the same way.
+func windowsTrimmedSegment(u *url.URL) bool {
+	p := u.RawPath
+	if p == "" {
+		if !strings.Contains(u.Path, " ") && !strings.Contains(u.Path, "...") {
+			return false
+		}
+
+		p = u.EscapedPath()
+	} else if !strings.Contains(p, "%2e") && !strings.Contains(p, "%2E") && !strings.Contains(p, "%20") && !strings.Contains(p, "...") {
+		return false
+	}
+
+	start := 0
+	for i := 0; i <= len(p); i++ {
+		sep := 0
+		switch {
+		case i == len(p), p[i] == '/', p[i] == '\\':
+			sep = 1
+		case p[i] == '%' && i+2 < len(p) && (strings.EqualFold(p[i+1:i+3], "2f") || strings.EqualFold(p[i+1:i+3], "5c")):
+			sep = 3
+		}
+
+		if sep == 0 {
+			continue
+		}
+
+		if segment := p[start:i]; segment != "." && segment != ".." {
+			trimmed := strings.TrimRight(segment, ". ")
+			if (trimmed == "" && segment != "") || (len(trimmed) >= 3 && (strings.EqualFold(trimmed[len(trimmed)-3:], "%2e") || trimmed[len(trimmed)-3:] == "%20")) {
+				return true
+			}
+		}
+
+		i += sep - 1
+		start = i + 1
+	}
+
+	return false
 }
 
 func scriptPart(path string, splitPath []string) string {
