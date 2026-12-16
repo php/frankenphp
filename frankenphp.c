@@ -2050,6 +2050,17 @@ static void *php_thread(void *arg) {
 #endif
   zend_update_current_locale();
   frankenphp_init_date_globals();
+
+  /* INI handlers run again for each thread and may raise startup errors; a
+   * thread serving no request would exit with them still set */
+  if (PG(last_error_message)) {
+    zend_string_release(PG(last_error_message));
+    PG(last_error_message) = NULL;
+  }
+  if (PG(last_error_file)) {
+    zend_string_release(PG(last_error_file));
+    PG(last_error_file) = NULL;
+  }
 #endif
 
   /* Publish this thread's force-kill slot to Go so the graceful-drain
