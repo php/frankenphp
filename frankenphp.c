@@ -1084,7 +1084,10 @@ PHP_FUNCTION(frankenphp_handle_request) {
   if (EG(exception)) {
     if (!zend_is_unwind_exit(EG(exception)) &&
         !zend_is_graceful_exit(EG(exception))) {
+      /* the worker survives the exception: it must not exit with 255 later */
+      int exit_status = EG(exit_status);
       zend_exception_error(EG(exception), E_ERROR);
+      EG(exit_status) = exit_status;
     } else {
       /* exit() will jump directly to after php_execute_script */
       zend_bailout();
