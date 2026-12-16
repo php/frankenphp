@@ -575,6 +575,8 @@ func parsePhpServer(h httpcaddyfile.Helper) ([]httpcaddyfile.ConfigValue, error)
 	if err := fsrv.FinalizeUnmarshalCaddyfile(h); err != nil {
 		return nil, err
 	}
+	// PHP loads php.ini from the working directory, which is also the default root
+	fsrv.Hide = append(fsrv.Hide, "."+string(filepath.Separator)+"php.ini")
 
 	// set up a route list that we'll append to
 	routes := caddyhttp.RouteList{}

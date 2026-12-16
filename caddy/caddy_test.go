@@ -704,6 +704,26 @@ func TestPHPServerDirectiveHidesCaddyfiles(t *testing.T) {
 	}
 }
 
+func TestPHPServerDirectiveHidesWorkingDirectoryPHPIni(t *testing.T) {
+	// Caddy resolves hidden paths against the directory the process started in
+	require.NoError(t, os.WriteFile("php.ini", []byte("; secret"), 0644))
+	t.Cleanup(func() { _ = os.Remove("php.ini") })
+
+	tester := caddytest.NewTester(t)
+	initServer(t, tester, `
+		{
+			skip_install_trust
+			admin localhost:2999
+		}
+
+		http://localhost:`+testPort+` {
+			php_server
+		}
+		`, "caddyfile")
+
+	tester.AssertGetResponse("http://localhost:"+testPort+"/php.ini", http.StatusNotFound, "")
+}
+
 func TestPHPServerDirectiveFileServerOptions(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "app.css"), []byte("body{}"), 0644))
