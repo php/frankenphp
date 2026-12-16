@@ -165,6 +165,9 @@ func Thread(index uint) (*PHPThread, bool) {
 		return nil, false
 	}
 
+	phpThreadsMu.RLock()
+	defer phpThreadsMu.RUnlock()
+
 	if index >= uint(len(phpThreads)) {
 		return nil, false
 	}

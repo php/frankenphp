@@ -39,6 +39,9 @@ var (
 	rebootGracePeriod   = 6 * time.Second
 )
 
+// phpThreadsMu keeps DebugState and Thread from reading phpThreads and the C thread metrics while Init and Shutdown replace or free them
+var phpThreadsMu sync.RWMutex
+
 // initPHPThreads starts the main PHP thread,
 // a fixed number of inactive PHP threads
 // and reserves a fixed number of possible PHP threads
@@ -56,22 +59,27 @@ func initPHPThreads(numThreads int, numMaxThreads int, phpIni map[string]string)
 	// since some extensions access environment variables on startup
 	// the threadIndex on the main thread defaults to 0 -> phpThreads[0].Pin(...)
 	initialThread := newPHPThread(0)
+	phpThreadsMu.Lock()
 	phpThreads = []*phpThread{initialThread}
+	phpThreadsMu.Unlock()
 
 	if err := mainThread.start(); err != nil {
 		return nil, err
 	}
 
+	// initialize all other threads
+	threads := make([]*phpThread, mainThread.maxThreads)
+	threads[0] = initialThread
+	for i := 1; i < mainThread.maxThreads; i++ {
+		threads[i] = newPHPThread(i)
+	}
+
+	phpThreadsMu.Lock()
 	// Must follow start(): maxThreads is only final once
 	// setAutomaticMaxThreads runs on the main PHP thread (before Ready).
 	C.frankenphp_init_thread_metrics(C.int(mainThread.maxThreads))
-
-	// initialize all other threads
-	phpThreads = make([]*phpThread, mainThread.maxThreads)
-	phpThreads[0] = initialThread
-	for i := 1; i < mainThread.maxThreads; i++ {
-		phpThreads[i] = newPHPThread(i)
-	}
+	phpThreads = threads
+	phpThreadsMu.Unlock()
 
 	// start the underlying C threads
 	var ready sync.WaitGroup
@@ -113,8 +121,10 @@ func drainPHPThreads() {
 	doneWG.Wait()
 	mainThread.state.Set(state.Done)
 	mainThread.state.WaitFor(state.Reserved)
+	phpThreadsMu.Lock()
 	C.frankenphp_destroy_thread_metrics()
 	phpThreads = nil
+	phpThreadsMu.Unlock()
 }
 
 func (mainThread *phpMainThread) start() error {
