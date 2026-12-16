@@ -144,6 +144,32 @@ func TestWorkerRequestBodyTooLarge(t *testing.T) {
 	}, &testOptions{workerScript: "worker-read-input.php", nbWorkers: 1, nbParallelRequests: 1})
 }
 
+// The code after frankenphp_handle_request() must only run for requests the handler served.
+func TestWorkerRequestBodyTooLargeSkipsLoopBody(t *testing.T) {
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		handler = limitBody(1024, handler)
+
+		for _, tc := range []struct {
+			size, status int
+			chunked      bool
+			expected     string
+		}{
+			{512, http.StatusOK, false, "handled=1 after=0"},
+			{4096, http.StatusRequestEntityTooLarge, true, ""},
+			{4096, http.StatusRequestEntityTooLarge, false, ""},
+			{512, http.StatusOK, false, "handled=2 after=1"},
+		} {
+			w := httptest.NewRecorder()
+			handler(w, newBodyRequest(t, "POST", "http://example.com/worker-after-handler.php", "application/x-www-form-urlencoded", tc.size, tc.chunked))
+
+			assert.Equal(t, tc.status, w.Code)
+			if tc.expected != "" {
+				assert.Equal(t, tc.expected, w.Body.String())
+			}
+		}
+	}, &testOptions{workerScript: "worker-after-handler.php", nbWorkers: 1, nbParallelRequests: 1})
+}
+
 // The script starts before the end of the body, which it reads as it arrives.
 func TestRequestBodyStreamed(t *testing.T) {
 	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {

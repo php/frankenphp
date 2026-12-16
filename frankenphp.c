@@ -1028,6 +1028,7 @@ PHP_FUNCTION(frankenphp_handle_request) {
     RETURN_THROWS();
   }
 
+next_request:
   frankenphp_release_super_globals();
   if (EG(exception)) {
     RETURN_THROWS();
@@ -1054,6 +1055,15 @@ PHP_FUNCTION(frankenphp_handle_request) {
     RETURN_FALSE;
   }
 
+  /* a request rejected while it started (body over the limit) is already
+   * answered: returning would run the script's loop body for it */
+  if (UNEXPECTED(go_is_context_done(thread_index))) {
+    frankenphp_worker_request_shutdown();
+    go_frankenphp_finish_worker_request(thread_index, NULL);
+    zval_ptr_dtor(&handler_parameters);
+    goto next_request;
+  }
+
 #ifdef ZEND_MAX_EXECUTION_TIMERS
   /*
    * Reset default timeout
@@ -1076,9 +1086,7 @@ PHP_FUNCTION(frankenphp_handle_request) {
   fci.params = Z_ISUNDEF(handler_parameters) ? NULL : &handler_parameters;
   fci.param_count = Z_ISUNDEF(handler_parameters) ? 0 : 1;
 
-  /* a body over the limit was rejected while parsing the request */
-  if (EXPECTED(!go_is_context_done(thread_index)) &&
-      zend_call_function(&fci, &fcc) == SUCCESS && Z_TYPE(retval) != IS_UNDEF) {
+  if (zend_call_function(&fci, &fcc) == SUCCESS && Z_TYPE(retval) != IS_UNDEF) {
     callback_ret = &retval;
 
     /* pass NULL instead of the NULL zval as return value */
