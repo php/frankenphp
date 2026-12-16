@@ -546,6 +546,98 @@ func TestPHPServerRejectsPathsSplitDifferentlyWhenEscaped(t *testing.T) {
 	tester.AssertGetResponse("http://localhost:"+testPort+"/dirindex/index.php%2f..%2f..%2fhello.php", http.StatusBadRequest, "invalid request path")
 }
 
+func escapedPathTestRoot(t *testing.T) string {
+	t.Helper()
+
+	root := t.TempDir()
+	for _, script := range []string{"index.php", "public/tool.php", "admin/tool.php", "admin/index.php", "adm panel/tool.php"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(script)), 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, script), []byte("<?php echo '"+script+"';"), 0644))
+	}
+
+	return root
+}
+
+func TestPHPServerRejectsEscapedPathsAfterRewrite(t *testing.T) {
+	root := escapedPathTestRoot(t)
+	tester := caddytest.NewTester(t)
+	initServer(t, tester, `
+		{
+			skip_install_trust
+			admin localhost:2999
+			http_port `+testPort+`
+			https_port 9443
+		}
+
+		localhost:`+testPort+` {
+			root `+root+`
+			@denied not path /public/%*
+			respond @denied 403
+			php_server
+		}
+		`, "caddyfile")
+
+	tester.AssertGetResponse("http://localhost:"+testPort+"/admin/tool.php", http.StatusForbidden, "")
+	tester.AssertGetResponse("http://localhost:"+testPort+"/public/tool.php", http.StatusOK, "public/tool.php")
+	tester.AssertGetResponse("http://localhost:"+testPort+"/public/some%20route", http.StatusOK, "index.php")
+	tester.AssertGetResponse("http://localhost:"+testPort+"/public/a%2fb", http.StatusOK, "index.php")
+	tester.AssertGetResponse("http://localhost:"+testPort+"/public/tool.php%2finfo", http.StatusOK, "public/tool.php")
+
+	tester.AssertGetResponse("http://localhost:"+testPort+"/public/tool.php%2f..%2f..%2fadmin%2ftool.php", http.StatusBadRequest, "invalid request path")
+	tester.AssertGetResponse("http://localhost:"+testPort+"/public/x%2f..%2f..%2fadmin%2f", http.StatusBadRequest, "invalid request path")
+}
+
+func TestPHPServerRejectsEscapedSlashBeforeDeniedPath(t *testing.T) {
+	root := escapedPathTestRoot(t)
+	tester := caddytest.NewTester(t)
+	initServer(t, tester, `
+		{
+			skip_install_trust
+			admin localhost:2999
+			http_port `+testPort+`
+			https_port 9443
+		}
+
+		localhost:`+testPort+` {
+			root `+root+`
+			@adm path /adm%20panel/*
+			respond @adm 403
+			php_server
+		}
+		`, "caddyfile")
+
+	tester.AssertGetResponse("http://localhost:"+testPort+"/adm%20panel/tool.php", http.StatusForbidden, "")
+	tester.AssertGetResponse("http://localhost:"+testPort+"/public/tool.php", http.StatusOK, "public/tool.php")
+
+	tester.AssertGetResponse("http://localhost:"+testPort+"/%2Fadm%20panel/tool.php", http.StatusBadRequest, "invalid request path")
+}
+
+func TestPHPRejectsEscapedSlashBeforeDeniedPath(t *testing.T) {
+	root := escapedPathTestRoot(t)
+	tester := caddytest.NewTester(t)
+	initServer(t, tester, `
+		{
+			skip_install_trust
+			admin localhost:2999
+			http_port `+testPort+`
+			https_port 9443
+		}
+
+		localhost:`+testPort+` {
+			@adm path /adm%20panel/*
+			respond @adm 403
+			php {
+				root `+root+`
+			}
+		}
+		`, "caddyfile")
+
+	tester.AssertGetResponse("http://localhost:"+testPort+"/adm%20panel/tool.php", http.StatusForbidden, "")
+	tester.AssertGetResponse("http://localhost:"+testPort+"/index.php/some%20route", http.StatusOK, "index.php")
+
+	tester.AssertGetResponse("http://localhost:"+testPort+"/%2Fadm%20panel/tool.php", http.StatusBadRequest, "invalid request path")
+}
+
 func TestPHPServerDirectiveDisableFileServer(t *testing.T) {
 	tester := caddytest.NewTester(t)
 	initServer(t, tester, `

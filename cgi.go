@@ -341,7 +341,7 @@ func escapedPathSelectsAnotherScript(u *url.URL, splitPath []string, windows boo
 		return false
 	}
 
-	escaped, err := url.PathUnescape(cleanRequestPath(u.EscapedPath(), windows))
+	escaped, err := url.PathUnescape(mergeSlashes(cleanRequestPath(u.EscapedPath(), windows)))
 	if err != nil {
 		return true
 	}
@@ -354,7 +354,35 @@ func escapedPathSelectsAnotherScript(u *url.URL, splitPath []string, windows boo
 		splitPath = []string{".php"}
 	}
 
-	return scriptPart(cleanRequestPath(u.Path, windows), splitPath) != scriptPart(escaped, splitPath)
+	return scriptPart(mergeSlashes(cleanRequestPath(u.Path, windows)), splitPath) != scriptPart(escaped, splitPath)
+}
+
+// mergeSlashes mirrors path matchers and sanitizedPathJoin, unlike cleanRequestPath which keeps PATH_INFO intact.
+func mergeSlashes(p string) string {
+	idx := strings.Index(p, "//")
+	if idx == -1 {
+		return p
+	}
+
+	var b strings.Builder
+	b.Grow(len(p))
+	b.WriteString(p[:idx+1])
+
+	prevSlash := true
+	for i := idx + 2; i < len(p); i++ {
+		c := p[i]
+		if c == '/' {
+			if prevSlash {
+				continue
+			}
+			prevSlash = true
+		} else {
+			prevSlash = false
+		}
+		b.WriteByte(c)
+	}
+
+	return b.String()
 }
 
 func scriptPart(path string, splitPath []string) string {

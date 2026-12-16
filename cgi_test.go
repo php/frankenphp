@@ -193,6 +193,31 @@ func TestHasWindowsShortName(t *testing.T) {
 	}
 }
 
+func TestMergeSlashes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{"", ""},
+		{"/", "/"},
+		{"//", "/"},
+		{"/a/b", "/a/b"},
+		{"//a", "/a"},
+		{"/a//b///c/", "/a/b/c/"},
+		{"a////", "a/"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.expected, mergeSlashes(tt.input))
+		})
+	}
+}
+
 func TestCleanRequestPath(t *testing.T) {
 	t.Parallel()
 
@@ -267,6 +292,10 @@ func TestEscapedPathSelectsAnotherScript(t *testing.T) {
 		{"/public/tool.php/..%2f..%2fadmin/tool.php", true},
 		{"/public/%2e%2e/admin/tool.php", true},
 		{"/public%2f..%2fadmin/tool.php", true},
+		{"/%2Fadm%20panel/tool.php", true},
+		{"/adm%20panel%2f/tool.php", true},
+		{"//hello%2Ephp", false},
+		{"/index.php/a%2f%2fb", false},
 	}
 
 	for _, tt := range tests {
@@ -296,6 +325,7 @@ func TestEscapedPathSelectsAnotherScriptWindows(t *testing.T) {
 		{`/public/tool.php\..\..\admin\tool.php`, true},
 		{"/public/tool.php%5C..%5C..%5Cadmin%5Ctool.php", true},
 		{"/public/tool.php%2f..%2f..%2fadmin%2ftool.php", true},
+		{"/%5Cadm%20panel/tool.php", true},
 	}
 
 	for _, tt := range tests {

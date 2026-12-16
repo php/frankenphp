@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -37,6 +38,7 @@ type frankenPHPContext struct {
 	scriptName     string
 	scriptFilename string
 	requestURI     string
+	originalURL    *url.URL
 
 	// Whether the final response headers were already sent
 	headersWritten bool
@@ -233,7 +235,11 @@ func (fc *frankenPHPContext) closeContext() {
 
 // validate checks if the request should be outright rejected
 func (fc *frankenPHPContext) validate() error {
-	if strings.Contains(fc.request.URL.Path, "\x00") || escapedPathSelectsAnotherScript(fc.request.URL, fc.splitPath, runtime.GOOS == "windows") {
+	windows := runtime.GOOS == "windows"
+	// rewrites drop the escapes that path matchers saw, so the original URL must be checked too
+	if strings.Contains(fc.request.URL.Path, "\x00") ||
+		escapedPathSelectsAnotherScript(fc.request.URL, fc.splitPath, windows) ||
+		(fc.originalURL != nil && escapedPathSelectsAnotherScript(fc.originalURL, fc.splitPath, windows)) {
 		fc.reject(ErrInvalidRequestPath)
 
 		return ErrInvalidRequestPath
