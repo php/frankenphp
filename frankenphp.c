@@ -18,11 +18,14 @@
 #include <php.h>
 #ifdef PHP_WIN32
 #include <config.w32.h>
+#include <win32/sockets.h>
 #else
 #include <php_config.h>
 #endif
+#include <main/php_streams.h>
 #include <php_ini.h>
 #include <php_main.h>
+#include <php_network.h>
 #include <php_output.h>
 #include <php_variables.h>
 #include <php_version.h>
@@ -34,6 +37,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #ifndef PHP_WIN32
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 #if defined(__linux__)
@@ -61,12 +65,7 @@
 
 #include "_cgo_export.h"
 #include "frankenphp_arginfo.h"
-#ifdef FRANKENPHP_TEST
-/* The persistent_zval helpers are only compiled in when a consumer needs
- * them. The step that lands the first real caller (background workers)
- * will drop this guard. */
 #include "zval.h"
-#endif
 
 #if defined(PHP_WIN32) && defined(ZTS)
 /* php8embed.lib's objects are built with ZEND_ENABLE_STATIC_TSRMLS_CACHE and
@@ -140,6 +139,17 @@ HashTable *main_thread_env = NULL;
 
 static THREAD_LOCAL uintptr_t thread_index;
 static THREAD_LOCAL bool is_worker_thread = false;
+static THREAD_LOCAL bool is_background_worker = false;
+/* Stop socket pair of a background worker thread: [0] is the script's end,
+ * exposed via BackgroundWorker::getStream(); [1] is transferred to the Go
+ * side, which closes it to signal a drain. */
+static THREAD_LOCAL php_socket_t worker_stop_socks[2] = {SOCK_ERR, SOCK_ERR};
+/* set by BackgroundWorker::ready() in the current run, the ready point of a
+ * background worker */
+static THREAD_LOCAL bool worker_ready = false;
+/* the object BackgroundWorker::current() handed out in the current run, NULL
+ * once nothing holds it anymore: its free hook clears this */
+static THREAD_LOCAL zend_object *worker_current = NULL;
 /* putenv() overrides layered over the other env tables, an IS_NULL entry
  * unsets the variable */
 static THREAD_LOCAL HashTable *sandboxed_env = NULL;
@@ -409,7 +419,224 @@ void frankenphp_release_thread_for_kill(force_kill_slot slot) {
 #endif
 }
 
+/* Milliseconds on a clock that never goes back, for the deadlines of the
+ * waits. */
+static int64_t frankenphp_now_ms(void) {
+#ifdef PHP_WIN32
+  return (int64_t)GetTickCount64();
+#else
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+
+  return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+#endif
+}
+
+/* A thread that waits does so in slices of this long, so that a force-kill no
+ * signal carries to it is noticed at the next one. */
+#define FRANKENPHP_WAIT_SLICE_MS 1000
+
+/* Stop channel of background workers: a socket pair, whose Go end is closed
+ * on drain so the script's end reaches EOF. A pair rather than a pipe
+ * because on Windows php_select() only really waits on sockets: before 8.5
+ * it reports any other handle as always ready. */
+static void frankenphp_worker_close_sock(php_socket_t s) {
+  if (s == SOCK_ERR) {
+    return;
+  }
+  /* php_network.h maps closesocket to close outside Windows */
+  closesocket(s);
+}
+
+/* keep the pair out of processes the script may spawn: a child holding the Go
+ * end would keep the script's end from ever reaching EOF */
+static void frankenphp_worker_sock_no_inherit(php_socket_t s) {
+#ifdef PHP_WIN32
+  SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0);
+#else
+  fcntl(s, F_SETFD, FD_CLOEXEC);
+#endif
+}
+
+static void frankenphp_worker_close_stop_socks(void) {
+  for (int i = 0; i < 2; i++) {
+    frankenphp_worker_close_sock(worker_stop_socks[i]);
+    worker_stop_socks[i] = SOCK_ERR;
+  }
+}
+
+/* Resets the background worker state of the calling thread. The streams of
+ * BackgroundWorker::getStream() do not own the socket, and request shutdown
+ * destroyed the handles they belong to. */
+static void frankenphp_reset_background_worker(void) {
+  is_background_worker = false;
+  worker_ready = false;
+  /* freed with the request of the run, see frankenphp_worker_handle_cleanup */
+  worker_current = NULL;
+  frankenphp_worker_close_stop_socks();
+}
+
+#ifdef PHP_WIN32
+/* Windows has no socketpair() and PHP's emulation is not one: it binds a
+ * listener to INADDR_ANY, reachable off the machine, and hands back whichever
+ * connection arrives first. The pair is formed by hand instead, the way
+ * libevent and Tor do it: loopback alone, and a connection is kept only when
+ * it comes from the socket we connected with. */
+#define FRANKENPHP_SOCK_PAIR_TRIES 8
+
+#ifndef WSA_FLAG_NO_HANDLE_INHERIT
+#define WSA_FLAG_NO_HANDLE_INHERIT 0x80
+#endif
+
+/* Not inheritable from the start: a process another thread spawns before
+ * SetHandleInformation() would keep a copy, and delay the EOF of the drain
+ * until it exits. Overlapped, as socket() makes them. */
+static SOCKET frankenphp_sock_win32(void) {
+  return WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, NULL, 0,
+                    WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+}
+
+static int frankenphp_sock_pair_win32(php_socket_t socks[2]) {
+  SOCKET listener = INVALID_SOCKET, client = INVALID_SOCKET,
+         accepted = INVALID_SOCKET;
+  struct sockaddr_in addr, local, peer;
+  int addr_len = sizeof(addr), local_len = sizeof(local), peer_len,
+      exclusive = 1;
+
+  socks[0] = SOCK_ERR;
+  socks[1] = SOCK_ERR;
+
+  listener = frankenphp_sock_win32();
+  if (listener == INVALID_SOCKET) {
+    return -1;
+  }
+
+  /* nobody else may take this port from under the listener */
+  setsockopt(listener, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+             (const char *)&exclusive, sizeof(exclusive));
+
+  memset(&addr, 0, sizeof(addr));
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = 0;
+
+  if (bind(listener, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
+      getsockname(listener, (struct sockaddr *)&addr, &addr_len) != 0 ||
+      listen(listener, 1) != 0) {
+    goto error;
+  }
+
+  client = frankenphp_sock_win32();
+  if (client == INVALID_SOCKET ||
+      connect(client, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
+      getsockname(client, (struct sockaddr *)&local, &local_len) != 0) {
+    goto error;
+  }
+
+  for (int attempt = 0; attempt < FRANKENPHP_SOCK_PAIR_TRIES; attempt++) {
+    memset(&peer, 0, sizeof(peer));
+    peer_len = sizeof(peer);
+    accepted = accept(listener, (struct sockaddr *)&peer, &peer_len);
+    if (accepted == INVALID_SOCKET) {
+      goto error;
+    }
+    if (peer.sin_port == local.sin_port &&
+        peer.sin_addr.s_addr == local.sin_addr.s_addr) {
+      closesocket(listener);
+      socks[0] = accepted;
+      socks[1] = client;
+
+      return 0;
+    }
+
+    /* somebody else got in: drop them and wait for our own connection */
+    closesocket(accepted);
+    accepted = INVALID_SOCKET;
+  }
+
+error:
+  if (listener != INVALID_SOCKET) {
+    closesocket(listener);
+  }
+  if (client != INVALID_SOCKET) {
+    closesocket(client);
+  }
+  if (accepted != INVALID_SOCKET) {
+    closesocket(accepted);
+  }
+
+  return -1;
+}
+#endif
+
+static int frankenphp_worker_open_stop_pair(void) {
+#ifdef PHP_WIN32
+  if (frankenphp_sock_pair_win32(worker_stop_socks) != 0) {
+    return -1;
+  }
+#else
+#ifdef SOCK_CLOEXEC
+  int type = SOCK_STREAM | SOCK_CLOEXEC;
+#else
+  int type = SOCK_STREAM;
+#endif
+  if (socketpair(AF_UNIX, type, 0, worker_stop_socks) != 0) {
+    worker_stop_socks[0] = SOCK_ERR;
+    worker_stop_socks[1] = SOCK_ERR;
+
+    return -1;
+  }
+#endif
+  /* redundant where SOCK_CLOEXEC applied; a fork()ed child (pcntl) still
+   * inherits both ends and delays the EOF until it exits */
+  frankenphp_worker_sock_no_inherit(worker_stop_socks[0]);
+  frankenphp_worker_sock_no_inherit(worker_stop_socks[1]);
+
+  return 0;
+}
+
+/* Marks the calling thread as a background worker, opens its stop socket pair
+ * and transfers the Go side's end to the caller, clearing the TLS slot so a
+ * later recycle won't double-close it. Returns -1 if the pair could not be
+ * created. max_execution_time stays armed until ready(), see there. */
+intptr_t frankenphp_set_background_worker_and_get_stop_sock(void) {
+  frankenphp_reset_background_worker();
+  is_background_worker = true;
+
+  if (frankenphp_worker_open_stop_pair() != 0) {
+    return -1;
+  }
+
+  intptr_t s = (intptr_t)worker_stop_socks[1];
+  worker_stop_socks[1] = SOCK_ERR;
+
+  return s;
+}
+
+/* Closes the Go side's end of a stop socket pair, which lands as EOF on the
+ * script's end so its stream_select() or blocking read returns promptly. */
+void frankenphp_worker_close_stop_sock(intptr_t s) {
+  if (s < 0) {
+    return;
+  }
+  /* A pcntl_fork() child inherits every descriptor of the process, and while
+   * it holds a copy of this end closing it lands no EOF: shutting the write
+   * direction down sends the FIN regardless. */
+#ifdef PHP_WIN32
+  shutdown((php_socket_t)s, SD_SEND);
+#else
+  shutdown((php_socket_t)s, SHUT_WR);
+#endif
+  frankenphp_worker_close_sock((php_socket_t)s);
+}
+
 void frankenphp_update_local_thread_context(bool is_worker) {
+  /* A thread that ran a background worker can be recycled into an HTTP or a
+   * request thread: reset the TLS so the handle rejects callers again. */
+  if (is_background_worker) {
+    frankenphp_reset_background_worker();
+  }
+
   is_worker_thread = is_worker;
 
   /* workers should keep running if the user aborts the connection */
@@ -1018,6 +1245,15 @@ PHP_FUNCTION(frankenphp_handle_request) {
     RETURN_THROWS();
   }
 
+  if (is_background_worker) {
+    /* background workers never receive HTTP requests */
+    zend_throw_exception(
+        spl_ce_RuntimeException,
+        "frankenphp_handle_request() cannot be called from a background worker",
+        0);
+    RETURN_THROWS();
+  }
+
   frankenphp_release_super_globals();
   if (EG(exception)) {
     RETURN_THROWS();
@@ -1222,6 +1458,478 @@ static void frankenphp_opcache_restart_hook(int reason) {
 }
 #endif
 
+/* Handles of FrankenPHP: objects a script waits on. On PHP 8.6 they implement
+ * Io\Poll\Handle, so an Io\Poll\Context waits on them next to the script's
+ * own handles; the interface is a marker, the contract is the three hooks
+ * below, and the descriptor never reaches userland. Before 8.6 the same hooks
+ * carry the object's lifetime, in the layout the poll API expects. */
+#if PHP_VERSION_ID >= 80600
+#include <php_poll.h>
+typedef php_poll_handle_object frankenphp_handle_obj;
+typedef php_poll_handle_ops frankenphp_handle_ops;
+#define FRANKENPHP_HANDLE_OF(zobj) PHP_POLL_HANDLE_OBJ_FROM_ZOBJ(zobj)
+#else
+typedef struct frankenphp_handle_obj frankenphp_handle_obj;
+typedef struct {
+  php_socket_t (*get_fd)(frankenphp_handle_obj *handle);
+  int (*is_valid)(frankenphp_handle_obj *handle);
+  void (*cleanup)(frankenphp_handle_obj *handle);
+} frankenphp_handle_ops;
+struct frankenphp_handle_obj {
+  frankenphp_handle_ops *ops;
+  void *handle_data;
+  zend_object std;
+};
+#define FRANKENPHP_HANDLE_OF(zobj)                                             \
+  ((frankenphp_handle_obj *)((char *)(zobj) -                                  \
+                             offsetof(frankenphp_handle_obj, std)))
+#endif
+
+/* The state a handle carries, NULL when it needs none. */
+#define FRANKENPHP_HANDLE_DATA(zthis)                                          \
+  (FRANKENPHP_HANDLE_OF(Z_OBJ_P(zthis))->handle_data)
+
+static zend_object_handlers frankenphp_handle_obj_handlers;
+
+static zend_object *frankenphp_handle_obj_create(zend_class_entry *ce,
+                                                 frankenphp_handle_ops *ops) {
+#if PHP_VERSION_ID >= 80600
+  frankenphp_handle_obj *obj =
+      php_poll_handle_object_create(sizeof(*obj), ce, ops);
+#else
+  frankenphp_handle_obj *obj = zend_object_alloc(sizeof(*obj), ce);
+
+  zend_object_std_init(&obj->std, ce);
+  object_properties_init(&obj->std, ce);
+  obj->ops = ops;
+  obj->handle_data = NULL;
+#endif
+  obj->std.handlers = &frankenphp_handle_obj_handlers;
+
+  return &obj->std;
+}
+
+static void frankenphp_handle_obj_free(zend_object *object) {
+  frankenphp_handle_obj *obj = FRANKENPHP_HANDLE_OF(object);
+
+  if (obj->ops != NULL && obj->ops->cleanup != NULL) {
+    obj->ops->cleanup(obj);
+  }
+  zend_object_std_dtor(&obj->std);
+}
+
+/* Declares Io\Poll\Handle on a handle class: the interface accepts internal
+ * classes only. PHP 8.6 brings it with the poll API, below it FrankenPHP
+ * declares it, and the classmap-autoloaded declaration of
+ * symfony/polyfill-io-poll then never loads. */
+static void frankenphp_handle_implements_poll(zend_class_entry *ce) {
+  zend_class_entry *poll_handle_ce = zend_hash_str_find_ptr(
+      CG(class_table), "io\\poll\\handle", sizeof("io\\poll\\handle") - 1);
+
+#if PHP_VERSION_ID < 80600
+  if (poll_handle_ce == NULL) {
+    zend_class_entry poll_handle;
+    INIT_NS_CLASS_ENTRY(poll_handle, "Io\\Poll", "Handle", NULL);
+    poll_handle_ce = zend_register_internal_interface(&poll_handle);
+  }
+#endif
+
+  if (poll_handle_ce != NULL) {
+    zend_class_implements(ce, 1, poll_handle_ce);
+  }
+}
+
+/* The socket of the current background worker, invalid outside one and
+ * once the thread let it go. */
+static php_socket_t
+frankenphp_worker_handle_get_fd(frankenphp_handle_obj *handle) {
+  (void)handle;
+
+  return is_background_worker ? worker_stop_socks[0] : SOCK_ERR;
+}
+
+static int frankenphp_worker_handle_is_valid(frankenphp_handle_obj *handle) {
+  return frankenphp_worker_handle_get_fd(handle) != SOCK_ERR;
+}
+
+/* Releases the stream the script took, and lets current() hand out a new
+ * object once nothing holds this one anymore. */
+static void frankenphp_worker_handle_cleanup(frankenphp_handle_obj *handle) {
+  if (worker_current == &handle->std) {
+    worker_current = NULL;
+  }
+  if (handle->handle_data == NULL) {
+    return;
+  }
+
+  zend_list_delete(handle->handle_data);
+  handle->handle_data = NULL;
+}
+
+static frankenphp_handle_ops frankenphp_worker_handle_poll_ops = {
+    .get_fd = frankenphp_worker_handle_get_fd,
+    .is_valid = frankenphp_worker_handle_is_valid,
+    .cleanup = frankenphp_worker_handle_cleanup,
+};
+
+static zend_class_entry *frankenphp_background_worker_ce;
+
+static zend_object *frankenphp_worker_handle_new(zend_class_entry *ce) {
+  return frankenphp_handle_obj_create(ce, &frankenphp_worker_handle_poll_ops);
+}
+
+/* The stream of BackgroundWorker::getStream() is there to be waited on: it
+ * hands the worker's socket to stream_select() and to the pollers of event
+ * loops, reads return nothing at once and consume nothing, and it is not
+ * writable. The socket belongs to the thread and outlives the stream. */
+static ssize_t frankenphp_worker_stream_read(php_stream *stream, char *buf,
+                                             size_t count) {
+  (void)stream;
+  (void)buf;
+  (void)count;
+
+  return 0;
+}
+
+static int frankenphp_worker_stream_close(php_stream *stream,
+                                          int close_handle) {
+  (void)stream;
+  (void)close_handle;
+
+  return 0;
+}
+
+static int frankenphp_worker_stream_cast(php_stream *stream, int castas,
+                                         void **ret) {
+  (void)stream;
+  if (castas != PHP_STREAM_AS_FD_FOR_SELECT
+#ifdef PHP_STREAM_AS_FD_FOR_POLL
+      && castas != PHP_STREAM_AS_FD_FOR_POLL
+#endif
+  ) {
+    return FAILURE;
+  }
+  if (!is_background_worker || worker_stop_socks[0] == SOCK_ERR) {
+    return FAILURE;
+  }
+  if (ret != NULL) {
+    *(php_socket_t *)ret = worker_stop_socks[0];
+  }
+
+  return SUCCESS;
+}
+
+/* no write: the stream is not writable */
+static const php_stream_ops frankenphp_worker_stream_ops = {
+    NULL,
+    frankenphp_worker_stream_read,
+    frankenphp_worker_stream_close,
+    NULL,
+    "FrankenPHP background worker",
+    NULL,
+    frankenphp_worker_stream_cast,
+    NULL,
+    NULL,
+};
+
+/* Objects only come from current(), but they live as long as something holds
+ * them: every method checks the thread it runs on. */
+static bool frankenphp_worker_handle_usable(void) {
+  if (is_background_worker && worker_stop_socks[0] != SOCK_ERR) {
+    return true;
+  }
+
+  zend_throw_exception(
+      spl_ce_LogicException,
+      "FrankenPHP\\BackgroundWorker can only be used from a background worker",
+      0);
+
+  return false;
+}
+
+ZEND_METHOD(FrankenPHP_BackgroundWorker, __construct) {
+  zend_throw_error(NULL, "Cannot directly construct FrankenPHP\\"
+                         "BackgroundWorker, use BackgroundWorker::current()");
+}
+
+/* The worker of the calling thread, the same object for as long as something
+ * holds it. It marks nothing: the bootstrap can read what it needs and
+ * prepare before ready(). */
+ZEND_METHOD(FrankenPHP_BackgroundWorker, current) {
+  ZEND_PARSE_PARAMETERS_NONE();
+
+  if (!frankenphp_worker_handle_usable()) {
+    RETURN_THROWS();
+  }
+
+  if (worker_current != NULL) {
+    RETURN_OBJ_COPY(worker_current);
+  }
+
+  object_init_ex(return_value, frankenphp_background_worker_ce);
+  worker_current = Z_OBJ_P(return_value);
+}
+
+ZEND_METHOD(FrankenPHP_BackgroundWorker, getName) {
+  ZEND_PARSE_PARAMETERS_NONE();
+
+  if (!frankenphp_worker_handle_usable()) {
+    RETURN_THROWS();
+  }
+
+  struct go_frankenphp_worker_name_return name =
+      go_frankenphp_worker_name(frankenphp_thread_index());
+  RETVAL_STRINGL(name.r0, name.r1);
+  free(name.r0);
+}
+
+/* The ready point of a background worker, the analog of the first
+ * frankenphp_handle_request() of an HTTP worker: the server start waits for
+ * it, and later calls do nothing. */
+ZEND_METHOD(FrankenPHP_BackgroundWorker, ready) {
+  ZEND_PARSE_PARAMETERS_NONE();
+
+  if (!frankenphp_worker_handle_usable()) {
+    RETURN_THROWS();
+  }
+  if (worker_ready) {
+    return;
+  }
+
+  /* refused while a declared vars namespace has no snapshot of this run */
+  char *error =
+      go_frankenphp_background_worker_ready(frankenphp_thread_index());
+  if (error != NULL) {
+    zend_throw_exception(spl_ce_LogicException, error, 0);
+    free(error);
+    RETURN_THROWS();
+  }
+  worker_ready = true;
+  /* The bootstrap ran under max_execution_time like any request, what comes
+   * next has no time limit, like the CLI. Nothing re-arms the timer past this
+   * point. */
+  zend_unset_timeout();
+}
+
+/* False once FrankenPHP drains the worker, on shutdown, reboot or restart,
+ * and from then on: a query, valid before ready() too. */
+ZEND_METHOD(FrankenPHP_BackgroundWorker, isRunning) {
+  ZEND_PARSE_PARAMETERS_NONE();
+
+  if (!frankenphp_worker_handle_usable()) {
+    RETURN_THROWS();
+  }
+
+  RETURN_BOOL(
+      go_frankenphp_background_worker_running(frankenphp_thread_index()));
+}
+
+/* Waits for the handle to become readable, which is FrankenPHP needing the
+ * script, its drain included: timeout_ms at most, without a limit when
+ * negative. */
+static void frankenphp_worker_handle_wait(int64_t timeout_ms) {
+  int64_t deadline = timeout_ms < 0 ? -1 : frankenphp_now_ms() + timeout_ms;
+  while (!frankenphp_atomic_bool_load(&EG(timed_out))) {
+    int slice = FRANKENPHP_WAIT_SLICE_MS;
+    if (deadline >= 0) {
+      int64_t remaining = deadline - frankenphp_now_ms();
+      if (remaining <= 0) {
+        return;
+      }
+      if (remaining < slice) {
+        slice = (int)remaining;
+      }
+    }
+    int n = php_pollfd_for_ms(worker_stop_socks[0], PHP_POLLREADABLE, slice);
+    if (n > 0 || (n < 0 && php_socket_errno() != EINTR)) {
+      /* readable, or broken: the caller tells which */
+      return;
+    }
+  }
+}
+
+/* Sleeps until FrankenPHP needs the script, or the timeout in seconds passes,
+ * without a limit when null, then returns isRunning(). It consumes nothing,
+ * and is valid before ready() too. */
+ZEND_METHOD(FrankenPHP_BackgroundWorker, wait) {
+  double timeout = 0;
+  bool timeout_is_null = true;
+  ZEND_PARSE_PARAMETERS_START(0, 1)
+  Z_PARAM_OPTIONAL
+  Z_PARAM_DOUBLE_OR_NULL(timeout, timeout_is_null)
+  ZEND_PARSE_PARAMETERS_END();
+
+  if (!frankenphp_worker_handle_usable()) {
+    RETURN_THROWS();
+  }
+  if (!timeout_is_null && (zend_isnan(timeout) || timeout < 0)) {
+    zend_argument_value_error(1, "must be greater than or equal to 0");
+    RETURN_THROWS();
+  }
+
+  /* 0 never waits; null, or past what a deadline holds, infinity included,
+   * waits until FrankenPHP needs the script */
+  if (timeout_is_null || timeout > 0) {
+    int64_t timeout_ms = -1;
+    if (!timeout_is_null && timeout * 1000 < (double)(INT64_MAX / 2)) {
+      /* a wait shorter than the clock's grain still waits */
+      timeout_ms = timeout < 0.001 ? 1 : (int64_t)(timeout * 1000);
+    }
+    frankenphp_worker_handle_wait(timeout_ms);
+  }
+
+  RETURN_BOOL(
+      go_frankenphp_background_worker_running(frankenphp_thread_index()));
+}
+
+/* The stream to hand to stream_select() or to an event loop: the same
+ * resource until the script closes it, so asking for it in a loop does not
+ * grow the resource list of a run that never ends. */
+ZEND_METHOD(FrankenPHP_BackgroundWorker, getStream) {
+  ZEND_PARSE_PARAMETERS_NONE();
+
+  if (!frankenphp_worker_handle_usable()) {
+    RETURN_THROWS();
+  }
+
+  frankenphp_handle_obj *handle = FRANKENPHP_HANDLE_OF(Z_OBJ_P(ZEND_THIS));
+  if (handle->handle_data != NULL) {
+    zend_resource *cached = handle->handle_data;
+    if (cached->type == php_file_le_stream()) {
+      GC_ADDREF(cached);
+      RETURN_RES(cached);
+    }
+    /* closed by the script: drop the handle's ref */
+    zend_list_delete(cached);
+    handle->handle_data = NULL;
+  }
+
+  php_stream *stream =
+      php_stream_alloc(&frankenphp_worker_stream_ops, NULL, NULL, "r");
+
+  php_stream_to_zval(stream, return_value);
+  handle->handle_data = Z_RES_P(return_value);
+  GC_ADDREF(Z_RES_P(return_value));
+}
+
+/* Shared vars of background workers, see BackgroundWorker::setVars() and
+ * frankenphp_get_vars(): the persistent tables live in slots owned by the
+ * Go side, which copies and frees them through these helpers. */
+void frankenphp_vars_to_request(zval *return_value, HashTable *table) {
+  zval persistent;
+  ZVAL_ARR(&persistent, table);
+
+  /* the writer checked the tree against its own memory_limit, not ours */
+  size_t size;
+  if (!persistent_zval_fits_request(&persistent, &size)) {
+    ZVAL_NULL(return_value);
+    zend_throw_exception_ex(spl_ce_RuntimeException, 0,
+                            "FrankenPHP: the values to copy take %zu bytes, "
+                            "more than what is left of memory_limit",
+                            size);
+
+    return;
+  }
+
+  persistent_zval_to_request(return_value, &persistent);
+}
+
+void frankenphp_vars_free(HashTable *table) {
+  zval persistent;
+  ZVAL_ARR(&persistent, table);
+  persistent_zval_free(&persistent);
+}
+
+/* Lets go of a reference on a snapshot. Its slot holds one and so does each
+ * reader while it copies the table, on a count only touched atomically: the
+ * last to let go frees the snapshot, with no lock and no call into the Go
+ * side. */
+void frankenphp_vars_release(HashTable *table) {
+  if (__atomic_sub_fetch(&table->gc.refcount, 1, __ATOMIC_SEQ_CST) == 0) {
+    frankenphp_vars_free(table);
+  }
+}
+
+ZEND_METHOD(FrankenPHP_BackgroundWorker, getNamespaces) {
+  ZEND_PARSE_PARAMETERS_NONE();
+
+  if (!frankenphp_worker_handle_usable()) {
+    RETURN_THROWS();
+  }
+
+  go_frankenphp_worker_namespaces(frankenphp_thread_index(), return_value);
+}
+
+ZEND_METHOD(FrankenPHP_BackgroundWorker, setVars) {
+  zend_string *namespace;
+  zval *vars;
+  ZEND_PARSE_PARAMETERS_START(2, 2)
+  Z_PARAM_STR(namespace)
+  Z_PARAM_ARRAY(vars)
+  ZEND_PARSE_PARAMETERS_END();
+
+  if (!frankenphp_worker_handle_usable()) {
+    RETURN_THROWS();
+  }
+
+  /* validate the whole tree first: persist and free recurse without a
+   * guard of their own */
+  const char *invalid = persistent_zval_invalid(vars);
+  if (invalid != NULL) {
+    zend_value_error("FrankenPHP\\BackgroundWorker::setVars(): %s", invalid);
+    RETURN_THROWS();
+  }
+
+  zval persistent;
+  persistent_zval_persist(&persistent, vars);
+
+  HashTable *old = NULL;
+  char *error =
+      go_frankenphp_set_vars(frankenphp_thread_index(), ZSTR_VAL(namespace),
+                             ZSTR_LEN(namespace), Z_ARRVAL(persistent), &old);
+  if (error != NULL) {
+    frankenphp_vars_free(Z_ARRVAL(persistent));
+    zend_throw_exception(spl_ce_LogicException, error, 0);
+    free(error);
+    RETURN_THROWS();
+  }
+  if (old != NULL) {
+    frankenphp_vars_release(old);
+  }
+}
+
+PHP_FUNCTION(frankenphp_get_vars) {
+  zend_string *namespace;
+  ZEND_PARSE_PARAMETERS_START(1, 1)
+  Z_PARAM_STR(namespace)
+  ZEND_PARSE_PARAMETERS_END();
+
+  HashTable *table = NULL;
+  struct go_frankenphp_get_vars_return found =
+      go_frankenphp_get_vars(frankenphp_thread_index(), ZSTR_VAL(namespace),
+                             ZSTR_LEN(namespace), &table);
+  if (found.r0 != NULL) {
+    zend_throw_exception(found.r1 ? spl_ce_LogicException
+                                  : spl_ce_RuntimeException,
+                         found.r0, 0);
+    free(found.r0);
+    RETURN_THROWS();
+  }
+
+  /* the copy may bail out, past memory_limit or in an autoloader an enum
+   * triggers: the snapshot is let go of whatever happens, so its publisher
+   * can replace and free it */
+  bool bailed_out = false;
+  zend_try { frankenphp_vars_to_request(return_value, table); }
+  zend_catch { bailed_out = true; }
+  zend_end_try();
+
+  frankenphp_vars_release(table);
+  if (bailed_out) {
+    zend_bailout();
+  }
+}
+
 /* {{{ thread-safe opcache reset */
 PHP_FUNCTION(frankenphp_opcache_reset) {
   go_schedule_opcache_reset(frankenphp_thread_index());
@@ -1282,9 +1990,20 @@ static const zend_function_entry frankenphp_test_hook_functions[] = {
 static zend_class_entry *frankenphp_ce_request_body_too_large_exception;
 
 PHP_MINIT_FUNCTION(frankenphp) {
+
+  frankenphp_handle_obj_handlers = std_object_handlers;
+  frankenphp_handle_obj_handlers.offset = offsetof(frankenphp_handle_obj, std);
+  frankenphp_handle_obj_handlers.free_obj = frankenphp_handle_obj_free;
+  frankenphp_handle_obj_handlers.clone_obj = NULL;
+
   register_frankenphp_symbols(module_number);
   frankenphp_ce_request_body_too_large_exception =
       register_class_FrankenPHP_RequestBodyTooLargeException(zend_ce_exception);
+
+  frankenphp_background_worker_ce =
+      register_class_FrankenPHP_BackgroundWorker();
+  frankenphp_background_worker_ce->create_object = frankenphp_worker_handle_new;
+  frankenphp_handle_implements_poll(frankenphp_background_worker_ce);
 #ifndef PHP_WIN32
   /* MINIT runs once per ZTS thread — guard the atfork registration */
   static pthread_once_t atfork_once = PTHREAD_ONCE_INIT;
@@ -2057,6 +2776,13 @@ static void *php_thread(void *arg) {
     go_frankenphp_after_script_execution(thread_index, EG(exit_status));
   }
   zend_end_try();
+
+  /* frankenphp_update_local_thread_context() only releases the stop socket on
+   * recycle: close it here too, so it does not outlive the thread on shutdown,
+   * reboot or an unhealthy exit. */
+  if (is_background_worker) {
+    frankenphp_reset_background_worker();
+  }
 
   /* Must precede ts_free_thread: that frees the TSRM storage backing
    * the slot's &EG() pointers. Clearing first means any concurrent
