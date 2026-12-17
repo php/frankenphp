@@ -34,7 +34,7 @@ if command -v setcap >/dev/null 2>&1; then
 fi
 
 if [ "$1" -eq 1 ]; then
-	/usr/bin/frankenphp install-package-ca || echo 'warning: FrankenPHP local CA enrollment failed. While FrankenPHP is running, run `sudo frankenphp trust` once to install it.' >&2
+	/usr/bin/frankenphp install-package-ca || echo 'warning: FrankenPHP local CA enrollment failed. While FrankenPHP is running, run "sudo frankenphp trust" once to install it.' >&2
 fi
 
 # relabel after the local CA files are published so they get the right type
