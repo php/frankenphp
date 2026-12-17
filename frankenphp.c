@@ -1950,6 +1950,16 @@ static void set_thread_name(char *thread_name) {
 
 /* Like php-fpm, answer a script that can't be opened instead of compiling it */
 static bool open_primary_script(zend_file_handle *file_handle) {
+  /* Resolving lets opcache serve a cached script without opening it, even if
+   * it was deleted: leave missing and unreadable files to zend_stream_open() */
+  if (INI_BOOL("opcache.enable") &&
+      EXPECTED(VCWD_ACCESS(ZSTR_VAL(file_handle->filename), R_OK) == 0)) {
+    zend_string *resolved_path = zend_resolve_path(file_handle->filename);
+    if (resolved_path) {
+      zend_string_release_ex(resolved_path, false);
+    }
+  }
+
   bool orig_display_errors = PG(display_errors);
   PG(display_errors) = 0;
   zend_result result = zend_stream_open(file_handle);

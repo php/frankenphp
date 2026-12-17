@@ -181,6 +181,57 @@ func TestMissingScript(t *testing.T) {
 	}, nil)
 }
 
+func TestCachedScriptBecomesUnavailable(t *testing.T) {
+	for _, validateTimestamps := range []string{"0", "1"} {
+		t.Run("validate_timestamps="+validateTimestamps, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+
+			script := filepath.Join(dir, "index.php")
+			require.NoError(t, os.WriteFile(script, []byte("<?php echo 'ok';"), 0o644))
+			// opcache doesn't cache files modified less than 2 seconds ago
+			old := time.Now().Add(-time.Hour)
+			require.NoError(t, os.Chtimes(script, old, old))
+
+			require.NoError(t, frankenphp.Init(frankenphp.WithNumThreads(1), frankenphp.WithPhpIni(map[string]string{
+				"opcache.enable":              "1",
+				"opcache.validate_timestamps": validateTimestamps,
+			})))
+			t.Cleanup(frankenphp.Shutdown)
+
+			get := func() (int, string) {
+				req, err := frankenphp.NewRequestWithContext(
+					httptest.NewRequest(http.MethodGet, "http://example.com/index.php", nil),
+					frankenphp.WithRequestDocumentRoot(dir, false),
+				)
+				require.NoError(t, err)
+				w := httptest.NewRecorder()
+				require.NoError(t, frankenphp.ServeHTTP(w, req))
+
+				return w.Code, w.Body.String()
+			}
+
+			for range 2 {
+				code, body := get()
+				require.Equal(t, http.StatusOK, code)
+				require.Equal(t, "ok", body)
+			}
+
+			if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+				require.NoError(t, os.Chmod(script, 0))
+				code, body := get()
+				assert.Equal(t, http.StatusForbidden, code)
+				assert.Equal(t, "Access denied.\n", body)
+			}
+
+			require.NoError(t, os.Remove(script))
+			code, body := get()
+			assert.Equal(t, http.StatusNotFound, code)
+			assert.Equal(t, "No input file specified.\n", body)
+		})
+	}
+}
+
 func TestEnvVarsInPhpIni(t *testing.T) {
 	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
 		body, _ := testGet("http://example.com/ini.php?key=default_socket_timeout", handler, t)
