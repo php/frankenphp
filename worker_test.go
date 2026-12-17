@@ -95,6 +95,23 @@ func TestWorkerDie(t *testing.T) {
 	}, &testOptions{workerScript: "die.php", nbWorkers: 1, nbParallelRequests: 10})
 }
 
+func TestWorkerExecutionTimeout(t *testing.T) {
+	if !frankenphp.Config().ZendMaxExecutionTimers {
+		t.Skip("timeouts require ZEND_MAX_EXECUTION_TIMERS")
+	}
+
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		// the timeouts fire in requests started after the first one, which reuse the worker's signal setup
+		for range 2 {
+			body, _ := testGet("http://example.com/worker-timeout.php", handler, t)
+			assert.Equal(t, "ok", body)
+
+			body, _ = testGet("http://example.com/worker-timeout.php?timeout=1", handler, t)
+			assert.Contains(t, body, "Maximum execution time of 1 second exceeded")
+		}
+	}, &testOptions{workerScript: "worker-timeout.php", nbWorkers: 1, nbParallelRequests: 1, phpIni: map[string]string{"display_errors": "1"}})
+}
+
 func TestNonWorkerModeAlwaysWorks(t *testing.T) {
 	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, i int) {
 		req := httptest.NewRequest("GET", "http://example.com/index.php", nil)

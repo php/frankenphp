@@ -807,10 +807,12 @@ static int frankenphp_worker_request_startup() {
     sapi_activate();
 
 #ifdef ZEND_MAX_EXECUTION_TIMERS
+    /* the worker script's php_request_startup() already installed the timeout
+     * handler */
     if (PG(max_input_time) == -1) {
-      zend_set_timeout(EG(timeout_seconds), 1);
+      zend_set_timeout(EG(timeout_seconds), 0);
     } else {
-      zend_set_timeout(PG(max_input_time), 1);
+      zend_set_timeout(PG(max_input_time), 0);
     }
 #endif
 
