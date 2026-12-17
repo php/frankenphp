@@ -91,6 +91,12 @@ func trackAutoScaledThread(thread *phpThread) {
 	}
 }
 
+// reportTotalThreads keeps the total_threads metric equal to the started threads: num_threads plus the autoscaled
+// ones. Must be called with scalingMu held.
+func reportTotalThreads() {
+	metrics.TotalThreads(mainThread.numThreads + len(autoScaledThreads))
+}
+
 // raising max_threads doesn't help when the OS refuses to create threads
 func scalingFailureMessage(err error) string {
 	if errors.Is(err, ErrThreadCreation) {
@@ -124,6 +130,7 @@ func scaleWorkerThread(worker *worker, done chan struct{}, mstate *state.ThreadS
 	}
 
 	trackAutoScaledThread(thread)
+	reportTotalThreads()
 
 	if globalLogger.Enabled(globalCtx, slog.LevelInfo) {
 		globalLogger.LogAttrs(globalCtx, slog.LevelInfo, "upscaling worker thread", slog.String("worker", worker.name), slog.Int("thread", thread.threadIndex), slog.Int("num_threads", len(autoScaledThreads)))
@@ -154,6 +161,7 @@ func scaleRegularThread(done chan struct{}, mstate *state.ThreadState) {
 	}
 
 	trackAutoScaledThread(thread)
+	reportTotalThreads()
 
 	if globalLogger.Enabled(globalCtx, slog.LevelInfo) {
 		globalLogger.LogAttrs(globalCtx, slog.LevelInfo, "upscaling regular thread", slog.Int("thread", thread.threadIndex), slog.Int("num_threads", len(autoScaledThreads)))
@@ -231,6 +239,7 @@ func deactivateThreads() {
 	stoppedThreadCount := 0
 	scalingMu.Lock()
 	defer scalingMu.Unlock()
+	defer reportTotalThreads()
 	for i, thread := range slices.Backward(autoScaledThreads) {
 		// the thread might have been stopped otherwise, remove it
 		if thread.state.Is(state.Reserved) {

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/dunglas/frankenphp/internal/state"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -28,6 +30,31 @@ func TestScaleARegularThreadUpAndDown(t *testing.T) {
 	setLongWaitTime(t, autoScaledThread)
 	deactivateThreads()
 	assert.IsType(t, &inactiveThread{}, autoScaledThread.handler)
+}
+
+func TestTotalThreadsMetricFollowsAutoScaling(t *testing.T) {
+	t.Cleanup(Shutdown)
+
+	m := NewPrometheusMetrics(prometheus.NewRegistry())
+	assert.NoError(t, Init(
+		WithNumThreads(1),
+		WithMaxThreads(2),
+		WithMetrics(m),
+	))
+	assert.Equal(t, float64(1), testutil.ToFloat64(m.totalThreads))
+
+	autoScaledThread := phpThreads[1]
+
+	// scale up: the autoscaled thread is counted
+	scaleRegularThread(mainThread.done, mainThread.state)
+	assert.Equal(t, state.Ready, autoScaledThread.state.Get())
+	assert.Equal(t, float64(2), testutil.ToFloat64(m.totalThreads))
+
+	// scale down: back to num_threads
+	setLongWaitTime(t, autoScaledThread)
+	deactivateThreads()
+	assert.IsType(t, &inactiveThread{}, autoScaledThread.handler)
+	assert.Equal(t, float64(1), testutil.ToFloat64(m.totalThreads))
 }
 
 func TestScaleAWorkerThreadUpAndDown(t *testing.T) {
