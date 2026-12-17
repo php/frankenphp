@@ -19,6 +19,7 @@ import (
 	caddycmd "github.com/caddyserver/caddy/v2/cmd"
 	"github.com/smallstep/truststore"
 	"github.com/spf13/cobra"
+	"go.uber.org/zap"
 	"golang.org/x/sys/unix"
 )
 
@@ -52,12 +53,19 @@ func init() {
 	})
 }
 
+// Leftovers hold the CA private keys, but cleanup must not change the command's outcome.
+func removePackageCAStage(dir string) {
+	if err := os.RemoveAll(dir); err != nil {
+		caddy.Log().Warn("failed to remove staged local CA files", zap.String("path", dir), zap.Error(err))
+	}
+}
+
 func installPackageCA(ctx context.Context) error {
 	stage, err := os.MkdirTemp("/run", "frankenphp-install-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(stage)
+	defer removePackageCAStage(stage)
 
 	// Validate provisions the built-in PKI without starting any apps or listeners.
 	err = caddy.Validate(&caddy.Config{
@@ -94,7 +102,7 @@ func installPackageCA(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		put.ExtraFiles = append(put.ExtraFiles, f)
 	}
 	if err := put.Run(); err != nil {
@@ -132,11 +140,11 @@ func publishPackageCA(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmp)
+	defer removePackageCAStage(tmp)
 	for i, name := range packageCAFiles {
 		f := os.NewFile(uintptr(3+i), name) // exec.Cmd.ExtraFiles starts at fd 3.
 		data, err := io.ReadAll(f)
-		f.Close()
+		_ = f.Close()
 		if err != nil {
 			return err
 		}
