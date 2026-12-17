@@ -23,6 +23,8 @@ Alternatively, you can run your Symfony projects with FrankenPHP from your local
 
    root public/
    php_server {
+   	# Skip directory index lookups, Symfony routes everything through index.php
+   	try_files {path} index.php
    	# Optional: Enable worker mode for better performance
    	worker ./public/index.php
    }
