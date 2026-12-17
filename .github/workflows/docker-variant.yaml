@@ -196,7 +196,21 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }} # zizmor: ignore[secrets-outside-env] TODO: drop once super-linter ships zizmor >=1.24.0, then the allowlist in zizmor.yaml takes over
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # A scheduled rebuild must not move the floating tags back from a release published meanwhile
+      - name: Check the release is still the latest
+        id: latest
+        if: github.event_name == 'schedule'
+        run: |
+          latest="$(gh release view --repo "${GITHUB_REPOSITORY}" --json tagName --jq '.tagName')"
+          if [[ "${latest}" != "${REF}" ]]; then
+            echo "::notice::${latest} was released after this run started, skipping ${REF}"
+            echo "stale=true" >> "${GITHUB_OUTPUT}"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
       - name: Create manifest list and push
+        if: steps.latest.outputs.stale != 'true'
         working-directory: /tmp/metadata
         run: |
           set -x
@@ -209,6 +223,7 @@ jobs:
           TARGET: ${{ matrix.target }}
           VARIANT: ${{ inputs.variant }}
       - name: Inspect image
+        if: steps.latest.outputs.stale != 'true'
         id: inspect
         run: |
           # shellcheck disable=SC2046,SC2086
@@ -220,7 +235,8 @@ jobs:
           TAGS: ${{ inputs.tags }}
           TARGET: ${{ matrix.target }}
           VARIANT: ${{ inputs.variant }}
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      - if: steps.latest.outputs.stale != 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           # docker.io/ prefix is required: actions/attest splits subject-name
           # on the first '/' to find the registry. We only push to Docker Hub.

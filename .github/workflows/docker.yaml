@@ -1,8 +1,9 @@
 ---
 name: Build Docker Images
 concurrency:
-  cancel-in-progress: true
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Scheduled runs queue apart: they must neither cancel nor be cancelled by builds of main
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'schedule' || github.ref }}
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
@@ -21,7 +22,7 @@ on:
         required: false
         type: string
   schedule:
-    - cron: "0 4 * * *"
+    - cron: "17 * * * *"
 permissions:
   contents: read
 env:
@@ -30,6 +31,9 @@ jobs:
   prepare:
     if: "github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'CI: All jobs')"
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     outputs:
       # Push if it's a scheduled job, a tag, or if we're committing to the main branch
       push: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.version) || startsWith(github.ref, 'refs/tags/') || (github.ref == 'refs/heads/main' && github.event_name != 'pull_request')) && true || false }}
@@ -38,7 +42,9 @@ jobs:
       platforms: ${{ steps.matrix.outputs.platforms }}
       tags: ${{ steps.matrix.outputs.tags }}
       php_version: ${{ steps.check.outputs.php_version }}
-      skip: ${{ steps.check.outputs.skip }}
+      skip: ${{ steps.base-key.outputs.known == 'true' && 'true' || steps.check.outputs.skip }}
+      base_key: ${{ steps.base-key.outputs.key }}
+      base_key_known: ${{ steps.base-key.outputs.known }}
       ref: ${{ steps.check.outputs.ref || (github.ref_type == 'tag' && github.ref_name) || (github.event_name == 'workflow_dispatch' && inputs.version) || '' }}
       sha: ${{ steps.check.outputs.sha }}
       source_date_epoch: ${{ steps.check.outputs.source_date_epoch }}
@@ -51,21 +57,30 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Cheap hourly check: the full one below costs Docker Hub pulls
+      - name: Check whether base images changed
+        id: base-key
+        if: github.event_name == 'schedule'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./.github/scripts/docker-base-key.sh
       - name: Login to DockerHub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        if: steps.base-key.outputs.known != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }} # zizmor: ignore[secrets-outside-env] TODO: drop once super-linter ships zizmor >=1.24.0, then the allowlist in zizmor.yaml takes over
       - name: Set up Docker Buildx
+        if: steps.base-key.outputs.known != 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Check PHP versions and base image fingerprints
         id: check
+        if: steps.base-key.outputs.known != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./.github/scripts/docker-compute-fingerprints.sh
       - name: Create variants matrix
-        if: ${{ !fromJson(steps.check.outputs.skip) }}
+        if: steps.check.outputs.skip == 'false'
         id: matrix
         shell: bash
         run: |
@@ -120,3 +135,18 @@ jobs:
       source-date-epoch: ${{ needs.prepare.outputs.source_date_epoch }}
     secrets:
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+  # Lets the next scheduled runs skip the full check until a base image, the release or the half-day changes
+  save-base-key:
+    runs-on: ubuntu-24.04
+    needs:
+      - prepare
+      - variant
+    if: ${{ !cancelled() && github.event_name == 'schedule' && needs.prepare.result == 'success' && needs.prepare.outputs.base_key_known != 'true' }}
+    steps:
+      - run: touch "${RUNNER_TEMP}/base-key"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.prepare.outputs.base_key }}
+          path: ${{ runner.temp }}/base-key
+          if-no-files-found: error
+          retention-days: 2
