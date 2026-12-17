@@ -78,7 +78,8 @@ jobs:
           fi
           {
             echo variants="${variants}"
-            echo platforms="${VARIANT_PLATFORMS}"
+            # 32-bit ARM jobs go first: they may fall back to QEMU and take the longest
+            echo platforms="$(jq -c 'map_values(sort_by(startswith("linux/arm/") | not))' <<< "${VARIANT_PLATFORMS}")"
             echo tags="$(jq -c '.target | to_entries | map({key: .key, value: .value.tags}) | from_entries' <<< "${METADATA}")"
           } >> "${GITHUB_OUTPUT}"
         env:
