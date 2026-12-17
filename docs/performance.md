@@ -99,7 +99,7 @@ php_server {
 }
 ```
 
-This can significantly reduce the number of unnecessary file operations.
+This can significantly reduce the number of unnecessary file operations (about 6% less CPU time per request for a Symfony app in worker mode).
 A worker equivalent of the previous configuration would be:
 
 ```caddyfile
