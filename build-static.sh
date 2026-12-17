@@ -151,6 +151,16 @@ if [ -n "${COMPRESS}" ] && [ -z "${DEBUG_SYMBOLS}" ] && [ "${bin_os}" = "linux" 
 	upx_pack=true
 fi
 
+# php.net's CDN can serve a stale latest release for hours: resolve the patch release ourselves
+php_minor="${PHP_VERSION:-$(sed -n 's/^php-version: *"\{0,1\}\([^"]*\)"\{0,1\} *$/\1/p' "${CURRENT_DIR}/craft.yml")}"
+if [[ "${php_minor}" =~ ^[0-9]+\.[0-9]+$ ]]; then
+	php_patch="$(curl -fsSL --retry 5 "https://www.php.net/releases/index.php?json&version=${php_minor}&cachebuster=$(date +%s)" |
+		sed -n 's/.*"version":"\([0-9.]*\)".*/\1/p')" || php_patch=""
+	if [[ "${php_patch}" == "${php_minor}".* ]]; then
+		PHP_VERSION="${php_patch}"
+	fi
+fi
+
 # Rewrite the values craft.yml cannot hold a working default for, and apply the
 # optional overrides. Each case replaces a whole value, so running this over an
 # already rendered craft.yml gives the same result.
