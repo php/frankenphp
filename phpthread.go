@@ -141,20 +141,29 @@ func (thread *phpThread) releaseAfterFailedReboot(handler threadHandler) {
 	globalLogger.LogAttrs(globalCtx, slog.LevelError, "unable to restart PHP thread", slog.Int("thread", thread.threadIndex), slog.String("name", handler.name()), slog.Any("error", ErrThreadCreation))
 
 	mt := mainThread
+	var (
+		size int
+		pool func() []*phpThread
+		add  func() (*phpThread, error)
+	)
 	switch handler := handler.(type) {
 	case *regularThread:
 		regularThreads.detach(thread)
-		go restoreThread(mt, numRegularThreads, regularThreads.snapshot, addRegularThread)
+		size, pool, add = numRegularThreads, regularThreads.snapshot, addRegularThread
 	case *workerThread:
 		w := handler.worker
 		if w.onThreadShutdown != nil {
 			w.onThreadShutdown(thread.threadIndex)
 		}
 		w.threads.detach(thread)
-		go restoreThread(mt, w.num, w.threads.snapshot, func() (*phpThread, error) { return addWorkerThread(w) })
+		size, pool, add = w.num, w.threads.snapshot, func() (*phpThread, error) { return addWorkerThread(w) }
 	}
 
+	// before the restore, so that its report no longer counts this thread
 	thread.state.Set(state.Reserved)
+	if add != nil {
+		go restoreThread(mt, size, pool, add)
+	}
 }
 
 // restoreThread keeps trying to bring a pool back to its configured size, so pools without autoscaling recover

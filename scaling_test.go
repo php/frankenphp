@@ -156,6 +156,25 @@ func TestTotalThreadsMetricFollowsFailedReboot(t *testing.T) {
 	}
 }
 
+func TestTotalThreadsMetricSkipsFailedAutoScaledThread(t *testing.T) {
+	m := NewPrometheusMetrics(prometheus.NewRegistry())
+	assert.NoError(t, Init(WithNumThreads(1), WithMaxThreads(2), WithMetrics(m)))
+	original := newCThread
+	t.Cleanup(func() { newCThread = original })
+	t.Cleanup(Shutdown)
+
+	autoScaledThread := phpThreads[1]
+	scaleRegularThread(mainThread.done, mainThread.state)
+	assert.Equal(t, float64(2), testutil.ToFloat64(m.totalThreads))
+
+	newCThread = func(threadIndex int) bool {
+		return threadIndex != autoScaledThread.threadIndex && original(threadIndex)
+	}
+	assert.True(t, RestartWorkers())
+	autoScaledThread.state.WaitFor(state.Reserved)
+	assert.Eventually(t, func() bool { return testutil.ToFloat64(m.totalThreads) == 1 }, 2*time.Second, 10*time.Millisecond)
+}
+
 func TestDeactivateThreadsSkipsAfterDrain(t *testing.T) {
 	t.Cleanup(Shutdown)
 

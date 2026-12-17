@@ -91,14 +91,20 @@ func trackAutoScaledThread(thread *phpThread) {
 	}
 }
 
-// reportTotalThreads must be called with scalingMu held; configured threads lost to a failed reboot are not counted.
+// reportTotalThreads must be called with scalingMu held; threads lost to a failed reboot are not counted.
 func reportTotalThreads() {
-	missing := missingThreads(numRegularThreads, regularThreads.snapshot())
+	started := mainThread.numThreads - missingThreads(numRegularThreads, regularThreads.snapshot())
 	for _, w := range workers {
-		missing += missingThreads(w.num, w.threads.snapshot())
+		started -= missingThreads(w.num, w.threads.snapshot())
 	}
 
-	metrics.TotalThreads(mainThread.numThreads + len(autoScaledThreads) - missing)
+	for _, thread := range autoScaledThreads {
+		if !thread.state.Is(state.Reserved) {
+			started++
+		}
+	}
+
+	metrics.TotalThreads(started)
 }
 
 func missingThreads(size int, pool []*phpThread) int {
