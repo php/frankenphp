@@ -188,7 +188,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Run tests
-        if: ${{ !fromJson(needs.prepare.outputs.push) }}
+        # QEMU user mode caps POSIX timers at 32, PHP needs one per thread
+        if: ${{ !fromJson(needs.prepare.outputs.push) && steps.arm32.outputs.native != 'false' }}
         run: |
           # TODO: remove "containerimage.config.digest" fallback once all runners use buildx v0.18+
           # which replaced it with "containerimage.digest" and "containerimage.descriptor"
