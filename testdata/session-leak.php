@@ -56,6 +56,7 @@ return function () {
 
         case 'sid':
             if (isset($_GET['start'])) {
+                @ini_set('session.use_only_cookies', '0');
                 session_start();
             }
             $output[] = 'session_id=' . session_id();
