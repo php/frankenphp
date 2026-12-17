@@ -119,22 +119,39 @@ func setLongWaitTime(t *testing.T, thread *phpThread) {
 }
 
 func TestTotalThreadsMetricFollowsFailedReboot(t *testing.T) {
-	m := NewPrometheusMetrics(prometheus.NewRegistry())
-	assert.NoError(t, Init(WithNumThreads(1), WithMaxRequests(1), WithMaxWaitTime(10*time.Second), WithMetrics(m)))
+	workerPath := filepath.Join(testDataPath, "worker-with-counter.php")
 
-	var failing atomic.Bool
-	failing.Store(true)
-	original := newCThread
-	newCThread = func(threadIndex int) bool { return !failing.Load() && original(threadIndex) }
-	t.Cleanup(func() { newCThread = original })
-	t.Cleanup(Shutdown)
+	for _, tc := range []struct {
+		name   string
+		opts   []Option
+		path   string
+		thread func() *phpThread
+	}{
+		{"regular", []Option{WithNumThreads(1)}, "hello.php", func() *phpThread { return regularThreads[0] }},
+		{"worker", []Option{WithNumThreads(2), WithWorkers("worker", workerPath, 1)}, "worker-with-counter.php", func() *phpThread { return workers[0].threads[0] }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := NewPrometheusMetrics(prometheus.NewRegistry())
+			assert.NoError(t, Init(append(tc.opts, WithMaxRequests(1), WithMaxWaitTime(10*time.Second), WithMetrics(m))...))
+			total := testutil.ToFloat64(m.totalThreads)
 
-	thread := regularThreads[0]
-	assert.NotEmpty(t, serveTestRequest(t, "hello.php"))
-	thread.state.WaitFor(state.Reserved)
-	assert.Eventually(t, func() bool { return testutil.ToFloat64(m.totalThreads) == 0 }, 5*time.Second, 10*time.Millisecond)
+			var failing atomic.Bool
+			failing.Store(true)
+			original := newCThread
+			newCThread = func(threadIndex int) bool { return !failing.Load() && original(threadIndex) }
+			t.Cleanup(func() { newCThread = original })
+			t.Cleanup(Shutdown)
 
-	failing.Store(false)
-	assert.NotEmpty(t, serveTestRequest(t, "hello.php"))
-	assert.Eventually(t, func() bool { return testutil.ToFloat64(m.totalThreads) == 1 }, 5*time.Second, 10*time.Millisecond)
+			thread := tc.thread()
+			assert.NotEmpty(t, serveTestRequest(t, tc.path))
+			thread.state.WaitFor(state.Reserved)
+			assert.Eventually(t, func() bool { return testutil.ToFloat64(m.totalThreads) == total-1 }, 5*time.Second, 10*time.Millisecond)
+
+			failing.Store(false)
+			assert.NotEmpty(t, serveTestRequest(t, tc.path))
+			assert.Eventually(t, func() bool { return testutil.ToFloat64(m.totalThreads) == total }, 5*time.Second, 10*time.Millisecond)
+
+			Shutdown()
+		})
+	}
 }
