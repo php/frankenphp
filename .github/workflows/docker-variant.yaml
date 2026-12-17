@@ -1,0 +1,229 @@
+---
+name: Build Docker Image Variant
+on:
+  workflow_call:
+    inputs:
+      variant:
+        type: string
+        required: true
+      platforms:
+        description: "JSON list of the platforms to build"
+        type: string
+        required: true
+      tags:
+        description: "JSON map of bake targets to their tags"
+        type: string
+        required: true
+      image-name:
+        type: string
+        required: true
+      push:
+        type: boolean
+        required: true
+      ref:
+        type: string
+        required: false
+      sha:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      php-version:
+        type: string
+        required: true
+      base-fingerprint:
+        type: string
+        required: false
+      base-fingerprints:
+        type: string
+        required: false
+      created:
+        type: string
+        required: false
+      source-date-epoch:
+        type: string
+        required: false
+    secrets:
+      DOCKERHUB_TOKEN:
+        required: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ${{ startsWith(matrix.platform, 'linux/arm') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJson(inputs.platforms) }}
+    steps:
+      - name: Prepare
+        id: prepare
+        run: echo "sanitized_platform=${PLATFORM//\//-}" >> "${GITHUB_OUTPUT}"
+        env:
+          PLATFORM: ${{ matrix.platform }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Login to DockerHub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }} # zizmor: ignore[secrets-outside-env] TODO: drop once super-linter ships zizmor >=1.24.0, then the allowlist in zizmor.yaml takes over
+      # Some hosts behind ubuntu-24.04-arm can't execute 32-bit ARM binaries natively
+      - name: Check native 32-bit ARM support
+        id: arm32
+        if: startsWith(matrix.platform, 'linux/arm/')
+        run: echo "native=$(setarch linux32 true && echo true || echo false)" >> "${GITHUB_OUTPUT}"
+      - name: Set up QEMU
+        if: steps.arm32.outputs.native == 'false'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: ${{ matrix.platform }}
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          platforms: ${{ matrix.platform }}
+      - name: Build
+        id: build
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          pull: true
+          load: ${{ !inputs.push }}
+          source: .
+          targets: |
+            builder-${{ inputs.variant }}
+            runner-${{ inputs.variant }}
+          # Remove tags to prevent "can't push tagged ref [...] by digest" error
+          # Provenance attestations embed build timestamps, which would prevent reproducible images
+          set: |
+            *.tags=
+            *.platform=${{ matrix.platform }}
+            *.attest=type=provenance,disabled=true
+            ${{ !inputs.push && format('builder-{0}.cache-from=type=gha,scope=builder-{0}-{1}-{2}', inputs.variant, inputs.ref || github.ref, matrix.platform) || '' }}
+            ${{ !inputs.push && format('builder-{0}.cache-from=type=gha,scope=refs/heads/main-builder-{0}-{1}', inputs.variant, matrix.platform) || '' }}
+            ${{ format('builder-{0}.cache-to=type=gha,scope=builder-{0}-{1}-{2},ignore-error=true', inputs.variant, inputs.ref || github.ref, matrix.platform) }}
+            ${{ !inputs.push && format('runner-{0}.cache-from=type=gha,scope=runner-{0}-{1}-{2}', inputs.variant, inputs.ref || github.ref, matrix.platform) || '' }}
+            ${{ !inputs.push && format('runner-{0}.cache-from=type=gha,scope=refs/heads/main-runner-{0}-{1}', inputs.variant, matrix.platform) || '' }}
+            ${{ format('runner-{0}.cache-to=type=gha,scope=runner-{0}-{1}-{2},ignore-error=true', inputs.variant, inputs.ref || github.ref, matrix.platform) }}
+            ${{ inputs.push && format('*.output=type=image,name={0},push-by-digest=true,name-canonical=true,push=true,rewrite-timestamp=true', inputs.image-name) || '' }}
+        env:
+          IMAGE_NAME: ${{ inputs.image-name }}
+          SHA: ${{ inputs.sha }}
+          VERSION: ${{ inputs.version }}
+          PHP_VERSION: ${{ inputs.php-version }}
+          BASE_FINGERPRINT: ${{ inputs.base-fingerprint }}
+          BASE_FINGERPRINTS: ${{ inputs.base-fingerprints }}
+          CREATED: ${{ inputs.created }}
+          SOURCE_DATE_EPOCH: ${{ inputs.source-date-epoch }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - # Workaround for https://github.com/actions/runner/pull/2477#issuecomment-1501003600
+        name: Export metadata
+        if: inputs.push
+        run: |
+          mkdir -p /tmp/metadata/builder /tmp/metadata/runner
+
+          builderDigest=$(jq -r ".\"builder-${VARIANT}\".\"containerimage.digest\"" <<< "${METADATA}")
+          touch "/tmp/metadata/builder/${builderDigest#sha256:}"
+
+          runnerDigest=$(jq -r ".\"runner-${VARIANT}\".\"containerimage.digest\"" <<< "${METADATA}")
+          touch "/tmp/metadata/runner/${runnerDigest#sha256:}"
+        env:
+          METADATA: ${{ steps.build.outputs.metadata }}
+          VARIANT: ${{ inputs.variant }}
+      - name: Upload builder metadata
+        if: inputs.push
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: metadata-builder-${{ inputs.variant }}-${{ steps.prepare.outputs.sanitized_platform }}
+          path: /tmp/metadata/builder/*
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload runner metadata
+        if: inputs.push
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: metadata-runner-${{ inputs.variant }}-${{ steps.prepare.outputs.sanitized_platform }}
+          path: /tmp/metadata/runner/*
+          if-no-files-found: error
+          retention-days: 1
+      - name: Run tests
+        # QEMU user mode caps POSIX timers at 32, PHP needs one per thread
+        if: ${{ !inputs.push && steps.arm32.outputs.native != 'false' }}
+        run: |
+          # TODO: remove "containerimage.config.digest" fallback once all runners use buildx v0.18+
+          # which replaced it with "containerimage.digest" and "containerimage.descriptor"
+          docker run --platform="${PLATFORM}" --rm \
+            "$(jq -r ".\"builder-${VARIANT}\" | .\"containerimage.config.digest\" // .\"containerimage.digest\"" <<< "${METADATA}")" \
+            sh -c "./go.sh test ${RACE} -timeout 30m -v $(./go.sh list ./... | grep -v github.com/dunglas/frankenphp/internal/testext | grep -v github.com/dunglas/frankenphp/internal/extgen | tr '\n' ' ') && cd caddy && ../go.sh test ${RACE} -timeout 30m -v ./..."
+        env:
+          METADATA: ${{ steps.build.outputs.metadata }}
+          PLATFORM: ${{ matrix.platform }}
+          VARIANT: ${{ inputs.variant }}
+          # The Go race detector is only enabled on amd64. PHP's inherited PIE
+          # flags require external linking for runtime/cgo in pure-Go test packages.
+          RACE: ${{ matrix.platform == 'linux/amd64' && '-race -ldflags=-linkmode=external' || '' }}
+
+  # Adapted from https://docs.docker.com/build/ci/github-actions/multi-platform/
+  push:
+    runs-on: ubuntu-24.04
+    needs:
+      - build
+    if: inputs.push
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ["builder", "runner"]
+    steps:
+      - name: Download metadata
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: metadata-${{ matrix.target }}-${{ inputs.variant }}-*
+          path: /tmp/metadata
+          merge-multiple: true
+      - name: Login to DockerHub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }} # zizmor: ignore[secrets-outside-env] TODO: drop once super-linter ships zizmor >=1.24.0, then the allowlist in zizmor.yaml takes over
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Create manifest list and push
+        working-directory: /tmp/metadata
+        run: |
+          set -x
+          # shellcheck disable=SC2046,SC2086
+          docker buildx imagetools create $(jq -cr ".\"${TARGET}-${VARIANT}\" | map(\"-t \" + .) | join(\" \")" <<< ${TAGS}) \
+            $(printf "${IMAGE_NAME}@sha256:%s " *)
+        env:
+          IMAGE_NAME: ${{ inputs.image-name }}
+          TAGS: ${{ inputs.tags }}
+          TARGET: ${{ matrix.target }}
+          VARIANT: ${{ inputs.variant }}
+      - name: Inspect image
+        id: inspect
+        run: |
+          # shellcheck disable=SC2046,SC2086
+          tag=$(jq -cr ".\"${TARGET}-${VARIANT}\" | first" <<< ${TAGS})
+          docker buildx imagetools inspect "${tag}"
+          digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${tag}")
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+        env:
+          TAGS: ${{ inputs.tags }}
+          TARGET: ${{ matrix.target }}
+          VARIANT: ${{ inputs.variant }}
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          # docker.io/ prefix is required: actions/attest splits subject-name
+          # on the first '/' to find the registry. We only push to Docker Hub.
+          subject-name: docker.io/${{ inputs.image-name }}
+          subject-digest: ${{ steps.inspect.outputs.digest }}
+          push-to-registry: true
