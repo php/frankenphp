@@ -243,16 +243,24 @@ func startDownScalingThreads(done chan struct{}) {
 		case <-done:
 			return
 		case <-time.After(downScaleCheckTime):
-			deactivateThreads()
+			deactivateThreads(done)
 		}
 	}
 }
 
 // deactivateThreads checks all threads and removes those that have been inactive for too long
-func deactivateThreads() {
+func deactivateThreads(done chan struct{}) {
 	stoppedThreadCount := 0
 	scalingMu.Lock()
 	defer scalingMu.Unlock()
+
+	// a tick that waited for the lock while threads were drained must not read the globals shutdown resets
+	select {
+	case <-done:
+		return
+	default:
+	}
+
 	defer reportTotalThreads()
 	for i, thread := range slices.Backward(autoScaledThreads) {
 		// the thread might have been stopped otherwise, remove it
