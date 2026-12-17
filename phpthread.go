@@ -160,6 +160,12 @@ func (thread *phpThread) releaseAfterFailedReboot(handler threadHandler) {
 
 // restoreThread keeps trying to bring a pool back to its configured size, so pools without autoscaling recover
 func restoreThread(mt *phpMainThread, size int, pool func() []*phpThread, add func() (*phpThread, error)) {
+	scalingMu.Lock()
+	if mt.state.Is(state.Ready) {
+		reportTotalThreads()
+	}
+	scalingMu.Unlock()
+
 	for delay := maxThreadCreationRetryDelay; ; delay = min(2*delay, maxThreadRestoreDelay) {
 		select {
 		case <-mt.done:
@@ -168,7 +174,14 @@ func restoreThread(mt *phpMainThread, size int, pool func() []*phpThread, add fu
 		}
 
 		scalingMu.Lock()
-		if !mt.state.Is(state.Ready) || poolRestored(size, pool()) {
+		if !mt.state.Is(state.Ready) {
+			scalingMu.Unlock()
+
+			return
+		}
+
+		if poolRestored(size, pool()) {
+			reportTotalThreads()
 			scalingMu.Unlock()
 
 			return
@@ -186,6 +199,7 @@ func restoreThread(mt *phpMainThread, size int, pool func() []*phpThread, add fu
 		}
 
 		globalLogger.LogAttrs(globalCtx, slog.LevelInfo, "PHP thread restored", slog.Int("thread", thread.threadIndex), slog.String("name", thread.name()))
+		reportTotalThreads()
 		scalingMu.Unlock()
 
 		return

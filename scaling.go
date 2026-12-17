@@ -91,10 +91,24 @@ func trackAutoScaledThread(thread *phpThread) {
 	}
 }
 
-// reportTotalThreads keeps the total_threads metric equal to the started threads: num_threads plus the autoscaled
-// ones. Must be called with scalingMu held.
+// reportTotalThreads must be called with scalingMu held; threads lost to a failed reboot are not counted.
 func reportTotalThreads() {
-	metrics.TotalThreads(mainThread.numThreads + len(autoScaledThreads))
+	missing := missingThreads(numRegularThreads, regularThreadsSnapshot())
+	for _, w := range workers {
+		missing += missingThreads(w.num, w.threadsSnapshot())
+	}
+
+	metrics.TotalThreads(mainThread.numThreads + len(autoScaledThreads) - missing)
+}
+
+func missingThreads(size int, pool []*phpThread) int {
+	for _, thread := range pool {
+		if !slices.Contains(autoScaledThreads, thread) {
+			size--
+		}
+	}
+
+	return max(0, size)
 }
 
 // raising max_threads doesn't help when the OS refuses to create threads
