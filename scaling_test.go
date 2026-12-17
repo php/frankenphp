@@ -29,7 +29,7 @@ func TestScaleARegularThreadUpAndDown(t *testing.T) {
 
 	// on down-scale, the thread will be marked as inactive
 	setLongWaitTime(t, autoScaledThread)
-	deactivateThreads()
+	deactivateThreads(mainThread.done)
 	assert.IsType(t, &inactiveThread{}, autoScaledThread.handler)
 }
 
@@ -53,7 +53,7 @@ func TestTotalThreadsMetricFollowsAutoScaling(t *testing.T) {
 
 	// scale down: back to num_threads
 	setLongWaitTime(t, autoScaledThread)
-	deactivateThreads()
+	deactivateThreads(mainThread.done)
 	assert.IsType(t, &inactiveThread{}, autoScaledThread.handler)
 	assert.Equal(t, float64(1), testutil.ToFloat64(m.totalThreads))
 }
@@ -82,7 +82,7 @@ func TestScaleAWorkerThreadUpAndDown(t *testing.T) {
 
 	// on down-scale, the thread will be marked as inactive
 	setLongWaitTime(t, autoScaledThread)
-	deactivateThreads()
+	deactivateThreads(mainThread.done)
 	assert.IsType(t, &inactiveThread{}, autoScaledThread.handler)
 }
 
@@ -103,12 +103,12 @@ func TestMaxIdleTimePreventsEarlyDeactivation(t *testing.T) {
 
 	// set wait time to 30 minutes (less than 1 hour max idle time)
 	autoScaledThread.state.SetWaitTime(time.Now().Add(-30 * time.Minute))
-	deactivateThreads()
+	deactivateThreads(mainThread.done)
 	assert.IsType(t, &regularThread{}, autoScaledThread.handler, "thread should still be active after 30min with 1h max idle time")
 
 	// set wait time to over 1 hour (exceeds max idle time)
 	autoScaledThread.state.SetWaitTime(time.Now().Add(-time.Hour - time.Minute))
-	deactivateThreads()
+	deactivateThreads(mainThread.done)
 	assert.IsType(t, &inactiveThread{}, autoScaledThread.handler, "thread should be deactivated after exceeding max idle time")
 }
 
@@ -154,4 +154,18 @@ func TestTotalThreadsMetricFollowsFailedReboot(t *testing.T) {
 			Shutdown()
 		})
 	}
+}
+
+func TestDeactivateThreadsSkipsAfterDrain(t *testing.T) {
+	t.Cleanup(Shutdown)
+
+	assert.NoError(t, Init(WithNumThreads(1), WithMaxThreads(2)))
+	autoScaledThread := phpThreads[1]
+	scaleRegularThread(mainThread.done, mainThread.state)
+	setLongWaitTime(t, autoScaledThread)
+
+	done := make(chan struct{})
+	close(done)
+	deactivateThreads(done)
+	assert.IsType(t, &regularThread{}, autoScaledThread.handler)
 }
