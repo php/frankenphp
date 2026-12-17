@@ -12,7 +12,7 @@ description: List of Prometheus-compatible metrics exposed by FrankenPHP via Cad
 
 When [Caddy metrics](https://caddyserver.com/docs/metrics) are enabled, FrankenPHP exposes the following metrics:
 
-- `frankenphp_total_threads`: The total number of PHP threads.
+- `frankenphp_total_threads`: The number of started PHP threads, including the ones added by autoscaling.
 - `frankenphp_busy_threads`: The number of PHP threads currently processing a request (running workers always consume a thread).
 - `frankenphp_queue_depth`: The number of regular queued requests.
 - `frankenphp_total_workers{worker="[worker_name]"}`: The total number of workers.
