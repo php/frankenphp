@@ -2,6 +2,7 @@ package frankenphp
 
 import (
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -115,4 +116,25 @@ func setLongWaitTime(t *testing.T, thread *phpThread) {
 	t.Helper()
 
 	thread.state.SetWaitTime(time.Now().Add(-time.Hour))
+}
+
+func TestTotalThreadsMetricFollowsFailedReboot(t *testing.T) {
+	m := NewPrometheusMetrics(prometheus.NewRegistry())
+	assert.NoError(t, Init(WithNumThreads(1), WithMaxRequests(1), WithMaxWaitTime(10*time.Second), WithMetrics(m)))
+
+	var failing atomic.Bool
+	failing.Store(true)
+	original := newCThread
+	newCThread = func(threadIndex int) bool { return !failing.Load() && original(threadIndex) }
+	t.Cleanup(func() { newCThread = original })
+	t.Cleanup(Shutdown)
+
+	thread := regularThreads.items[0]
+	assert.NotEmpty(t, serveTestRequest(t, "hello.php"))
+	thread.state.WaitFor(state.Reserved)
+	assert.Eventually(t, func() bool { return testutil.ToFloat64(m.totalThreads) == 0 }, 5*time.Second, 10*time.Millisecond)
+
+	failing.Store(false)
+	assert.NotEmpty(t, serveTestRequest(t, "hello.php"))
+	assert.Eventually(t, func() bool { return testutil.ToFloat64(m.totalThreads) == 1 }, 5*time.Second, 10*time.Millisecond)
 }
