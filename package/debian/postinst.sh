@@ -26,7 +26,7 @@ if [ "$1" = "configure" ]; then
 	fi
 
 	if [ -z "$2" ]; then
-		/usr/bin/frankenphp install-package-ca || echo 'warning: FrankenPHP local CA enrollment failed. While FrankenPHP is running, run `sudo frankenphp trust` once to install it.' >&2
+		/usr/bin/frankenphp install-package-ca || echo 'warning: FrankenPHP local CA enrollment failed. While FrankenPHP is running, run "sudo frankenphp trust" once to install it.' >&2
 	fi
 
 	# Add log directory with correct permissions
