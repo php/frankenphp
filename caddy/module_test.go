@@ -108,6 +108,86 @@ func TestCanonicalPathRedirectStaysOnSameOrigin(t *testing.T) {
 	}
 }
 
+func TestCanonicalPathRedirectOnlyForDirectories(t *testing.T) {
+	tester := caddytest.NewTester(t)
+	testPortNum, _ := strconv.Atoi(testPort)
+	defaultHost := "http://localhost:" + testPort
+	noFileServerHost := "http://localhost:" + strconv.Itoa(testPortNum+1)
+	explicitHost := "http://localhost:" + strconv.Itoa(testPortNum+2)
+	absoluteIndexHost := "http://localhost:" + strconv.Itoa(testPortNum+3)
+	globIndexHost := "http://localhost:" + strconv.Itoa(testPortNum+4)
+	initTestServer(t, tester, `
+		{
+			skip_install_trust
+			admin localhost:2999
+		}
+
+		`+defaultHost+` {
+			root ../testdata
+			php_server
+		}
+
+		`+noFileServerHost+` {
+			root ../testdata
+			php_server {
+				file_server off
+			}
+		}
+
+		`+explicitHost+` {
+			root ../testdata
+			php_server {
+				try_files {path} {path}/index.php index.php
+			}
+		}
+
+		`+absoluteIndexHost+` {
+			root ../testdata
+			php_server {
+				index /index.php
+			}
+		}
+
+		`+globIndexHost+` {
+			root ../testdata
+			php_server {
+				index inde[x].php
+			}
+		}
+		`, "caddyfile")
+
+	tester.Client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+
+	for _, host := range []string{defaultHost, noFileServerHost, explicitHost, absoluteIndexHost, globIndexHost} {
+		for path, want := range map[string]struct {
+			status int
+			body   string
+		}{
+			"/dirindex":                {http.StatusPermanentRedirect, ""},
+			"/dirindex/":               {http.StatusOK, "Hello from directory index.php"},
+			"/dirindex/index.php":      {http.StatusOK, "Hello from directory index.php"},
+			"/dirindex/index.php/info": {http.StatusOK, "Hello from directory index.php"},
+			"/index.php":               {http.StatusOK, "I am by birth a Genevese (i not set)"},
+			"/some-path":               {http.StatusOK, "I am by birth a Genevese (i not set)"},
+			"/some/nested/path":        {http.StatusOK, "I am by birth a Genevese (i not set)"},
+			"/hello.php":               {http.StatusOK, "Hello from PHP"},
+		} {
+			resp, err := tester.Client.Get(host + path)
+			require.NoError(t, err)
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			assert.Equal(t, want.status, resp.StatusCode, host+path)
+			if want.body != "" {
+				assert.Contains(t, string(body), want.body, host+path)
+			}
+		}
+	}
+}
+
 func TestRequestOptionsIsolation(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"a", "b"} {

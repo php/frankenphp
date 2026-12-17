@@ -413,6 +413,26 @@ func parseCaddyfile(h httpcaddyfile.Helper) (caddyhttp.MiddlewareHandler, error)
 // A reference relative to the last segment resolves against the requested URL, so it can't leave the origin.
 const canonicalPathLocation = "./{http.request.orig_uri.path.file_escaped}/{http.request.orig_uri.prefixed_query}"
 
+// canonicalPathRedirect redirects a request for a directory to its canonical path.
+func canonicalPathRedirect() json.RawMessage {
+	return caddyconfig.JSONModuleObject(caddyhttp.StaticResponse{
+		StatusCode: caddyhttp.WeakString(strconv.Itoa(http.StatusPermanentRedirect)),
+		Headers:    http.Header{"Location": []string{canonicalPathLocation}},
+	}, "handler", "static_response", nil)
+}
+
+// tryFilesRewrite rewrites to the file picked by the default try_files list,
+// redirecting directories to their canonical path.
+func tryFilesRewrite(indexFile string) json.RawMessage {
+	return caddyconfig.JSONModuleObject(tryFilesHandler{IndexFile: indexFile}, "handler", "frankenphp_try_files", nil)
+}
+
+func tryFilesRewriteHandler() json.RawMessage {
+	return caddyconfig.JSONModuleObject(rewrite.Rewrite{
+		URI: "{http.matchers.file.relative}{http.matchers.file.remainder}",
+	}, "handler", "rewrite", nil)
+}
+
 // parsePhpServer parses the php_server directive, which has a similar syntax
 // to the php_fastcgi directive. A line such as this:
 //
@@ -594,23 +614,23 @@ func parsePhpServer(h httpcaddyfile.Helper) ([]httpcaddyfile.ConfigValue, error)
 
 	// if the index is turned off, we skip the redirect and try_files
 	if indexFile != "off" {
-		dirRedir := false
 		dirIndex := "{http.request.uri.path}/" + indexFile
+		rewriteHandler := tryFilesRewriteHandler()
 		// if tryFiles wasn't overridden, use a reasonable default
-		if len(tryFiles) == 0 {
+		defaultTryFiles := len(tryFiles) == 0
+		if defaultTryFiles {
 			if disableFsrv {
 				tryFiles = []string{dirIndex, indexFile}
 			} else {
 				tryFiles = []string{"{http.request.uri.path}", dirIndex, indexFile}
 			}
-
-			dirRedir = true
-		} else if slices.Contains(tryFiles, dirIndex) {
-			dirRedir = true
 		}
 
-		// route to redirect to canonical path if index PHP file
-		if dirRedir {
+		// the file matched by a glob index can't be compared with its pattern
+		if defaultTryFiles && !strings.ContainsAny(indexFile, `*?[\`) {
+			rewriteHandler = tryFilesRewrite(indexFile)
+		} else if slices.Contains(tryFiles, dirIndex) {
+			// route to redirect to canonical path if index PHP file
 			redirMatcherSet := caddy.ModuleMap{
 				"file": h.JSON(fileserver.MatchFile{
 					TryFiles: []string{dirIndex},
@@ -624,16 +644,10 @@ func parsePhpServer(h httpcaddyfile.Helper) ([]httpcaddyfile.ConfigValue, error)
 					},
 				}),
 			}
-			redirHandler := caddyhttp.StaticResponse{
-				StatusCode: caddyhttp.WeakString(strconv.Itoa(http.StatusPermanentRedirect)),
-				Headers:    http.Header{"Location": []string{canonicalPathLocation}},
-			}
-			redirRoute := caddyhttp.Route{
+			routes = append(routes, caddyhttp.Route{
 				MatcherSetsRaw: []caddy.ModuleMap{redirMatcherSet},
-				HandlersRaw:    []json.RawMessage{caddyconfig.JSONModuleObject(redirHandler, "handler", "static_response", nil)},
-			}
-
-			routes = append(routes, redirRoute)
+				HandlersRaw:    []json.RawMessage{canonicalPathRedirect()},
+			})
 		}
 
 		// route to rewrite to PHP index file
@@ -644,12 +658,9 @@ func parsePhpServer(h httpcaddyfile.Helper) ([]httpcaddyfile.ConfigValue, error)
 				Root:      phpsrv.Root,
 			}),
 		}
-		rewriteHandler := rewrite.Rewrite{
-			URI: "{http.matchers.file.relative}{http.matchers.file.remainder}",
-		}
 		rewriteRoute := caddyhttp.Route{
 			MatcherSetsRaw: []caddy.ModuleMap{rewriteMatcherSet},
-			HandlersRaw:    []json.RawMessage{caddyconfig.JSONModuleObject(rewriteHandler, "handler", "rewrite", nil)},
+			HandlersRaw:    []json.RawMessage{rewriteHandler},
 		}
 
 		routes = append(routes, rewriteRoute)
