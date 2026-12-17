@@ -1,6 +1,6 @@
 ---
 title: FrankenPHP performance tuning guide
-description: Tune FrankenPHP for higher throughput and lower latency: thread count, worker mode, glibc vs musl, Go runtime, OPcache, and Caddyfile options.
+description: Tune FrankenPHP for higher throughput and lower latency: thread count, worker mode, glibc vs musl, Go runtime, OPcache, JIT, and Caddyfile options.
 ---
 
 # Performance
@@ -179,6 +179,30 @@ In particular:
 
 For more details, read [the Symfony performance tuning documentation](https://symfony.com/doc/current/performance.html)
 (most tips are useful even if you don't use Symfony).
+
+### JIT
+
+PHP ships with its [JIT compiler](https://www.php.net/manual/opcache.configuration.php#ini.opcache.jit) disabled.
+Enabling the tracing JIT speeds up most applications, especially in worker mode:
+
+```caddyfile
+{
+	frankenphp {
+		php_ini {
+			opcache.jit tracing
+		}
+	}
+}
+```
+
+Measured on Linux with PHP 8.6, in CPU time per request:
+
+| Application | Classic mode | Worker mode          |
+| ----------- | ------------ | -------------------- |
+| Symfony     | -5%          | -10% to -15%         |
+| Laravel     | -6%          | -7% to -13% (Octane) |
+
+If you hit crashes with the tracing JIT, try `opcache.jit function`, which compiles whole functions and is less aggressive.
 
 ## Use canonical HTTP header names
 
