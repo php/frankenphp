@@ -31,7 +31,7 @@ COPY --link package/content/index.php /app/public/index.php
 RUN ln /etc/caddy/Caddyfile /etc/frankenphp/Caddyfile && \
 	curl -sSLf \
 		-o /usr/local/bin/install-php-extensions \
-		https://github.com/mlocati/docker-php-extension-installer/releases/latest/download/install-php-extensions && \
+		https://github.com/mlocati/install-php-extensions/releases/latest/download/install-php-extensions && \
 	chmod +x /usr/local/bin/install-php-extensions
 
 CMD ["--config", "/etc/frankenphp/Caddyfile", "--adapter", "caddyfile"]
