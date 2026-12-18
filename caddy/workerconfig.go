@@ -1,7 +1,9 @@
 package caddy
 
 import (
+	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"github.com/caddyserver/caddy/v2"
@@ -171,7 +173,9 @@ func (wc *workerConfig) toWorkerOptions() ([]frankenphp.WorkerOption, error) {
 
 	// copy the caddy match logic and create a unique matcher function for this worker
 	// inject the matcher into frankenphp
-	if len(wc.MatchPath) > 0 {
+	if slices.Contains(wc.MatchPath, "*") {
+		opts = append(opts, frankenphp.WithWorkerMatcher(func(*http.Request) bool { return true }))
+	} else if len(wc.MatchPath) > 0 {
 		matchFunc := caddyhttp.MatchPath(append([]string(nil), wc.MatchPath...))
 		if err := matchFunc.Provision(caddy.Context{}); err != nil {
 			return nil, err

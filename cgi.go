@@ -57,10 +57,13 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 		}
 	}
 
-	reqHost, reqPort, _ := net.SplitHostPort(request.Host)
+	var reqHost, reqPort string
+	// Avoid allocating a net.AddrError for hosts without a port.
+	if strings.Contains(request.Host, ":") {
+		reqHost, reqPort, _ = net.SplitHostPort(request.Host)
+	}
 
 	if reqHost == "" {
-		// whatever, just assume there was no port
 		reqHost = request.Host
 	}
 
@@ -81,7 +84,7 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 
 	// IP of the interface that accepted the connection, absent for Unix sockets
 	var serverAddr string
-	switch addr := request.Context().Value(http.LocalAddrContextKey).(type) {
+	switch addr := fc.ctx.Value(http.LocalAddrContextKey).(type) {
 	case *net.TCPAddr:
 		serverAddr = addr.IP.String()
 	case *net.UDPAddr:
@@ -90,11 +93,12 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 
 	contentLength := request.Header.Get("Content-Length")
 
-	phpSelf := fc.scriptName + fc.pathInfo
+	phpSelf := fc.scriptName
 
 	// PATH_TRANSLATED is only defined if PATH_INFO is, see http://www.oreilly.com/openbook/cgi/ch02_04.html
 	var pathTranslated string
 	if fc.pathInfo != "" {
+		phpSelf += fc.pathInfo
 		pathTranslated = sanitizedPathJoin(fc.documentRoot, fc.pathInfo)
 	}
 
@@ -541,8 +545,8 @@ func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) 
 	info.query_string = thread.pinCString(request.URL.RawQuery)
 	info.content_length = C.zend_long(request.ContentLength)
 
-	if contentType := request.Header.Get("Content-Type"); contentType != "" {
-		info.content_type = thread.pinCString(contentType)
+	if contentType := request.Header["Content-Type"]; len(contentType) > 0 && contentType[0] != "" {
+		info.content_type = thread.pinCString(contentType[0])
 	}
 
 	// without the query string, which Phar::webPhar() would read as part of the entry; validate() rejects "?" in the path
@@ -550,12 +554,11 @@ func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) 
 
 	info.proto_num = C.int(request.ProtoMajor*1000 + request.ProtoMinor)
 
-	authorizationHeader := request.Header.Get("Authorization")
-	if authorizationHeader == "" {
-		return nil
+	if authorizationHeader := request.Header["Authorization"]; len(authorizationHeader) > 0 && authorizationHeader[0] != "" {
+		return thread.pinCString(authorizationHeader[0])
 	}
 
-	return thread.pinCString(authorizationHeader)
+	return nil
 }
 
 // SanitizedPathJoin performs filepath.Join(root, reqPath) that
@@ -599,10 +602,6 @@ func sanitizedPathJoin(root, reqPath string) string {
 // A malformed value such as "[" must not panic, as that would unwind out of
 // the go_register_server_variables cgo callback and crash the whole process.
 func splitRemoteAddr(remoteAddr string) (ip, port string) {
-	if host, p, err := net.SplitHostPort(remoteAddr); err == nil {
-		return host, p
-	}
-
 	// CutLast yields (remoteAddr, "") when there is no colon, i.e. no port.
 	ip, port, _ = strings.CutLast(remoteAddr, ":")
 

@@ -632,7 +632,7 @@ func go_apache_request_headers(threadIndex C.uintptr_t) (*C.go_string, C.size_t)
 	return sd, C.size_t(len(headers) / 2)
 }
 
-func addHeader(fc *frankenPHPContext, h *C.sapi_header_struct) {
+func addHeader(fc *frankenPHPContext, hdr http.Header, h *C.sapi_header_struct) {
 	key, val := splitRawHeader(h.header, int(h.header_len))
 	if key == "" {
 		if fc.logger.Enabled(fc.ctx, slog.LevelDebug) {
@@ -641,7 +641,7 @@ func addHeader(fc *frankenPHPContext, h *C.sapi_header_struct) {
 
 		return
 	}
-	fc.responseWriter.Header().Add(key, val)
+	hdr.Add(key, val)
 }
 
 // split the raw header coming from C with minimal allocations
@@ -686,11 +686,12 @@ func go_write_headers(threadIndex C.uintptr_t, status C.int, headers *C.zend_lli
 		return C.bool(true)
 	}
 
+	hdr := fc.responseWriter.Header()
 	current := headers.head
 	for current != nil {
 		h := (*C.sapi_header_struct)(unsafe.Pointer(&(current.data)))
 
-		addHeader(fc, h)
+		addHeader(fc, hdr, h)
 		current = current.next
 	}
 
@@ -741,10 +742,7 @@ func go_sapi_flush(threadIndex C.uintptr_t) bool {
 		return true
 	}
 
-	if fc.responseController == nil {
-		fc.responseController = http.NewResponseController(fc.responseWriter)
-	}
-	err := fc.responseController.Flush()
+	err := http.NewResponseController(fc.responseWriter).Flush()
 	if err == nil {
 		return false
 	}
@@ -771,10 +769,7 @@ func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (r
 
 	var rc *http.ResponseController
 	if fc.requestBodyTimeout > 0 {
-		if fc.responseController == nil {
-			fc.responseController = http.NewResponseController(fc.responseWriter)
-		}
-		rc = fc.responseController
+		rc = http.NewResponseController(fc.responseWriter)
 	}
 
 	p := unsafe.Slice((*byte)(unsafe.Pointer(cBuf)), countBytes)
@@ -833,13 +828,15 @@ func go_read_cookies(threadIndex C.uintptr_t) *C.char {
 		return nil
 	}
 
-	cookie := strings.Join(request.Header.Values("Cookie"), "; ")
+	cookie := strings.Join(request.Header["Cookie"], "; ")
 	if cookie == "" {
 		return nil
 	}
 
 	// remove potential null bytes
-	cookie = strings.ReplaceAll(cookie, "\x00", "")
+	if strings.IndexByte(cookie, 0) >= 0 {
+		cookie = strings.ReplaceAll(cookie, "\x00", "")
+	}
 
 	// freed in frankenphp_free_request_context()
 	return C.CString(cookie)

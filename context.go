@@ -53,10 +53,9 @@ type frankenPHPContext struct {
 	// following a normal fastcgi_finish_request(), not just a real abort.
 	clientHadClosed bool
 
-	responseWriter     http.ResponseWriter
-	responseController *http.ResponseController
-	handlerParameters  any
-	handlerReturn      any
+	responseWriter    http.ResponseWriter
+	handlerParameters any
+	handlerReturn     any
 
 	done      chan any
 	startedAt time.Time
@@ -268,12 +267,8 @@ func (fc *frankenPHPContext) clientHasClosed() bool {
 		return false // not in HTTP context
 	}
 
-	select {
-	case <-fc.ctx.Done():
-		return true
-	default:
-		return false
-	}
+	// Checking Err avoids allocating the context's Done channel.
+	return fc.ctx.Err() != nil
 }
 
 // reject sends a response with the given status code and error
