@@ -53,10 +53,9 @@ type frankenPHPContext struct {
 	// following a normal fastcgi_finish_request(), not just a real abort.
 	clientHadClosed bool
 
-	responseWriter     http.ResponseWriter
-	responseController *http.ResponseController
-	handlerParameters  any
-	handlerReturn      any
+	responseWriter    http.ResponseWriter
+	handlerParameters any
+	handlerReturn     any
 
 	done      chan any
 	startedAt time.Time

@@ -742,10 +742,7 @@ func go_sapi_flush(threadIndex C.uintptr_t) bool {
 		return true
 	}
 
-	if fc.responseController == nil {
-		fc.responseController = http.NewResponseController(fc.responseWriter)
-	}
-	err := fc.responseController.Flush()
+	err := http.NewResponseController(fc.responseWriter).Flush()
 	if err == nil {
 		return false
 	}
@@ -772,10 +769,7 @@ func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (r
 
 	var rc *http.ResponseController
 	if fc.requestBodyTimeout > 0 {
-		if fc.responseController == nil {
-			fc.responseController = http.NewResponseController(fc.responseWriter)
-		}
-		rc = fc.responseController
+		rc = http.NewResponseController(fc.responseWriter)
 	}
 
 	p := unsafe.Slice((*byte)(unsafe.Pointer(cBuf)), countBytes)
