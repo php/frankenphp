@@ -446,7 +446,9 @@ func TestRequestBodyDelivery(t *testing.T) {
 
 						resp, err := client.Do(req)
 						require.NoError(t, err)
-						defer func() { require.NoError(t, resp.Body.Close()) }()
+						defer func() {
+							require.NoError(t, resp.Body.Close())
+						}()
 
 						got, err := io.ReadAll(resp.Body)
 						require.NoError(t, err)
