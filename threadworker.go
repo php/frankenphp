@@ -218,8 +218,8 @@ func (handler *workerThread) waitForWorkerRequest() (bool, any) {
 		handler.state.Set(state.Ready)
 	}
 
-	handler.state.MarkAsWaiting(true)
-
+	// Fast path: if a request or drain signal is already ready, skip
+	// MarkAsWaiting (time.Now() + two atomic stores).
 	var fc *frankenPHPContext
 	select {
 	case <-handler.thread.drainChan:
@@ -230,6 +230,19 @@ func (handler *workerThread) waitForWorkerRequest() (bool, any) {
 		return false, nil
 	case fc = <-handler.thread.requestChan:
 	case fc = <-handler.worker.requestChan:
+	default:
+		handler.state.MarkAsWaiting(true)
+		select {
+		case <-handler.thread.drainChan:
+			if globalLogger.Enabled(globalCtx, slog.LevelDebug) {
+				globalLogger.LogAttrs(globalCtx, slog.LevelDebug, "shutting down", slog.String("worker", handler.worker.name), slog.Int("thread", handler.thread.threadIndex))
+			}
+
+			return false, nil
+		case fc = <-handler.thread.requestChan:
+		case fc = <-handler.worker.requestChan:
+		}
+		handler.state.MarkAsWaiting(false)
 	}
 
 	fc.retain()
@@ -237,7 +250,6 @@ func (handler *workerThread) waitForWorkerRequest() (bool, any) {
 	handler.thread.contextMu.Lock()
 	handler.workerFrankenPHPContext = fc
 	handler.thread.contextMu.Unlock()
-	handler.state.MarkAsWaiting(false)
 
 	if fc.logger.Enabled(fc.ctx, slog.LevelDebug) {
 		if handler.workerFrankenPHPContext.request == nil {
