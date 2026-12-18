@@ -857,8 +857,17 @@ func go_sapi_flush(threadIndex C.uintptr_t) bool {
 	return false
 }
 
+var (
+	trackReadPostCalls atomic.Bool
+	readPostCallCount  atomic.Int64
+)
+
 //export go_read_post
 func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (readBytes C.size_t, readError C.frankenphp_read_post_error) {
+	if trackReadPostCalls.Load() {
+		readPostCallCount.Add(1)
+	}
+
 	fc := phpThreads[threadIndex].handler.frankenPHPContext()
 
 	// net/http forbids reading the body after the handler returns; body wrappers may touch the dead stream
@@ -873,6 +882,9 @@ func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (r
 
 	p := unsafe.Slice((*byte)(unsafe.Pointer(cBuf)), countBytes)
 	var err error
+	if fc.request.Body == nil {
+		err = io.EOF
+	}
 	for readBytes < countBytes && err == nil {
 		if rd != nil {
 			// reset before each read: bound a stall, not a steady upload

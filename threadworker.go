@@ -267,7 +267,7 @@ func (handler *workerThread) waitForWorkerRequest() (bool, any) {
 // go_frankenphp_worker_handle_request_start is called at the start of every php request served.
 //
 //export go_frankenphp_worker_handle_request_start
-func go_frankenphp_worker_handle_request_start(threadIndex C.uintptr_t, parameters *C.zval, info *C.sapi_request_info) (C.bool, *C.char, C.bool) {
+func go_frankenphp_worker_handle_request_start(threadIndex C.uintptr_t, parameters *C.zval, info *C.sapi_request_info) (C.bool, *C.char, C.bool, C.bool) {
 	thread := phpThreads[threadIndex]
 	handler := thread.handler.(*workerThread)
 	hasRequest, p := handler.waitForWorkerRequest()
@@ -278,11 +278,11 @@ func go_frankenphp_worker_handle_request_start(threadIndex C.uintptr_t, paramete
 	}
 
 	if !hasRequest {
-		return false, nil, false
+		return false, nil, false, true
 	}
 
-	authHeader := updateRequestInfo(thread, info)
-	return true, authHeader, true
+	authHeader, noBody := updateRequestInfo(thread, info)
+	return true, authHeader, true, noBody
 }
 
 // go_frankenphp_finish_worker_request is called at the end of every php request served.
