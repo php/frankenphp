@@ -2,7 +2,9 @@ package frankenphp
 
 import (
 	"errors"
+	"maps"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -92,6 +94,13 @@ func (n nullMetrics) DequeuedWorkerRequest(string) {}
 func (n nullMetrics) QueuedRequest()   {}
 func (n nullMetrics) DequeuedRequest() {}
 
+type workerMetricHandles struct {
+	busyWorkers        atomic.Pointer[prometheus.Gauge]
+	workerRequestTime  atomic.Pointer[prometheus.Counter]
+	workerRequestCount atomic.Pointer[prometheus.Counter]
+	workerQueueDepth   atomic.Pointer[prometheus.Gauge]
+}
+
 type PrometheusMetrics struct {
 	registry           prometheus.Registerer
 	totalThreads       prometheus.Gauge
@@ -106,7 +115,74 @@ type PrometheusMetrics struct {
 	workerQueueDepth   *prometheus.GaugeVec
 	queueDepth         prometheus.Gauge
 	opcacheRestarts    *prometheus.CounterVec
+	workerHandles      atomic.Pointer[map[string]*workerMetricHandles]
 	mu                 sync.RWMutex
+}
+
+func (m *PrometheusMetrics) getWorkerHandles(name string) *workerMetricHandles {
+	if snap := m.workerHandles.Load(); snap != nil {
+		if h, ok := (*snap)[name]; ok {
+			return h
+		}
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.busyWorkers == nil {
+		return nil
+	}
+
+	snap := m.workerHandles.Load()
+	if snap != nil {
+		if h, ok := (*snap)[name]; ok {
+			return h
+		}
+	}
+
+	h := &workerMetricHandles{}
+	nextLen := 1
+	if snap != nil {
+		nextLen = len(*snap) + 1
+	}
+	next := make(map[string]*workerMetricHandles, nextLen)
+	if snap != nil {
+		maps.Copy(next, *snap)
+	}
+	next[name] = h
+	m.workerHandles.Store(&next)
+
+	return h
+}
+
+func (m *PrometheusMetrics) cachedGauge(slot *atomic.Pointer[prometheus.Gauge], vec **prometheus.GaugeVec, name string) prometheus.Gauge {
+	if p := slot.Load(); p != nil {
+		return *p
+	}
+	m.mu.RLock()
+	v := *vec
+	m.mu.RUnlock()
+	if v == nil {
+		return nil
+	}
+	g := v.WithLabelValues(name)
+	slot.Store(&g)
+	return g
+}
+
+func (m *PrometheusMetrics) cachedCounter(slot *atomic.Pointer[prometheus.Counter], vec **prometheus.CounterVec, name string) prometheus.Counter {
+	if p := slot.Load(); p != nil {
+		return *p
+	}
+	m.mu.RLock()
+	v := *vec
+	m.mu.RUnlock()
+	if v == nil {
+		return nil
+	}
+	c := v.WithLabelValues(name)
+	slot.Store(&c)
+	return c
 }
 
 // mustRegister registers c, tolerating a collector that is already registered.
@@ -264,73 +340,65 @@ func (m *PrometheusMetrics) TotalThreads(num int) {
 }
 
 func (m *PrometheusMetrics) StartRequest() {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
 	m.busyThreads.Inc()
 }
 
 func (m *PrometheusMetrics) StopRequest() {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
 	m.busyThreads.Dec()
 }
 
 func (m *PrometheusMetrics) StopWorkerRequest(name string, duration time.Duration) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	if m.workerRequestTime == nil {
+	h := m.getWorkerHandles(name)
+	if h == nil {
 		return
 	}
 
-	m.workerRequestCount.WithLabelValues(name).Inc()
-	m.busyWorkers.WithLabelValues(name).Dec()
-	m.workerRequestTime.WithLabelValues(name).Add(duration.Seconds())
+	if c := m.cachedCounter(&h.workerRequestCount, &m.workerRequestCount, name); c != nil {
+		c.Inc()
+	}
+	if g := m.cachedGauge(&h.busyWorkers, &m.busyWorkers, name); g != nil {
+		g.Dec()
+	}
+	if c := m.cachedCounter(&h.workerRequestTime, &m.workerRequestTime, name); c != nil {
+		c.Add(duration.Seconds())
+	}
 }
 
 func (m *PrometheusMetrics) StartWorkerRequest(name string) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	if m.busyWorkers == nil {
+	h := m.getWorkerHandles(name)
+	if h == nil {
 		return
 	}
-	m.busyWorkers.WithLabelValues(name).Inc()
+	if g := m.cachedGauge(&h.busyWorkers, &m.busyWorkers, name); g != nil {
+		g.Inc()
+	}
 }
 
 func (m *PrometheusMetrics) QueuedWorkerRequest(name string) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	if m.workerQueueDepth == nil {
+	h := m.getWorkerHandles(name)
+	if h == nil {
 		return
 	}
-	m.workerQueueDepth.WithLabelValues(name).Inc()
+	if g := m.cachedGauge(&h.workerQueueDepth, &m.workerQueueDepth, name); g != nil {
+		g.Inc()
+	}
 }
 
 func (m *PrometheusMetrics) DequeuedWorkerRequest(name string) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	if m.workerQueueDepth == nil {
+	h := m.getWorkerHandles(name)
+	if h == nil {
 		return
 	}
-	m.workerQueueDepth.WithLabelValues(name).Dec()
+	if g := m.cachedGauge(&h.workerQueueDepth, &m.workerQueueDepth, name); g != nil {
+		g.Dec()
+	}
 }
 
 func (m *PrometheusMetrics) QueuedRequest() {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
 	m.queueDepth.Inc()
 }
 
 func (m *PrometheusMetrics) DequeuedRequest() {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
 	m.queueDepth.Dec()
 }
 
@@ -386,6 +454,8 @@ func (m *PrometheusMetrics) Shutdown() {
 	if m.workerQueueDepth != nil {
 		m.registry.Unregister(m.workerQueueDepth)
 	}
+
+	m.workerHandles.Store(nil)
 }
 
 func NewPrometheusMetrics(registry prometheus.Registerer) *PrometheusMetrics {
