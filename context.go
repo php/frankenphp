@@ -127,10 +127,25 @@ func NewRequestWithContext(r *http.Request, opts ...RequestOption) (*http.Reques
 }
 
 func newContextFromRequest(request *http.Request, responseWriter http.ResponseWriter, s *Server, opts ...RequestOption) (*frankenPHPContext, error) {
-	return newContextFromRequestWithURL(request, responseWriter, s, nil, opts...)
+	return newContextFromRequestWithURL(request, responseWriter, s, nil, "", opts...)
 }
 
-func newContextFromRequestWithURL(request *http.Request, responseWriter http.ResponseWriter, s *Server, originalURL *url.URL, opts ...RequestOption) (*frankenPHPContext, error) {
+// fastRequestURI returns u.RequestURI() without allocating when rawRequestURI
+// already holds the exact escaped-path + "?" + raw-query wire form.
+func fastRequestURI(u *url.URL, rawRequestURI string) string {
+	if rawRequestURI != "" && u.Opaque == "" && u.RawQuery != "" &&
+		len(rawRequestURI) == len(u.Path)+1+len(u.RawQuery) &&
+		rawRequestURI[len(u.Path)] == '?' &&
+		rawRequestURI[:len(u.Path)] == u.Path &&
+		rawRequestURI[len(u.Path)+1:] == u.RawQuery &&
+		u.EscapedPath() == u.Path {
+		return rawRequestURI
+	}
+
+	return u.RequestURI()
+}
+
+func newContextFromRequestWithURL(request *http.Request, responseWriter http.ResponseWriter, s *Server, originalURL *url.URL, originalRequestURI string, opts ...RequestOption) (*frankenPHPContext, error) {
 	fc := acquireContext()
 	fc.ctx = request.Context()
 	fc.startedAt = time.Now()
@@ -142,7 +157,7 @@ func newContextFromRequestWithURL(request *http.Request, responseWriter http.Res
 	fc.responseWriter = responseWriter
 	if originalURL != nil {
 		fc.originalURL = originalURL
-		fc.requestURI = originalURL.RequestURI()
+		fc.requestURI = fastRequestURI(originalURL, originalRequestURI)
 	}
 
 	for _, o := range opts {
@@ -173,7 +188,7 @@ func newContextFromRequestWithURL(request *http.Request, responseWriter http.Res
 	// when using Caddy's http module, the original unchanged uri will be used here
 	// request.URL is often already rewritten to match a PHP script path
 	if fc.requestURI == "" {
-		fc.requestURI = fc.request.URL.RequestURI()
+		fc.requestURI = fastRequestURI(fc.request.URL, fc.request.RequestURI)
 	}
 
 	if fc.documentRoot == "" {

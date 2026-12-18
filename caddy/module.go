@@ -239,7 +239,7 @@ func (f *FrankenPHPModule) ServeHTTP(w http.ResponseWriter, r *http.Request, _ c
 
 	var err error
 	if f.resolvedDocumentRoot != "" && len(f.requestEnv) == 0 {
-		err = f.server.ServeHTTPWithOriginalURL(w, r, origReq.URL, f.requestOptions...)
+		err = f.server.ServeHTTPWithOriginalURL(w, r, origReq.URL, origReq.RequestURI, f.requestOptions...)
 	} else {
 		repl := ctx.Value(caddy.ReplacerCtxKey).(*caddy.Replacer)
 
@@ -286,7 +286,7 @@ func (f *FrankenPHPModule) ServeHTTP(w http.ResponseWriter, r *http.Request, _ c
 			opts = append(opts, frankenphp.WithRequestPreparedEnv(env))
 		}
 
-		err = f.server.ServeHTTPWithOriginalURL(w, r, origReq.URL, opts...)
+		err = f.server.ServeHTTPWithOriginalURL(w, r, origReq.URL, origReq.RequestURI, opts...)
 	}
 
 	if _, rejected := errors.AsType[frankenphp.ErrRejected](err); err != nil && !rejected {

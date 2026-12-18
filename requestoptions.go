@@ -181,7 +181,7 @@ func ensurePreparedEnv(env PreparedEnv) PreparedEnv {
 
 func WithOriginalRequest(r *http.Request) RequestOption {
 	originalURL := r.URL
-	originalURI := originalURL.RequestURI()
+	originalURI := fastRequestURI(originalURL, r.RequestURI)
 	return func(o *frankenPHPContext) error {
 		o.originalURL = originalURL
 		o.requestURI = originalURI

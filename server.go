@@ -152,12 +152,13 @@ func (s *Server) addWorker(w *worker) error {
 // The request will be scoped to the server instance that was registered via WithServer().
 // Otherwise, it is equivalent to calling ServeHTTP.
 func (s *Server) ServeHTTP(responseWriter http.ResponseWriter, request *http.Request, opts ...RequestOption) error {
-	return s.ServeHTTPWithOriginalURL(responseWriter, request, nil, opts...)
+	return s.ServeHTTPWithOriginalURL(responseWriter, request, nil, "", opts...)
 }
 
-// ServeHTTPWithOriginalURL is like ServeHTTP, but passes the pre-rewrite URL directly
-// without allocating a RequestOption closure or copying the original http.Request.
-func (s *Server) ServeHTTPWithOriginalURL(responseWriter http.ResponseWriter, request *http.Request, originalURL *url.URL, opts ...RequestOption) error {
+// ServeHTTPWithOriginalURL is like ServeHTTP, but passes the pre-rewrite URL
+// and wire RequestURI directly without allocating a RequestOption closure or
+// copying the original http.Request.
+func (s *Server) ServeHTTPWithOriginalURL(responseWriter http.ResponseWriter, request *http.Request, originalURL *url.URL, originalRequestURI string, opts ...RequestOption) error {
 	if !s.isRegistered.Load() {
 		return ErrNotRunning
 	}
@@ -167,7 +168,7 @@ func (s *Server) ServeHTTPWithOriginalURL(responseWriter http.ResponseWriter, re
 		h["Server"] = serverHeader
 	}
 
-	fc, err := newContextFromRequestWithURL(request, responseWriter, s, originalURL, opts...)
+	fc, err := newContextFromRequestWithURL(request, responseWriter, s, originalURL, originalRequestURI, opts...)
 	if err != nil {
 		return err
 	}
