@@ -554,12 +554,11 @@ func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) 
 
 	info.proto_num = C.int(request.ProtoMajor*1000 + request.ProtoMinor)
 
-	authorizationHeader := request.Header["Authorization"]
-	if len(authorizationHeader) == 0 || authorizationHeader[0] == "" {
-		return nil
+	if authorizationHeader := request.Header["Authorization"]; len(authorizationHeader) > 0 && authorizationHeader[0] != "" {
+		return thread.pinCString(authorizationHeader[0])
 	}
 
-	return thread.pinCString(authorizationHeader[0])
+	return nil
 }
 
 // SanitizedPathJoin performs filepath.Join(root, reqPath) that
