@@ -284,7 +284,7 @@ func (worker *worker) detachThread(thread *phpThread) {
 }
 
 func (worker *worker) threadsSnapshot() []*phpThread {
-	return worker.threads.threads()
+	return worker.threads.snapshot()
 }
 
 func (worker *worker) countThreads() int {
@@ -307,7 +307,7 @@ func (worker *worker) handleRequest(fc *frankenPHPContext) error {
 
 	if worker.queuedRequests.Load() == 0 {
 		// dispatch requests to all worker threads in order
-		for _, thread := range worker.threads.threads() {
+		for _, thread := range worker.threads.snapshot() {
 			select {
 			case thread.requestChan <- fc:
 				<-fc.done

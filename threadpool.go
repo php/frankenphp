@@ -10,9 +10,9 @@ import (
 // Writers synchronize on mu and publish an immutable cloned snapshot so request
 // dispatch reads the slice lock-free without nil checks.
 type threadPool struct {
-	mu       sync.Mutex
-	items    []*phpThread
-	snapshot atomic.Pointer[[]*phpThread]
+	mu    sync.Mutex
+	items []*phpThread
+	snap  atomic.Pointer[[]*phpThread]
 }
 
 func newThreadPool(capacity int) *threadPool {
@@ -27,7 +27,7 @@ func (p *threadPool) publishLocked() {
 	if snap == nil {
 		snap = []*phpThread{}
 	}
-	p.snapshot.Store(&snap)
+	p.snap.Store(&snap)
 }
 
 func (p *threadPool) reset(capacity int) {
@@ -66,10 +66,11 @@ func (p *threadPool) detach(thread *phpThread) {
 	p.mu.Unlock()
 }
 
-func (p *threadPool) threads() []*phpThread {
-	return *p.snapshot.Load()
+// return a snapshot for safe iteration, the actual threads might change anytime
+func (p *threadPool) snapshot() []*phpThread {
+	return *p.snap.Load()
 }
 
 func (p *threadPool) count() int {
-	return len(*p.snapshot.Load())
+	return len(*p.snap.Load())
 }

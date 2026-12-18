@@ -33,14 +33,14 @@ func convertToRegularThread(thread *phpThread) {
 		thread: thread,
 		state:  thread.state,
 	})
-	attachRegularThread(thread)
+	regularThreads.attach(thread)
 }
 
 // beforeScriptExecution returns the name of the script or an empty string on shutdown
 func (handler *regularThread) beforeScriptExecution() string {
 	switch handler.state.Get() {
 	case state.TransitionRequested:
-		detachRegularThread(handler.thread)
+		regularThreads.detach(handler.thread)
 		return handler.thread.transitionToNewHandler()
 
 	case state.TransitionComplete:
@@ -58,7 +58,7 @@ func (handler *regularThread) beforeScriptExecution() string {
 		return handler.waitForRequest()
 
 	case state.ShuttingDown:
-		detachRegularThread(handler.thread)
+		regularThreads.detach(handler.thread)
 		// signal to stop
 		return ""
 	}
@@ -130,7 +130,7 @@ func handleRequestWithRegularPHPThreads(fc *frankenPHPContext) error {
 	runtime.Gosched()
 
 	if queuedRegularThreads.Load() == 0 {
-		for _, thread := range regularThreads.threads() {
+		for _, thread := range regularThreads.snapshot() {
 			select {
 			case thread.requestChan <- fc:
 				<-fc.done
@@ -176,16 +176,4 @@ func handleRequestWithRegularPHPThreads(fc *frankenPHPContext) error {
 			return ErrMaxWaitTimeExceeded
 		}
 	}
-}
-
-func attachRegularThread(thread *phpThread) {
-	regularThreads.attach(thread)
-}
-
-func regularThreadsSnapshot() []*phpThread {
-	return regularThreads.threads()
-}
-
-func detachRegularThread(thread *phpThread) {
-	regularThreads.detach(thread)
 }

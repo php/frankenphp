@@ -144,8 +144,8 @@ func (thread *phpThread) releaseAfterFailedReboot(handler threadHandler) {
 	mt := mainThread
 	switch handler := handler.(type) {
 	case *regularThread:
-		detachRegularThread(thread)
-		go restoreThread(mt, numRegularThreads, regularThreadsSnapshot, addRegularThread)
+		regularThreads.detach(thread)
+		go restoreThread(mt, numRegularThreads, regularThreads.snapshot, addRegularThread)
 	case *workerThread:
 		w := handler.worker
 		if w.onThreadShutdown != nil {
