@@ -446,10 +446,7 @@ func Init(options ...Option) error {
 	}
 
 	numRegularThreads = opt.numThreads - workerThreadCount
-	regularThreadMu.Lock()
-	regularThreads = make([]*phpThread, 0, numRegularThreads)
-	publishRegularThreadsLocked()
-	regularThreadMu.Unlock()
+	regularThreads.reset(numRegularThreads)
 	for range numRegularThreads {
 		convertToRegularThread(getInactivePHPThread())
 	}

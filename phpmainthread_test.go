@@ -54,12 +54,12 @@ func TestTransitionRegularThreadToWorkerThread(t *testing.T) {
 	worker := getDummyWorker(t, "transition-worker-1.php")
 	convertToWorkerThread(phpThreads[0], worker)
 	assert.IsType(t, &workerThread{}, phpThreads[0].handler)
-	assert.Len(t, worker.threads, 1)
+	assert.Len(t, worker.threads.threads(), 1)
 
 	// transition back to inactive thread
 	convertToInactiveThread(phpThreads[0])
 	assert.IsType(t, &inactiveThread{}, phpThreads[0].handler)
-	assert.Len(t, worker.threads, 0)
+	assert.Len(t, worker.threads.threads(), 0)
 
 	drainPHPThreads()
 	assert.Nil(t, phpThreads)
@@ -77,15 +77,15 @@ func TestTransitionAThreadBetween2DifferentWorkers(t *testing.T) {
 	convertToWorkerThread(phpThreads[0], firstWorker)
 	firstHandler := phpThreads[0].handler.(*workerThread)
 	assert.Same(t, firstWorker, firstHandler.worker)
-	assert.Len(t, firstWorker.threads, 1)
-	assert.Len(t, secondWorker.threads, 0)
+	assert.Len(t, firstWorker.threads.threads(), 1)
+	assert.Len(t, secondWorker.threads.threads(), 0)
 
 	// convert to second worker thread
 	convertToWorkerThread(phpThreads[0], secondWorker)
 	secondHandler := phpThreads[0].handler.(*workerThread)
 	assert.Same(t, secondWorker, secondHandler.worker)
-	assert.Len(t, firstWorker.threads, 0)
-	assert.Len(t, secondWorker.threads, 1)
+	assert.Len(t, firstWorker.threads.threads(), 0)
+	assert.Len(t, secondWorker.threads.threads(), 1)
 
 	drainPHPThreads()
 	assert.Nil(t, phpThreads)
@@ -499,8 +499,8 @@ func TestRebootThreadCreationFailure(t *testing.T) {
 		path   string
 		thread func() *phpThread
 	}{
-		{"regular", []Option{WithNumThreads(1)}, "hello.php", func() *phpThread { return regularThreads[0] }},
-		{"worker", []Option{WithNumThreads(2), WithWorkers("worker", workerPath, 1)}, "worker-with-counter.php", func() *phpThread { return workers[0].threads[0] }},
+		{"regular", []Option{WithNumThreads(1)}, "hello.php", func() *phpThread { return regularThreads.threads()[0] }},
+		{"worker", []Option{WithNumThreads(2), WithWorkers("worker", workerPath, 1)}, "worker-with-counter.php", func() *phpThread { return workers[0].threads.threads()[0] }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.NoError(t, Init(append(tc.opts, WithMaxRequests(1), WithMaxWaitTime(10*time.Second))...))
@@ -516,9 +516,9 @@ func TestRebootThreadCreationFailure(t *testing.T) {
 			assert.NotEmpty(t, serveTestRequest(t, tc.path))
 
 			thread.state.WaitFor(state.Reserved)
-			assert.NotContains(t, regularThreads, thread)
+			assert.NotContains(t, regularThreads.threads(), thread)
 			for _, w := range workers {
-				assert.NotContains(t, w.threads, thread)
+				assert.NotContains(t, w.threads.threads(), thread)
 			}
 
 			failing.Store(false)
@@ -547,7 +547,7 @@ func TestFailedRebootDoesNotBlockHandlerChange(t *testing.T) {
 	t.Cleanup(func() { newCThread = original })
 	t.Cleanup(Shutdown)
 
-	thread := regularThreads[0]
+	thread := regularThreads.threads()[0]
 	assert.NotEmpty(t, serveTestRequest(t, "hello.php"))
 	<-entered
 

@@ -5,8 +5,6 @@ import "C"
 import (
 	"log/slog"
 	"runtime"
-	"slices"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -24,25 +22,11 @@ type regularThread struct {
 }
 
 var (
-	regularThreads       []*phpThread
-	regularThreadsSnap   atomic.Pointer[[]*phpThread]
+	regularThreads       = newThreadPool(0)
 	numRegularThreads    int
-	regularThreadMu      = &sync.RWMutex{}
 	regularRequestChan   = make(chan *frankenPHPContext)
 	queuedRegularThreads = atomic.Int32{}
 )
-
-func publishRegularThreadsLocked() {
-	snap := slices.Clone(regularThreads)
-	regularThreadsSnap.Store(&snap)
-}
-
-func loadRegularThreads() []*phpThread {
-	if snap := regularThreadsSnap.Load(); snap != nil {
-		return *snap
-	}
-	return nil
-}
 
 func convertToRegularThread(thread *phpThread) {
 	thread.setHandler(&regularThread{
@@ -112,29 +96,23 @@ func (handler *regularThread) waitForRequest() string {
 		}
 	}
 
+	handler.state.MarkAsWaiting(true)
+
 	var fc *frankenPHPContext
+
 	select {
 	case <-handler.thread.drainChan:
 		// go back to beforeScriptExecution
 		return handler.beforeScriptExecution()
 	case fc = <-regularRequestChan:
 	case fc = <-handler.thread.requestChan:
-	default:
-		handler.state.MarkAsWaiting(true)
-		select {
-		case <-handler.thread.drainChan:
-			// go back to beforeScriptExecution
-			return handler.beforeScriptExecution()
-		case fc = <-regularRequestChan:
-		case fc = <-handler.thread.requestChan:
-		}
-		handler.state.MarkAsWaiting(false)
 	}
 
 	handler.requestCount++
 	handler.thread.contextMu.Lock()
 	handler.fc = fc
 	handler.thread.contextMu.Unlock()
+	handler.state.MarkAsWaiting(false)
 
 	return fc.scriptFilename
 }
@@ -152,7 +130,7 @@ func handleRequestWithRegularPHPThreads(fc *frankenPHPContext) error {
 	runtime.Gosched()
 
 	if queuedRegularThreads.Load() == 0 {
-		for _, thread := range loadRegularThreads() {
+		for _, thread := range regularThreads.threads() {
 			select {
 			case thread.requestChan <- fc:
 				<-fc.done
@@ -201,24 +179,13 @@ func handleRequestWithRegularPHPThreads(fc *frankenPHPContext) error {
 }
 
 func attachRegularThread(thread *phpThread) {
-	regularThreadMu.Lock()
-	regularThreads = append(regularThreads, thread)
-	publishRegularThreadsLocked()
-	regularThreadMu.Unlock()
+	regularThreads.attach(thread)
 }
 
 func regularThreadsSnapshot() []*phpThread {
-	return loadRegularThreads()
+	return regularThreads.threads()
 }
 
 func detachRegularThread(thread *phpThread) {
-	regularThreadMu.Lock()
-	for i, t := range regularThreads {
-		if t == thread {
-			regularThreads = append(regularThreads[:i], regularThreads[i+1:]...)
-			publishRegularThreadsLocked()
-			break
-		}
-	}
-	regularThreadMu.Unlock()
+	regularThreads.detach(thread)
 }

@@ -85,8 +85,8 @@ func assertNumberOfSubscribers(t *testing.T, threadState *ThreadState, expected 
 	// so the subscriber list has reached its final shape for this state
 	synctest.Wait()
 
-	threadState.mu.RLock()
-	defer threadState.mu.RUnlock()
+	threadState.mu.Lock()
+	defer threadState.mu.Unlock()
 
 	assert.Len(t, threadState.subscribers, expected)
 }

@@ -73,7 +73,7 @@ func (s State) String() string {
 type ThreadState struct {
 	// currentState is written under mu and read lock-free via atomic loads.
 	currentState atomic.Int32
-	mu           sync.RWMutex
+	mu           sync.Mutex
 	subscribers  []stateSubscriber
 	// how long threads have been waiting in stable states (unix ms, 0 = not waiting)
 	waitingSince atomic.Int64
@@ -87,7 +87,7 @@ type stateSubscriber struct {
 func NewThreadState() *ThreadState {
 	ts := &ThreadState{
 		subscribers: []stateSubscriber{},
-		mu:          sync.RWMutex{},
+		mu:          sync.Mutex{},
 	}
 	ts.currentState.Store(int32(Reserved))
 	return ts
