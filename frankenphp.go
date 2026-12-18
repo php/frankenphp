@@ -27,6 +27,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/textproto"
 	"os"
 	"os/signal"
 	"runtime"
@@ -632,8 +633,8 @@ func go_apache_request_headers(threadIndex C.uintptr_t) (*C.go_string, C.size_t)
 	return sd, C.size_t(len(headers) / 2)
 }
 
-func addHeader(fc *frankenPHPContext, hdr http.Header, h *C.sapi_header_struct) {
-	key, val := splitRawHeader(h.header, int(h.header_len))
+func addHeader(fc *frankenPHPContext, hdr http.Header, h *C.sapi_header_struct, slab *[]string) {
+	key, val, canonical := splitRawHeaderCanonical(h.header, int(h.header_len))
 	if key == "" {
 		if fc.logger.Enabled(fc.ctx, slog.LevelDebug) {
 			fc.logger.LogAttrs(fc.ctx, slog.LevelDebug, "invalid header", slog.String("header", C.GoStringN(h.header, C.int(h.header_len))))
@@ -641,7 +642,20 @@ func addHeader(fc *frankenPHPContext, hdr http.Header, h *C.sapi_header_struct) 
 
 		return
 	}
-	hdr.Add(key, val)
+	if !canonical {
+		key = textproto.CanonicalMIMEHeaderKey(key)
+	}
+	if hdr[key] == nil && slab != nil && len(*slab) > 0 {
+		// Use a 3-index slice of cap 1 so a second header with the same key
+		// (or downstream Header.Add) allocates independently without
+		// overwriting adjacent slots in the slab.
+		s := (*slab)[:1:1]
+		s[0] = val
+		*slab = (*slab)[1:]
+		hdr[key] = s
+		return
+	}
+	hdr[key] = append(hdr[key], val)
 }
 
 // split the raw header coming from C with minimal allocations
@@ -654,7 +668,12 @@ func splitRawHeader(rawHeader *C.char, length int) (string, string) {
 		return "", "" // No colon found, invalid header
 	}
 
-	headerKey := C.GoStringN(rawHeader, C.int(i))
+	var headerKey string
+	if k, ok := internCanonicalHeaderKey(buf[:i]); ok {
+		headerKey = k
+	} else if i > 0 {
+		headerKey = C.GoStringN(rawHeader, C.int(i))
+	}
 
 	// skip whitespaces after the colon
 	j := i + 1
@@ -663,10 +682,46 @@ func splitRawHeader(rawHeader *C.char, length int) (string, string) {
 	}
 
 	// anything left is the header value
-	valuePtr := (*C.char)(unsafe.Add(unsafe.Pointer(rawHeader), j))
-	headerValue := C.GoStringN(valuePtr, C.int(length-j))
+	var headerValue string
+	if v, ok := internCommonHeaderValue(buf[j:length]); ok {
+		headerValue = v
+	} else {
+		valuePtr := (*C.char)(unsafe.Add(unsafe.Pointer(rawHeader), j))
+		headerValue = C.GoStringN(valuePtr, C.int(length-j))
+	}
 
 	return headerKey, headerValue
+}
+
+// splitRawHeaderCanonical parses a raw SAPI header and returns canonical=true
+// when key is already in textproto.CanonicalMIMEHeaderKey form.
+func splitRawHeaderCanonical(rawHeader *C.char, length int) (string, string, bool) {
+	buf := unsafe.Slice((*byte)(unsafe.Pointer(rawHeader)), length)
+
+	i := bytes.IndexByte(buf, ':')
+	if i <= 0 {
+		return "", "", false
+	}
+
+	headerKey, canonical := internCommonHeaderKeyFold(buf[:i])
+	if !canonical {
+		headerKey = C.GoStringN(rawHeader, C.int(i))
+	}
+
+	j := i + 1
+	for j < length && buf[j] == ' ' {
+		j++
+	}
+
+	var headerValue string
+	if v, ok := internCommonHeaderValue(buf[j:length]); ok {
+		headerValue = v
+	} else {
+		valuePtr := (*C.char)(unsafe.Add(unsafe.Pointer(rawHeader), j))
+		headerValue = C.GoStringN(valuePtr, C.int(length-j))
+	}
+
+	return headerKey, headerValue, canonical
 }
 
 //export go_write_headers
@@ -687,11 +742,15 @@ func go_write_headers(threadIndex C.uintptr_t, status C.int, headers *C.zend_lli
 	}
 
 	hdr := fc.responseWriter.Header()
+	var slab []string
+	if n := int(headers.count); n > 0 {
+		slab = make([]string, n)
+	}
 	current := headers.head
 	for current != nil {
 		h := (*C.sapi_header_struct)(unsafe.Pointer(&(current.data)))
 
-		addHeader(fc, hdr, h)
+		addHeader(fc, hdr, h, &slab)
 		current = current.next
 	}
 
