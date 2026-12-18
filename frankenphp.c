@@ -1779,6 +1779,17 @@ void frankenphp_register_server_vars(zval *track_vars_array,
   ZVAL_EMPTY_STRING(&zv);
   zend_hash_update_ind(ht, frankenphp_strings.auth_type, &zv);
   zend_hash_update_ind(ht, frankenphp_strings.remote_ident, &zv);
+
+  for (size_t i = 0; i < vars->known_headers_len; i++) {
+    frankenphp_known_header *kh = &vars->known_headers[i];
+    frankenphp_register_trusted_var(kh->key, kh->val, kh->val_len, ht);
+  }
+
+  for (size_t i = 0; i < vars->uncommon_headers_len; i++) {
+    frankenphp_uncommon_header *uh = &vars->uncommon_headers[i];
+    frankenphp_register_variable_safe(uh->key, uh->val, uh->val_len,
+                                      track_vars_array);
+  }
 }
 
 void frankenphp_register_server_vars_by_value(zval *track_vars_array,
@@ -1931,14 +1942,17 @@ static void frankenphp_register_variables(zval *track_vars_array) {
    * environment, not values added though putenv
    */
   /* import environment and CGI variables from the request context in go */
-  bool has_prepared_env =
+  struct go_register_server_variables_return res =
       go_register_server_variables(frankenphp_thread_index(), track_vars_array);
+  if (EXPECTED(res.r0 != NULL)) {
+    frankenphp_register_server_vars(track_vars_array, res.r0);
+  }
 
   /* Some variables are already present in SG(request_info) */
   frankenphp_register_variables_from_request_info(track_vars_array);
 
   /* The prepared environment is registered last and can overwrite any value */
-  if (has_prepared_env) {
+  if (res.r1) {
     frankenphp_copy_prepared_env(Z_ARRVAL_P(track_vars_array));
   }
 }

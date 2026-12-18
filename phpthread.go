@@ -21,15 +21,19 @@ const defaultCScratchCap = 8192
 var emptyCString = C.CString("")
 
 // cScratchArena is a per-OS-thread C-heap bump buffer used to hand NUL-terminated
-// strings to PHP without per-request Go heap allocations or runtime.Pinner calls.
-// It is never reallocated mid-request so returned pointers stay valid until
-// reset() at request end.
+// strings and batched header values to PHP without per-request Go heap allocations
+// or runtime.Pinner calls. It is never reallocated mid-request so returned pointers
+// stay valid until reset() at request end.
 type cScratchArena struct {
 	buf  *C.char
 	cap  int
 	used int
 
-	serverVars *C.frankenphp_server_vars
+	knownHeaders    *C.frankenphp_known_header
+	knownCap        int
+	uncommonHeaders *C.frankenphp_uncommon_header
+	uncommonCap     int
+	serverVars      *C.frankenphp_server_vars
 }
 
 func (a *cScratchArena) initBuf() bool {
@@ -55,6 +59,34 @@ func (a *cScratchArena) alloc(n int) (*C.char, []byte) {
 	return ptr, unsafe.Slice((*byte)(unsafe.Pointer(ptr)), n)
 }
 
+func (a *cScratchArena) ensureKnownHeaders(n int) []C.frankenphp_known_header {
+	if n > a.knownCap {
+		newCap := max(32, n)
+		elemSize := unsafe.Sizeof(C.frankenphp_known_header{})
+		p := C.realloc(unsafe.Pointer(a.knownHeaders), C.size_t(uintptr(newCap)*elemSize))
+		if p == nil {
+			return nil
+		}
+		a.knownHeaders = (*C.frankenphp_known_header)(p)
+		a.knownCap = newCap
+	}
+	return unsafe.Slice(a.knownHeaders, a.knownCap)
+}
+
+func (a *cScratchArena) ensureUncommonHeaders(n int) []C.frankenphp_uncommon_header {
+	if n > a.uncommonCap {
+		newCap := max(16, n)
+		elemSize := unsafe.Sizeof(C.frankenphp_uncommon_header{})
+		p := C.realloc(unsafe.Pointer(a.uncommonHeaders), C.size_t(uintptr(newCap)*elemSize))
+		if p == nil {
+			return nil
+		}
+		a.uncommonHeaders = (*C.frankenphp_uncommon_header)(p)
+		a.uncommonCap = newCap
+	}
+	return unsafe.Slice(a.uncommonHeaders, a.uncommonCap)
+}
+
 func (a *cScratchArena) ensureServerVars() *C.frankenphp_server_vars {
 	if a.serverVars == nil {
 		p := C.calloc(1, C.size_t(unsafe.Sizeof(C.frankenphp_server_vars{})))
@@ -76,6 +108,16 @@ func (a *cScratchArena) free() {
 		a.buf = nil
 		a.cap = 0
 		a.used = 0
+	}
+	if a.knownHeaders != nil {
+		C.free(unsafe.Pointer(a.knownHeaders))
+		a.knownHeaders = nil
+		a.knownCap = 0
+	}
+	if a.uncommonHeaders != nil {
+		C.free(unsafe.Pointer(a.uncommonHeaders))
+		a.uncommonHeaders = nil
+		a.uncommonCap = 0
 	}
 	if a.serverVars != nil {
 		C.free(unsafe.Pointer(a.serverVars))
