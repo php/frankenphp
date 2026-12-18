@@ -449,8 +449,8 @@ static void frankenphp_free_request_context() {
 }
 
 static bool frankenphp_release_super_globals_once() {
-  bool released = zend_hash_str_del(&EG(symbol_table), "_SESSION",
-                                    sizeof("_SESSION") - 1) == SUCCESS;
+  bool released =
+      zend_hash_del(&EG(symbol_table), frankenphp_strings.session) == SUCCESS;
 
   zend_auto_global *auto_global;
   zend_string *_env = ZSTR_KNOWN(ZEND_STR_AUTOGLOBAL_ENV);
