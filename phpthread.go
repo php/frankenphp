@@ -28,6 +28,8 @@ type cScratchArena struct {
 	buf  *C.char
 	cap  int
 	used int
+
+	serverVars *C.frankenphp_server_vars
 }
 
 func (a *cScratchArena) initBuf() bool {
@@ -53,6 +55,17 @@ func (a *cScratchArena) alloc(n int) (*C.char, []byte) {
 	return ptr, unsafe.Slice((*byte)(unsafe.Pointer(ptr)), n)
 }
 
+func (a *cScratchArena) ensureServerVars() *C.frankenphp_server_vars {
+	if a.serverVars == nil {
+		p := C.calloc(1, C.size_t(unsafe.Sizeof(C.frankenphp_server_vars{})))
+		if p == nil {
+			return nil
+		}
+		a.serverVars = (*C.frankenphp_server_vars)(p)
+	}
+	return a.serverVars
+}
+
 func (a *cScratchArena) reset() {
 	a.used = 0
 }
@@ -63,6 +76,10 @@ func (a *cScratchArena) free() {
 		a.buf = nil
 		a.cap = 0
 		a.used = 0
+	}
+	if a.serverVars != nil {
+		C.free(unsafe.Pointer(a.serverVars))
+		a.serverVars = nil
 	}
 }
 
@@ -422,6 +439,20 @@ func (thread *phpThread) copyCStringConcat(a, b string) *C.char {
 		return ptr
 	}
 	return thread.pinCString(a + b)
+}
+
+// copyScratchBytes copies s into C memory without a trailing NUL byte.
+// Returns nil if s does not fit in the scratch arena.
+func (thread *phpThread) copyScratchBytes(s string) *C.char {
+	if s == "" {
+		return emptyCString
+	}
+	ptr, dst := thread.scratch.alloc(len(s))
+	if ptr == nil {
+		return nil
+	}
+	copy(dst, s)
+	return ptr
 }
 
 func (*phpThread) updateContext(isWorker bool) {

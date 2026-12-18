@@ -1715,22 +1715,22 @@ static inline void frankenphp_register_trusted_var(zend_string *z_key,
 
 /* Register known $_SERVER variables in bulk to avoid cgo overhead */
 void frankenphp_register_server_vars(zval *track_vars_array,
-                                     frankenphp_server_vars vars) {
+                                     const frankenphp_server_vars *vars) {
   HashTable *ht = Z_ARRVAL_P(track_vars_array);
-  zend_hash_extend(ht, vars.total_num_vars, 0);
+  zend_hash_extend(ht, vars->total_num_vars, 0);
   zend_hash_copy(ht, main_thread_env, NULL);
 
   // update values with variable strings
 #define FRANKENPHP_REGISTER_VAR(name)                                          \
-  frankenphp_register_trusted_var(frankenphp_strings.name, vars.name,          \
-                                  vars.name##_len, ht)
+  frankenphp_register_trusted_var(frankenphp_strings.name, vars->name,         \
+                                  vars->name##_len, ht)
 
   FRANKENPHP_REGISTER_VAR(remote_addr);
   FRANKENPHP_REGISTER_VAR(remote_host);
   FRANKENPHP_REGISTER_VAR(remote_port);
   FRANKENPHP_REGISTER_VAR(document_root);
   FRANKENPHP_REGISTER_VAR(path_info);
-  if (vars.path_translated_len != 0) {
+  if (vars->path_translated_len != 0) {
     FRANKENPHP_REGISTER_VAR(path_translated);
   }
   FRANKENPHP_REGISTER_VAR(php_self);
@@ -1739,12 +1739,24 @@ void frankenphp_register_server_vars(zval *track_vars_array,
   FRANKENPHP_REGISTER_VAR(script_name);
   FRANKENPHP_REGISTER_VAR(ssl_cipher);
   FRANKENPHP_REGISTER_VAR(server_name);
-  FRANKENPHP_REGISTER_VAR(server_port);
-  if (vars.server_addr_len != 0) {
+  if (EXPECTED(!should_filter_var) && vars->server_port_interned != NULL) {
+    zval zv_port;
+    ZVAL_STR(&zv_port, vars->server_port_interned);
+    zend_hash_update_ind(ht, frankenphp_strings.server_port, &zv_port);
+  } else {
+    FRANKENPHP_REGISTER_VAR(server_port);
+  }
+  if (vars->server_addr_len != 0) {
     FRANKENPHP_REGISTER_VAR(server_addr);
   }
   FRANKENPHP_REGISTER_VAR(content_length);
-  FRANKENPHP_REGISTER_VAR(server_protocol);
+  if (EXPECTED(!should_filter_var) && vars->server_protocol_interned != NULL) {
+    zval zv_proto;
+    ZVAL_STR(&zv_proto, vars->server_protocol_interned);
+    zend_hash_update_ind(ht, frankenphp_strings.server_protocol, &zv_proto);
+  } else {
+    FRANKENPHP_REGISTER_VAR(server_protocol);
+  }
   FRANKENPHP_REGISTER_VAR(http_host);
   FRANKENPHP_REGISTER_VAR(request_uri);
 
@@ -1756,17 +1768,22 @@ void frankenphp_register_server_vars(zval *track_vars_array,
   zend_hash_update_ind(ht, frankenphp_strings.gateway_interface, &zv);
   ZVAL_STR(&zv, frankenphp_strings.frankenphp);
   zend_hash_update_ind(ht, frankenphp_strings.server_software, &zv);
-  ZVAL_STR(&zv, vars.request_scheme);
+  ZVAL_STR(&zv, vars->request_scheme);
   zend_hash_update_ind(ht, frankenphp_strings.request_scheme, &zv);
-  ZVAL_STR(&zv, vars.ssl_protocol);
+  ZVAL_STR(&zv, vars->ssl_protocol);
   zend_hash_update_ind(ht, frankenphp_strings.ssl_protocol, &zv);
-  ZVAL_STR(&zv, vars.https);
+  ZVAL_STR(&zv, vars->https);
   zend_hash_update_ind(ht, frankenphp_strings.https, &zv);
 
   /* update values with always empty strings */
   ZVAL_EMPTY_STRING(&zv);
   zend_hash_update_ind(ht, frankenphp_strings.auth_type, &zv);
   zend_hash_update_ind(ht, frankenphp_strings.remote_ident, &zv);
+}
+
+void frankenphp_register_server_vars_by_value(zval *track_vars_array,
+                                              frankenphp_server_vars vars) {
+  frankenphp_register_server_vars(track_vars_array, &vars);
 }
 
 /** Create an immutable zend_string that lasts for the whole process **/
@@ -1809,6 +1826,48 @@ frankenphp_register_variable_from_request_info(zend_string *zKey, char *value,
   }
 }
 
+static inline zend_string *frankenphp_interned_method(const char *method) {
+  switch (method[0]) {
+  case 'G':
+    if (strcmp(method, "GET") == 0) {
+      return frankenphp_strings.methodGet;
+    }
+    break;
+  case 'P':
+    if (strcmp(method, "POST") == 0) {
+      return frankenphp_strings.methodPost;
+    }
+    if (strcmp(method, "PUT") == 0) {
+      return frankenphp_strings.methodPut;
+    }
+    if (strcmp(method, "PATCH") == 0) {
+      return frankenphp_strings.methodPatch;
+    }
+    break;
+  case 'D':
+    if (strcmp(method, "DELETE") == 0) {
+      return frankenphp_strings.methodDelete;
+    }
+    break;
+  case 'H':
+    if (strcmp(method, "HEAD") == 0) {
+      return frankenphp_strings.methodHead;
+    }
+    break;
+  case 'O':
+    if (strcmp(method, "OPTIONS") == 0) {
+      return frankenphp_strings.methodOptions;
+    }
+    break;
+  case 'Q':
+    if (strcmp(method, "QUERY") == 0) {
+      return frankenphp_strings.methodQuery;
+    }
+    break;
+  }
+  return NULL;
+}
+
 static void
 frankenphp_register_variables_from_request_info(zval *track_vars_array) {
   frankenphp_register_variable_from_request_info(
@@ -1820,9 +1879,22 @@ frankenphp_register_variables_from_request_info(zval *track_vars_array) {
   frankenphp_register_variable_from_request_info(frankenphp_strings.remote_user,
                                                  SG(request_info).auth_user,
                                                  false, track_vars_array);
-  frankenphp_register_variable_from_request_info(
-      frankenphp_strings.request_method,
-      (char *)SG(request_info).request_method, false, track_vars_array);
+  const char *method = SG(request_info).request_method;
+  if (method != NULL) {
+    zend_string *interned = EXPECTED(!should_filter_var)
+                                ? frankenphp_interned_method(method)
+                                : NULL;
+    if (EXPECTED(interned != NULL)) {
+      zval zv;
+      ZVAL_STR(&zv, interned);
+      zend_hash_update_ind(Z_ARRVAL_P(track_vars_array),
+                           frankenphp_strings.request_method, &zv);
+    } else {
+      frankenphp_register_trusted_var(frankenphp_strings.request_method,
+                                      (char *)method, strlen(method),
+                                      Z_ARRVAL_P(track_vars_array));
+    }
+  }
 }
 
 /* Only hard-coded keys may be registered this way */

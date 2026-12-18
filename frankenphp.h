@@ -112,6 +112,8 @@ typedef struct frankenphp_server_vars {
   zend_string *request_scheme;
   zend_string *ssl_protocol;
   zend_string *https;
+  zend_string *server_protocol_interned;
+  zend_string *server_port_interned;
 } frankenphp_server_vars;
 
 /**
@@ -157,6 +159,20 @@ typedef struct frankenphp_server_vars {
   X(tls12, "TLSv1.2")                                                          \
   X(tls13, "TLSv1.3")                                                          \
   X(session, "_SESSION")                                                       \
+  X(http10, "HTTP/1.0")                                                        \
+  X(http11, "HTTP/1.1")                                                        \
+  X(http20, "HTTP/2.0")                                                        \
+  X(http30, "HTTP/3.0")                                                        \
+  X(port80, "80")                                                              \
+  X(port443, "443")                                                            \
+  X(methodGet, "GET")                                                          \
+  X(methodPost, "POST")                                                        \
+  X(methodPut, "PUT")                                                          \
+  X(methodDelete, "DELETE")                                                    \
+  X(methodHead, "HEAD")                                                        \
+  X(methodOptions, "OPTIONS")                                                  \
+  X(methodPatch, "PATCH")                                                      \
+  X(methodQuery, "QUERY")                                                      \
   X(on, "on")                                                                  \
   X(empty, "")
 
@@ -199,7 +215,9 @@ void frankenphp_register_known_variable(zend_string *z_key, char *value,
 void frankenphp_register_variable_safe(char *key, char *var, size_t val_len,
                                        zval *track_vars_array);
 void frankenphp_register_server_vars(zval *track_vars_array,
-                                     frankenphp_server_vars vars);
+                                     const frankenphp_server_vars *vars);
+void frankenphp_register_server_vars_by_value(zval *track_vars_array,
+                                              frankenphp_server_vars vars);
 void frankenphp_add_to_prepared_env(char *name, size_t name_len, char *val,
                                     size_t val_len, size_t size);
 
