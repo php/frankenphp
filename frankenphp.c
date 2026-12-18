@@ -140,6 +140,7 @@ HashTable *main_thread_env = NULL;
 
 static THREAD_LOCAL uintptr_t thread_index;
 static THREAD_LOCAL bool is_worker_thread = false;
+static THREAD_LOCAL bool request_has_no_body = false;
 /* putenv() overrides layered over the other env tables, an IS_NULL entry
  * unsets the variable */
 static THREAD_LOCAL HashTable *sandboxed_env = NULL;
@@ -425,16 +426,18 @@ static void frankenphp_update_request_context() {
   /* status It is not reset by zend engine, set it to 200. */
   SG(sapi_headers).http_response_code = 200;
 
-  char *authorization_header =
+  struct go_update_request_info_return info =
       go_update_request_info(thread_index, &SG(request_info));
+  request_has_no_body = info.r1;
 
   /* let PHP handle basic auth */
-  if (UNEXPECTED(authorization_header != NULL)) {
-    php_handle_auth_data(authorization_header);
+  if (UNEXPECTED(info.r0 != NULL)) {
+    php_handle_auth_data(info.r0);
   }
 }
 
 static void frankenphp_free_request_context() {
+  request_has_no_body = false;
   if (SG(request_info).cookie_data != NULL) {
     free(SG(request_info).cookie_data);
     SG(request_info).cookie_data = NULL;
@@ -1554,6 +1557,13 @@ static int frankenphp_startup(sapi_module_struct *sapi_module) {
   return result;
 }
 
+static int frankenphp_activate(void) {
+  if (request_has_no_body) {
+    SG(post_read) = true;
+  }
+  return SUCCESS;
+}
+
 static int frankenphp_deactivate(void) { return SUCCESS; }
 
 #ifdef ZTS
@@ -1904,7 +1914,7 @@ sapi_module_struct frankenphp_sapi_module = {
     frankenphp_startup,          /* startup */
     php_module_shutdown_wrapper, /* shutdown */
 
-    NULL,                  /* activate */
+    frankenphp_activate,   /* activate */
     frankenphp_deactivate, /* deactivate */
 
     frankenphp_ub_write,   /* unbuffered write */
