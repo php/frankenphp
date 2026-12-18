@@ -429,7 +429,9 @@ static void frankenphp_update_request_context() {
       go_update_request_info(thread_index, &SG(request_info));
 
   /* let PHP handle basic auth */
-  php_handle_auth_data(authorization_header);
+  if (UNEXPECTED(authorization_header != NULL)) {
+    php_handle_auth_data(authorization_header);
+  }
 }
 
 static void frankenphp_free_request_context() {
