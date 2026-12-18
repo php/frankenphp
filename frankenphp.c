@@ -2327,10 +2327,13 @@ static void *php_main(void *arg) {
     GC_ADD_FLAGS(main_thread_env, IS_ARRAY_IMMUTABLE);
 
     /* Pre-build an immutable $_SERVER base containing main_thread_env plus the
-     * constant CGI entries, sized for typical CGI vars and headers so
-     * zend_array_dup() initializes $_SERVER in a single memcpy without
-     * rehashing. */
-    uint32_t base_cap = zend_hash_num_elements(main_thread_env) + 40;
+     * constant CGI entries, sized for 29 CGI vars (cgi.go), 2 REQUEST_TIME*
+     * entries, and ~9 typical HTTP headers (zend_hash_init rounds up to the
+     * next power of 2) so zend_array_dup() initializes $_SERVER in a single
+     * memcpy without rehashing or overallocating. */
+    const uint32_t expected_cgi_and_header_vars = 29 + 2 + 9;
+    uint32_t base_cap =
+        zend_hash_num_elements(main_thread_env) + expected_cgi_and_header_vars;
     main_thread_server_base = pemalloc(sizeof(HashTable), 1);
     zend_hash_init(main_thread_server_base, base_cap, NULL, NULL, 1);
     zend_hash_extend(main_thread_server_base, base_cap, 0);
