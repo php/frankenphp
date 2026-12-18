@@ -180,6 +180,23 @@ In particular:
 For more details, read [the Symfony performance tuning documentation](https://symfony.com/doc/current/performance.html)
 (most tips are useful even if you don't use Symfony).
 
+## Use canonical HTTP header names
+
+FrankenPHP stores response headers in Go's canonical form:
+the first letter and every letter following a hyphen are uppercase, the others are lowercase (`Content-Type`, `X-Request-Id`).
+When a header name set with `header()`, or through a framework such as Symfony's `$response->headers->set()`, is lowercase,
+Go allocates a canonical copy of it for every response.
+
+```php
+header('x-request-id: '.$id); // copied to "X-Request-Id" on every response
+header('X-Request-Id: '.$id); // used as is
+```
+
+Each lowercase name costs about 15 ns and one small allocation per response.
+The gain is small but free: header names are case-insensitive, and Apache and NGINX with PHP-FPM handle both spellings the same way.
+
+Keep the usual spelling of names containing acronyms, such as `ETag` and `WWW-Authenticate`.
+
 ## Splitting the FrankenPHP thread pool for slow endpoints
 
 It is common for applications to interact with slow external services, like an
