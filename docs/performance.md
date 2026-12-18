@@ -180,6 +180,27 @@ In particular:
 For more details, read [the Symfony performance tuning documentation](https://symfony.com/doc/current/performance.html)
 (most tips are useful even if you don't use Symfony).
 
+### OPcache
+
+The default OPcache limits are sized for small applications.
+For a framework-based application in production, raise them:
+
+```caddyfile
+{
+	frankenphp {
+		php_ini {
+			opcache.memory_consumption 256
+			opcache.interned_strings_buffer 64
+			opcache.max_accelerated_files 32531
+			opcache.validate_timestamps 0
+		}
+	}
+}
+```
+
+With `opcache.validate_timestamps` set to `0`, PHP never checks whether scripts changed:
+restart the FrankenPHP process after each deployment, since reloading the configuration or restarting the workers keeps the cached scripts.
+
 ### JIT
 
 PHP ships with its [JIT compiler](https://www.php.net/manual/opcache.configuration.php#ini.opcache.jit) disabled.
@@ -202,7 +223,10 @@ Measured on Linux with PHP 8.6, in CPU time per request:
 | Symfony     | -5%          | -10% to -15%         |
 | Laravel     | -6%          | -7% to -13% (Octane) |
 
-If you hit crashes with the tracing JIT, try `opcache.jit function`, which compiles whole functions and is less aggressive.
+The JIT stores compiled code in a 64 MB buffer by default (`opcache.jit_buffer_size`).
+If `opcache_get_status()['jit']['buffer_free']` drops to `0`, the JIT stops compiling new code: raise the buffer size.
+
+If you hit crashes with the JIT, disable it with `opcache.jit disable` and [report the bug](https://github.com/php/php-src/issues).
 
 ## Use canonical HTTP header names
 
