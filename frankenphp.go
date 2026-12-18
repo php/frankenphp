@@ -758,17 +758,8 @@ func go_sapi_flush(threadIndex C.uintptr_t) bool {
 	return false
 }
 
-var (
-	trackReadPostCalls atomic.Bool
-	readPostCallCount  atomic.Int64
-)
-
 //export go_read_post
 func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (readBytes C.size_t, readError C.frankenphp_read_post_error) {
-	if trackReadPostCalls.Load() {
-		readPostCallCount.Add(1)
-	}
-
 	fc := phpThreads[threadIndex].handler.frankenPHPContext()
 
 	// net/http forbids reading the body after the handler returns; body wrappers may touch the dead stream

@@ -140,7 +140,6 @@ HashTable *main_thread_env = NULL;
 
 static THREAD_LOCAL uintptr_t thread_index;
 static THREAD_LOCAL bool is_worker_thread = false;
-static THREAD_LOCAL bool request_has_no_body = false;
 /* putenv() overrides layered over the other env tables, an IS_NULL entry
  * unsets the variable */
 static THREAD_LOCAL HashTable *sandboxed_env = NULL;
@@ -418,7 +417,7 @@ void frankenphp_update_local_thread_context(bool is_worker) {
   PG(ignore_user_abort) = is_worker ? 1 : original_user_abort_setting;
 }
 
-static void frankenphp_update_request_context() {
+static bool frankenphp_update_request_context() {
   /* the server context is stored on the go side, still SG(server_context) needs
    * to not be NULL */
   frankenphp_local_server_ctx.thread_index = thread_index;
@@ -428,16 +427,16 @@ static void frankenphp_update_request_context() {
 
   struct go_update_request_info_return info =
       go_update_request_info(thread_index, &SG(request_info));
-  request_has_no_body = info.r1;
 
   /* let PHP handle basic auth */
   if (UNEXPECTED(info.r0 != NULL)) {
     php_handle_auth_data(info.r0);
   }
+
+  return info.r1;
 }
 
 static void frankenphp_free_request_context() {
-  request_has_no_body = false;
   if (SG(request_info).cookie_data != NULL) {
     free(SG(request_info).cookie_data);
     SG(request_info).cookie_data = NULL;
@@ -799,7 +798,7 @@ static int frankenphp_worker_request_startup() {
   ZVAL_COPY_VALUE(&orig_user_error_handler, &EG(user_error_handler));
   ZVAL_UNDEF(&EG(user_error_handler));
 
-  frankenphp_update_request_context();
+  bool request_has_no_body = frankenphp_update_request_context();
 
   zend_try {
     php_output_activate();
@@ -810,6 +809,9 @@ static int frankenphp_worker_request_startup() {
 
     /* Keep the current execution context */
     sapi_activate();
+    if (request_has_no_body) {
+      SG(post_read) = true;
+    }
 
 #ifdef ZEND_MAX_EXECUTION_TIMERS
     /* the worker script's php_request_startup() already installed the timeout
@@ -1557,13 +1559,6 @@ static int frankenphp_startup(sapi_module_struct *sapi_module) {
   return result;
 }
 
-static int frankenphp_activate(void) {
-  if (request_has_no_body) {
-    SG(post_read) = true;
-  }
-  return SUCCESS;
-}
-
 static int frankenphp_deactivate(void) { return SUCCESS; }
 
 #ifdef ZTS
@@ -1914,7 +1909,7 @@ sapi_module_struct frankenphp_sapi_module = {
     frankenphp_startup,          /* startup */
     php_module_shutdown_wrapper, /* shutdown */
 
-    frankenphp_activate,   /* activate */
+    NULL,                  /* activate */
     frankenphp_deactivate, /* deactivate */
 
     frankenphp_ub_write,   /* unbuffered write */
@@ -2089,7 +2084,7 @@ static void *php_thread(void *arg) {
     while ((scriptName = go_frankenphp_before_script_execution(thread_index))) {
       has_attempted_shutdown = false;
 
-      frankenphp_update_request_context();
+      bool request_has_no_body = frankenphp_update_request_context();
 
       if (UNEXPECTED(php_request_startup() == FAILURE)) {
         /* only the request failed, the thread can serve the next one */
@@ -2104,6 +2099,10 @@ static void *php_thread(void *arg) {
         frankenphp_free_request_context();
         go_frankenphp_after_script_execution(thread_index, EG(exit_status));
         continue;
+      }
+
+      if (request_has_no_body) {
+        SG(post_read) = true;
       }
 
 #if PHP_VERSION_ID < 80500

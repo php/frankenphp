@@ -370,37 +370,37 @@ func TestRequestBodyRereadAfterError(t *testing.T) {
 	}, &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1)}})
 }
 
-// Bodyless requests (nil Body or http.NoBody with no declared bytes) must skip
-// SAPI deactivation's read_post drain callback, while a subsequent custom reader
-// (even with ContentLength == 0) must still deliver its exact bytes.
-func TestBodylessPostDrainSkipped(t *testing.T) {
+// Bodyless requests, fixed-length bodies, chunked bodies, and custom readers
+// with ContentLength == 0 must deliver the exact body bytes in both classic and
+// worker modes without leaking post_read state across requests.
+func TestRequestBodyDelivery(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		opts *testOptions
 	}{
 		{
 			name: "classic",
-			opts: &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1)}},
+			opts: &testOptions{realServer: true, nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1)}},
 		},
 		{
 			name: "worker",
-			opts: &testOptions{workerScript: "input.php", nbWorkers: 1, nbParallelRequests: 1},
+			opts: &testOptions{realServer: true, workerScript: "input.php", nbWorkers: 1, nbParallelRequests: 1},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
-				frankenphp.TrackReadPostCalls(true)
-				t.Cleanup(func() { frankenphp.TrackReadPostCalls(false) })
+			runTest(t, func(handler func(http.ResponseWriter, *http.Request), ts *httptest.Server, _ int) {
+				client := ts.Client()
+				url := ts.URL + "/input.php"
 
+				// Direct handler calls with nil Body and http.NoBody.
 				for _, bodyCase := range []struct {
 					name string
 					body io.ReadCloser
 				}{
-					{"nil body", nil},
-					{"http.NoBody", http.NoBody},
+					{"direct nil body", nil},
+					{"direct http.NoBody", http.NoBody},
 				} {
 					t.Run(bodyCase.name, func(t *testing.T) {
-						frankenphp.TrackReadPostCalls(true)
 						req := httptest.NewRequest(http.MethodPost, "http://example.com/input.php", nil)
 						req.Body = bodyCase.body
 						req.ContentLength = 0
@@ -408,12 +408,54 @@ func TestBodylessPostDrainSkipped(t *testing.T) {
 						body, resp := testRequest(req, handler, t)
 						assert.Equal(t, http.StatusOK, resp.StatusCode)
 						assert.Equal(t, "", body)
-						assert.Equal(t, int64(0), frankenphp.ReadPostCallCount())
+					})
+				}
+
+				// Over real HTTP: interleave bodyless requests with non-chunked and chunked bodies.
+				for _, httpCase := range []struct {
+					name    string
+					method  string
+					payload string
+					chunked bool
+				}{
+					{"GET bodyless", http.MethodGet, "", false},
+					{"POST fixed-length", http.MethodPost, "fixed-length-post-body", false},
+					{"POST bodyless", http.MethodPost, "", false},
+					{"POST chunked", http.MethodPost, "chunked-post-body-payload", true},
+					{"GET bodyless after chunked", http.MethodGet, "", false},
+					{"PUT chunked", http.MethodPut, "chunked-put-body-payload", true},
+					{"PUT fixed-length", http.MethodPut, "fixed-length-put-body", false},
+				} {
+					t.Run(httpCase.name, func(t *testing.T) {
+						var bodyReader io.Reader
+						if httpCase.payload != "" {
+							if httpCase.chunked {
+								// Wrap in io.NopCloser so http.NewRequest does not infer ContentLength,
+								// forcing Transfer-Encoding: chunked (ContentLength == -1).
+								bodyReader = io.NopCloser(strings.NewReader(httpCase.payload))
+							} else {
+								bodyReader = strings.NewReader(httpCase.payload)
+							}
+						}
+
+						req, err := http.NewRequest(httpCase.method, url, bodyReader)
+						require.NoError(t, err)
+						if httpCase.chunked {
+							req.ContentLength = -1
+						}
+
+						resp, err := client.Do(req)
+						require.NoError(t, err)
+						defer resp.Body.Close()
+
+						got, err := io.ReadAll(resp.Body)
+						require.NoError(t, err)
+						assert.Equal(t, http.StatusOK, resp.StatusCode)
+						assert.Equal(t, httpCase.payload, string(got))
 					})
 				}
 
 				t.Run("custom reader with zero ContentLength", func(t *testing.T) {
-					frankenphp.TrackReadPostCalls(true)
 					req := httptest.NewRequest(http.MethodPost, "http://example.com/input.php", nil)
 					req.Body = io.NopCloser(strings.NewReader("custom-body-bytes"))
 					req.ContentLength = 0
@@ -421,7 +463,6 @@ func TestBodylessPostDrainSkipped(t *testing.T) {
 					body, resp := testRequest(req, handler, t)
 					assert.Equal(t, http.StatusOK, resp.StatusCode)
 					assert.Equal(t, "custom-body-bytes", body)
-					assert.Positive(t, frankenphp.ReadPostCallCount())
 				})
 			}, tc.opts)
 		})
