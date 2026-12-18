@@ -4,6 +4,7 @@ package frankenphp
 import "C"
 import (
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,13 +31,15 @@ type worker struct {
 	requestOptions         []RequestOption
 	requestChan            chan *frankenPHPContext
 	threads                []*phpThread
+	threadsSnap            atomic.Pointer[[]*phpThread]
 	threadMutex            sync.RWMutex
 	maxConsecutiveFailures int
 	onThreadReady          func(int)
 	onThreadShutdown       func(int)
-	queuedRequests         atomic.Int32
 	server                 *Server
 	stopped                atomic.Bool
+
+	queuedRequests atomic.Int32
 }
 
 var (
@@ -277,9 +280,23 @@ func unlockStartup() {
 	}
 }
 
+func (worker *worker) publishThreadsLocked() {
+	snap := slices.Clone(worker.threads)
+	worker.threadsSnap.Store(&snap)
+}
+
+func (worker *worker) loadThreads() []*phpThread {
+	if snap := worker.threadsSnap.Load(); snap != nil {
+		return *snap
+	}
+
+	return nil
+}
+
 func (worker *worker) attachThread(thread *phpThread) {
 	worker.threadMutex.Lock()
 	worker.threads = append(worker.threads, thread)
+	worker.publishThreadsLocked()
 	worker.threadMutex.Unlock()
 }
 
@@ -288,6 +305,7 @@ func (worker *worker) detachThread(thread *phpThread) {
 	for i, t := range worker.threads {
 		if t == thread {
 			worker.threads = append(worker.threads[:i], worker.threads[i+1:]...)
+			worker.publishThreadsLocked()
 			break
 		}
 	}
@@ -295,18 +313,11 @@ func (worker *worker) detachThread(thread *phpThread) {
 }
 
 func (worker *worker) threadsSnapshot() []*phpThread {
-	worker.threadMutex.RLock()
-	defer worker.threadMutex.RUnlock()
-
-	return slices.Clone(worker.threads)
+	return worker.loadThreads()
 }
 
 func (worker *worker) countThreads() int {
-	worker.threadMutex.RLock()
-	l := len(worker.threads)
-	worker.threadMutex.RUnlock()
-
-	return l
+	return len(worker.loadThreads())
 }
 
 // check if max_threads has been reached
@@ -315,11 +326,7 @@ func (worker *worker) isAtThreadLimit() bool {
 		return false
 	}
 
-	worker.threadMutex.RLock()
-	atMaxThreads := len(worker.threads) >= worker.maxThreads
-	worker.threadMutex.RUnlock()
-
-	return atMaxThreads
+	return len(worker.loadThreads()) >= worker.maxThreads
 }
 
 func (worker *worker) handleRequest(fc *frankenPHPContext) error {
@@ -328,12 +335,32 @@ func (worker *worker) handleRequest(fc *frankenPHPContext) error {
 	runtime.Gosched()
 
 	if worker.queuedRequests.Load() == 0 {
-		// dispatch requests to all worker threads in order
-		worker.threadMutex.RLock()
-		for _, thread := range worker.threads {
+		threads := worker.loadThreads()
+		n := len(threads)
+		// Spread probes across the configured base workers using M-local
+		// randomness to avoid herding on threads[0].requestChan, while keeping
+		// autoscaled tail threads probed last so they can go idle and downscale.
+		base := min(worker.num, n)
+		if base > 0 {
+			start := 0
+			if base > 1 {
+				start = int(rand.Uint32N(uint32(base)))
+			}
+			for i := range base {
+				select {
+				case threads[(start+i)%base].requestChan <- fc:
+					<-fc.done
+					metrics.StopWorkerRequest(worker.name, time.Since(fc.startedAt))
+
+					return nil
+				default:
+					// thread is busy, continue
+				}
+			}
+		}
+		for i := base; i < n; i++ {
 			select {
-			case thread.requestChan <- fc:
-				worker.threadMutex.RUnlock()
+			case threads[i].requestChan <- fc:
 				<-fc.done
 				metrics.StopWorkerRequest(worker.name, time.Since(fc.startedAt))
 
@@ -342,7 +369,6 @@ func (worker *worker) handleRequest(fc *frankenPHPContext) error {
 				// thread is busy, continue
 			}
 		}
-		worker.threadMutex.RUnlock()
 	}
 
 	// if no thread was available, mark the request as queued and apply the scaling strategy
