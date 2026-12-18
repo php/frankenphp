@@ -57,10 +57,13 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 		}
 	}
 
-	reqHost, reqPort, _ := net.SplitHostPort(request.Host)
+	var reqHost, reqPort string
+	// Avoid allocating a net.AddrError for hosts without a port.
+	if strings.Contains(request.Host, ":") {
+		reqHost, reqPort, _ = net.SplitHostPort(request.Host)
+	}
 
 	if reqHost == "" {
-		// whatever, just assume there was no port
 		reqHost = request.Host
 	}
 
@@ -599,10 +602,6 @@ func sanitizedPathJoin(root, reqPath string) string {
 // A malformed value such as "[" must not panic, as that would unwind out of
 // the go_register_server_variables cgo callback and crash the whole process.
 func splitRemoteAddr(remoteAddr string) (ip, port string) {
-	if host, p, err := net.SplitHostPort(remoteAddr); err == nil {
-		return host, p
-	}
-
 	// CutLast yields (remoteAddr, "") when there is no colon, i.e. no port.
 	ip, port, _ = strings.CutLast(remoteAddr, ":")
 
