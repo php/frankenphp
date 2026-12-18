@@ -1,5 +1,6 @@
 package frankenphp
 
+// #include <SAPI.h>
 // #include "frankenphp.h"
 import "C"
 import (
@@ -180,7 +181,8 @@ func tearDownWorkerScript(handler *workerThread, exitStatus int) {
 
 // waitForWorkerRequest is called during frankenphp_handle_request in the php worker script.
 func (handler *workerThread) waitForWorkerRequest() (bool, any) {
-	// unpin any memory left over from previous requests
+	// reset scratch arena and unpin any memory left over from previous requests
+	handler.thread.scratch.reset()
 	handler.thread.Unpin()
 
 	if globalLogger.Enabled(globalCtx, slog.LevelDebug) {
@@ -265,8 +267,9 @@ func (handler *workerThread) waitForWorkerRequest() (bool, any) {
 // go_frankenphp_worker_handle_request_start is called at the start of every php request served.
 //
 //export go_frankenphp_worker_handle_request_start
-func go_frankenphp_worker_handle_request_start(threadIndex C.uintptr_t, parameters *C.zval) C.bool {
-	handler := phpThreads[threadIndex].handler.(*workerThread)
+func go_frankenphp_worker_handle_request_start(threadIndex C.uintptr_t, parameters *C.zval, info *C.sapi_request_info) (C.bool, *C.char, C.bool) {
+	thread := phpThreads[threadIndex]
+	handler := thread.handler.(*workerThread)
 	hasRequest, p := handler.waitForWorkerRequest()
 
 	if p != nil {
@@ -274,7 +277,12 @@ func go_frankenphp_worker_handle_request_start(threadIndex C.uintptr_t, paramete
 		phpValueInto(p, parameters)
 	}
 
-	return C.bool(hasRequest)
+	if !hasRequest {
+		return false, nil, false
+	}
+
+	authHeader := updateRequestInfo(thread, info)
+	return true, authHeader, true
 }
 
 // go_frankenphp_finish_worker_request is called at the end of every php request served.

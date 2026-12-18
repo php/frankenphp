@@ -516,19 +516,15 @@ func splitPos(path string, splitPath []string) int {
 	return -1
 }
 
-// go_update_request_info updates the sapi_request_info struct
-// See: https://github.com/php/php-src/blob/345e04b619c3bc11ea17ee02cdecad6ae8ce5891/main/SAPI.h#L72
-//
-//export go_update_request_info
-func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) *C.char {
-	thread := phpThreads[threadIndex]
+func updateRequestInfo(thread *phpThread, info *C.sapi_request_info) *C.char {
 	fc := thread.handler.frankenPHPContext()
 	request := fc.request
 
 	// PHP stats this as the executed script (getlastmod(), session cache limiters...), unlike the PATH_TRANSLATED CGI variable
-	info.path_translated = thread.pinCString(fc.scriptFilename)
+	info.path_translated = thread.copyCString(fc.scriptFilename)
 
 	if request == nil {
+		info.cookie_data = nil
 		return nil
 	}
 
@@ -540,25 +536,36 @@ func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) 
 	if m, ok := cStringHTTPMethods[request.Method]; ok {
 		info.request_method = m
 	} else {
-		info.request_method = thread.pinCString(request.Method)
+		info.request_method = thread.copyCString(request.Method)
 	}
-	info.query_string = thread.pinCString(request.URL.RawQuery)
+	info.query_string = thread.copyCString(request.URL.RawQuery)
 	info.content_length = C.zend_long(request.ContentLength)
 
 	if contentType := request.Header["Content-Type"]; len(contentType) > 0 && contentType[0] != "" {
-		info.content_type = thread.pinCString(contentType[0])
+		info.content_type = thread.copyCString(contentType[0])
 	}
 
+	// Prefill cookie_data so frankenphp_read_cookies() avoids a separate CGO round-trip.
+	info.cookie_data = copyCookiesCString(thread, request)
+
 	// without the query string, which Phar::webPhar() would read as part of the entry; validate() rejects "?" in the path
-	info.request_uri = thread.pinCString(fc.scriptName + fc.pathInfo)
+	info.request_uri = thread.copyCStringConcat(fc.scriptName, fc.pathInfo)
 
 	info.proto_num = C.int(request.ProtoMajor*1000 + request.ProtoMinor)
 
 	if authorizationHeader := request.Header["Authorization"]; len(authorizationHeader) > 0 && authorizationHeader[0] != "" {
-		return thread.pinCString(authorizationHeader[0])
+		return thread.copyCString(authorizationHeader[0])
 	}
 
 	return nil
+}
+
+// go_update_request_info updates the sapi_request_info struct
+// See: https://github.com/php/php-src/blob/345e04b619c3bc11ea17ee02cdecad6ae8ce5891/main/SAPI.h#L72
+//
+//export go_update_request_info
+func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) *C.char {
+	return updateRequestInfo(phpThreads[threadIndex], info)
 }
 
 // SanitizedPathJoin performs filepath.Join(root, reqPath) that
