@@ -1787,8 +1787,9 @@ void frankenphp_register_server_vars(zval *track_vars_array,
 
   for (size_t i = 0; i < vars->uncommon_headers_len; i++) {
     frankenphp_uncommon_header *uh = &vars->uncommon_headers[i];
-    frankenphp_register_variable_safe(uh->key, uh->val, uh->val_len,
-                                      track_vars_array);
+    frankenphp_register_variable_safe_ex(uh->key, uh->key_len, uh->direct,
+                                         uh->val, uh->val_len,
+                                         track_vars_array);
   }
 }
 
@@ -1917,10 +1918,24 @@ void frankenphp_register_known_variable(zend_string *z_key, char *value,
 }
 
 /* variables with user-defined keys must be registered safely
- * see: php_variables.c -> php_register_variable_ex (#1106) */
-void frankenphp_register_variable_safe(char *key, char *val, size_t val_len,
-                                       zval *track_vars_array) {
+ * see: php_variables.c -> php_register_variable_ex (#1106).
+ * When direct is true (caller verified nonempty ASCII [A-Za-z0-9_]+ key
+ * prefixed with HTTP_) and input filtering is disabled, insert directly. */
+void frankenphp_register_variable_safe_ex(char *key, size_t key_len,
+                                          bool direct, char *val,
+                                          size_t val_len,
+                                          zval *track_vars_array) {
   if (key == NULL) {
+    return;
+  }
+  if (EXPECTED(direct && key_len > 0 && !should_filter_var)) {
+    zval z_value;
+    if (val == NULL || val_len == 0) {
+      ZVAL_EMPTY_STRING(&z_value);
+    } else {
+      ZVAL_STRINGL_FAST(&z_value, val, val_len);
+    }
+    zend_hash_str_update(Z_ARRVAL_P(track_vars_array), key, key_len, &z_value);
     return;
   }
   if (val == NULL) {
@@ -1932,6 +1947,12 @@ void frankenphp_register_variable_safe(char *key, char *val, size_t val_len,
                                &new_val_len)) {
     php_register_variable_safe(key, val, new_val_len, track_vars_array);
   }
+}
+
+void frankenphp_register_variable_safe(char *key, char *val, size_t val_len,
+                                       zval *track_vars_array) {
+  frankenphp_register_variable_safe_ex(key, 0, false, val, val_len,
+                                       track_vars_array);
 }
 
 static void frankenphp_register_variables(zval *track_vars_array) {

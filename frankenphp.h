@@ -79,8 +79,10 @@ typedef struct frankenphp_known_header {
 
 typedef struct frankenphp_uncommon_header {
   char *key;
+  size_t key_len;
   char *val;
   size_t val_len;
+  bool direct;
 } frankenphp_uncommon_header;
 
 typedef struct frankenphp_server_vars {
@@ -230,6 +232,10 @@ void frankenphp_register_known_variable(zend_string *z_key, char *value,
                                         size_t val_len, zval *track_vars_array);
 void frankenphp_register_variable_safe(char *key, char *var, size_t val_len,
                                        zval *track_vars_array);
+void frankenphp_register_variable_safe_ex(char *key, size_t key_len,
+                                          bool direct, char *val,
+                                          size_t val_len,
+                                          zval *track_vars_array);
 void frankenphp_register_server_vars(zval *track_vars_array,
                                      const frankenphp_server_vars *vars);
 void frankenphp_register_server_vars_by_value(zval *track_vars_array,
