@@ -1,11 +1,13 @@
 package frankenphp
 
 // #cgo nocallback frankenphp_register_server_vars
+// #cgo nocallback frankenphp_register_server_vars_by_value
 // #cgo nocallback frankenphp_register_variable_safe
 // #cgo nocallback frankenphp_register_known_variable
 // #cgo nocallback frankenphp_init_persistent_string
 // #cgo nocallback frankenphp_add_to_prepared_env
 // #cgo noescape frankenphp_register_server_vars
+// #cgo noescape frankenphp_register_server_vars_by_value
 // #cgo noescape frankenphp_register_variable_safe
 // #cgo noescape frankenphp_register_known_variable
 // #cgo noescape frankenphp_init_persistent_string
@@ -32,7 +34,7 @@ import (
 //
 // TODO: handle this case https://github.com/caddyserver/caddy/issues/3718
 // Inspired by https://github.com/caddyserver/caddy/blob/master/modules/caddyhttp/reverseproxy/fastcgi/fastcgi.go
-func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
+func addKnownVariablesToServer(thread *phpThread, fc *frankenPHPContext, trackVarsArray *C.zval) {
 	request := fc.request
 	ip, port := splitRemoteAddr(request.RemoteAddr)
 
@@ -91,6 +93,26 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 		serverAddr = addr.IP.String()
 	}
 
+	var serverPortInterned *C.zend_string
+	switch serverPort {
+	case "80":
+		serverPortInterned = C.frankenphp_strings.port80
+	case "443":
+		serverPortInterned = C.frankenphp_strings.port443
+	}
+
+	var serverProtoInterned *C.zend_string
+	switch request.Proto {
+	case "HTTP/1.1":
+		serverProtoInterned = C.frankenphp_strings.http11
+	case "HTTP/2.0":
+		serverProtoInterned = C.frankenphp_strings.http20
+	case "HTTP/1.0":
+		serverProtoInterned = C.frankenphp_strings.http10
+	case "HTTP/3.0":
+		serverProtoInterned = C.frankenphp_strings.http30
+	}
+
 	contentLength := request.Header.Get("Content-Length")
 
 	phpSelf := fc.scriptName
@@ -102,7 +124,88 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 		pathTranslated = sanitizedPathJoin(fc.documentRoot, fc.pathInfo)
 	}
 
-	C.frankenphp_register_server_vars(trackVarsArray, C.frankenphp_server_vars{
+	savedScratchUsed := thread.scratch.used
+	if sv := thread.scratch.ensureServerVars(); sv != nil {
+		copyField := func(s string) (*C.char, bool) {
+			if s == "" {
+				return nil, true
+			}
+			p := thread.copyScratchBytes(s)
+			return p, p != nil
+		}
+
+		cIP, ok1 := copyField(ip)
+		cPort, ok2 := copyField(port)
+		cDocRoot, ok3 := copyField(fc.documentRoot)
+		cPathInfo, ok4 := copyField(fc.pathInfo)
+		cPathTrans, ok5 := copyField(pathTranslated)
+		cPHPSelf, ok6 := copyField(phpSelf)
+		cDocURI, ok7 := copyField(fc.docURI)
+		cScriptFile, ok8 := copyField(fc.scriptFilename)
+		cScriptName, ok9 := copyField(fc.scriptName)
+		cServerName, ok10 := copyField(reqHost)
+		cServerPort, ok11 := copyField(serverPort)
+		cServerAddr, ok12 := copyField(serverAddr)
+		cContentLen, ok13 := copyField(contentLength)
+		cServerProto, ok14 := copyField(request.Proto)
+		cHTTPHost, ok15 := copyField(request.Host)
+		cReqURI, ok16 := copyField(fc.requestURI)
+		cSSLCipher, ok17 := copyField(sslCipher)
+
+		if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 &&
+			ok10 && ok11 && ok12 && ok13 && ok14 && ok15 && ok16 && ok17 {
+			*sv = C.frankenphp_server_vars{
+				total_num_vars:           C.size_t(29 + len(request.Header) + len(fc.env) + lengthOfEnv),
+				remote_addr:              cIP,
+				remote_addr_len:          C.size_t(len(ip)),
+				remote_host:              cIP,
+				remote_host_len:          C.size_t(len(ip)),
+				remote_port:              cPort,
+				remote_port_len:          C.size_t(len(port)),
+				document_root:            cDocRoot,
+				document_root_len:        C.size_t(len(fc.documentRoot)),
+				path_info:                cPathInfo,
+				path_info_len:            C.size_t(len(fc.pathInfo)),
+				path_translated:          cPathTrans,
+				path_translated_len:      C.size_t(len(pathTranslated)),
+				php_self:                 cPHPSelf,
+				php_self_len:             C.size_t(len(phpSelf)),
+				document_uri:             cDocURI,
+				document_uri_len:         C.size_t(len(fc.docURI)),
+				script_filename:          cScriptFile,
+				script_filename_len:      C.size_t(len(fc.scriptFilename)),
+				script_name:              cScriptName,
+				script_name_len:          C.size_t(len(fc.scriptName)),
+				server_name:              cServerName,
+				server_name_len:          C.size_t(len(reqHost)),
+				server_port:              cServerPort,
+				server_port_len:          C.size_t(len(serverPort)),
+				server_addr:              cServerAddr,
+				server_addr_len:          C.size_t(len(serverAddr)),
+				content_length:           cContentLen,
+				content_length_len:       C.size_t(len(contentLength)),
+				server_protocol:          cServerProto,
+				server_protocol_len:      C.size_t(len(request.Proto)),
+				http_host:                cHTTPHost,
+				http_host_len:            C.size_t(len(request.Host)),
+				request_uri:              cReqURI,
+				request_uri_len:          C.size_t(len(fc.requestURI)),
+				ssl_cipher:               cSSLCipher,
+				ssl_cipher_len:           C.size_t(len(sslCipher)),
+				request_scheme:           rs,
+				ssl_protocol:             sslProtocol,
+				https:                    https,
+				server_protocol_interned: serverProtoInterned,
+				server_port_interned:     serverPortInterned,
+			}
+			C.frankenphp_register_server_vars(trackVarsArray, sv)
+			thread.scratch.used = savedScratchUsed
+			return
+		}
+		thread.scratch.used = savedScratchUsed
+	}
+
+	C.frankenphp_register_server_vars_by_value(trackVarsArray, C.frankenphp_server_vars{
 		// approximate total length to avoid array re-hashing:
 		// 29 CGI vars + headers + environment
 		total_num_vars: C.size_t(29 + len(request.Header) + len(fc.env) + lengthOfEnv),
@@ -146,9 +249,11 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 		ssl_cipher_len:      C.size_t(len(sslCipher)),
 
 		// CGI vars with known values
-		request_scheme: rs,          // "http" or "https"
-		ssl_protocol:   sslProtocol, // values from tlsProtocol
-		https:          https,       // "on" or empty
+		request_scheme:           rs,          // "http" or "https"
+		ssl_protocol:             sslProtocol, // values from tlsProtocol
+		https:                    https,       // "on" or empty
+		server_protocol_interned: serverProtoInterned,
+		server_port_interned:     serverPortInterned,
 	})
 }
 
@@ -193,7 +298,7 @@ func go_register_server_variables(threadIndex C.uintptr_t, trackVarsArray *C.zva
 		return false
 	}
 
-	addKnownVariablesToServer(fc, trackVarsArray)
+	addKnownVariablesToServer(thread, fc, trackVarsArray)
 	addHeadersToServer(fc.request, trackVarsArray)
 
 	return C.bool(len(fc.env) != 0 || len(fc.server.env) != 0)
