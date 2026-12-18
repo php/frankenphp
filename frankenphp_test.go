@@ -217,7 +217,7 @@ func TestServerVariable_module(t *testing.T) {
 	testServerVariable(t, nil)
 }
 func TestServerVariable_worker(t *testing.T) {
-	testServerVariable(t, &testOptions{workerScript: "server-variable.php"})
+	testServerVariable(t, &testOptions{workerScript: "server-variable.php", nbWorkers: 1})
 }
 func testServerVariable(t *testing.T, opts *testOptions) {
 	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, i int) {
@@ -253,6 +253,13 @@ func testServerVariable(t *testing.T, opts *testOptions) {
 		assert.Contains(t, body, "[REQUEST_TIME_FLOAT]")
 		assert.Contains(t, body, "[REQUEST_TIME]")
 		assert.Contains(t, body, "[SERVER_PORT] => 80")
+
+		req = httptest.NewRequest("QUERY", "http://example.com/server-variable.php", nil)
+		body, _ = testRequest(req, handler, t)
+		assert.Contains(t, body, "[REQUEST_METHOD] => QUERY")
+		assert.NotContains(t, body, "[REMOTE_USER] => kevin")
+		assert.NotContains(t, body, "[PHP_AUTH_USER]")
+		assert.NotContains(t, body, "[PHP_AUTH_PW]")
 	}, opts)
 }
 
