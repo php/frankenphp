@@ -545,8 +545,8 @@ func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) 
 	info.query_string = thread.pinCString(request.URL.RawQuery)
 	info.content_length = C.zend_long(request.ContentLength)
 
-	if contentType := request.Header.Get("Content-Type"); contentType != "" {
-		info.content_type = thread.pinCString(contentType)
+	if contentType := request.Header["Content-Type"]; len(contentType) > 0 && contentType[0] != "" {
+		info.content_type = thread.pinCString(contentType[0])
 	}
 
 	// without the query string, which Phar::webPhar() would read as part of the entry; validate() rejects "?" in the path
@@ -554,12 +554,12 @@ func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) 
 
 	info.proto_num = C.int(request.ProtoMajor*1000 + request.ProtoMinor)
 
-	authorizationHeader := request.Header.Get("Authorization")
-	if authorizationHeader == "" {
+	authorizationHeader := request.Header["Authorization"]
+	if len(authorizationHeader) == 0 || authorizationHeader[0] == "" {
 		return nil
 	}
 
-	return thread.pinCString(authorizationHeader)
+	return thread.pinCString(authorizationHeader[0])
 }
 
 // SanitizedPathJoin performs filepath.Join(root, reqPath) that
