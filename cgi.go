@@ -34,7 +34,23 @@ import (
 //
 // TODO: handle this case https://github.com/caddyserver/caddy/issues/3718
 // Inspired by https://github.com/caddyserver/caddy/blob/master/modules/caddyhttp/reverseproxy/fastcgi/fastcgi.go
-func addKnownVariablesToServer(thread *phpThread, fc *frankenPHPContext, trackVarsArray *C.zval) {
+func joinHeaderValues(val []string) string {
+	switch len(val) {
+	case 0:
+		return ""
+	case 1:
+		return val[0]
+	default:
+		return strings.Join(val, ", ")
+	}
+}
+
+// addKnownVariablesAndHeadersToServer prepares $_SERVER variables and request
+// headers. When all values fit in the thread's C scratch arena (the common
+// path), it returns the C-allocated struct pointer so the C caller registers
+// them directly without a nested Go->C CGO call. On scratch overflow, it
+// registers via the fallback path and returns nil.
+func addKnownVariablesAndHeadersToServer(thread *phpThread, fc *frankenPHPContext, trackVarsArray *C.zval) *C.frankenphp_server_vars {
 	request := fc.request
 	ip, port := splitRemoteAddr(request.RemoteAddr)
 
@@ -113,8 +129,6 @@ func addKnownVariablesToServer(thread *phpThread, fc *frankenPHPContext, trackVa
 		serverProtoInterned = C.frankenphp_strings.http30
 	}
 
-	contentLength := request.Header.Get("Content-Length")
-
 	phpSelf := fc.scriptName
 
 	// PATH_TRANSLATED is only defined if PATH_INFO is, see http://www.oreilly.com/openbook/cgi/ch02_04.html
@@ -124,7 +138,81 @@ func addKnownVariablesToServer(thread *phpThread, fc *frankenPHPContext, trackVa
 		pathTranslated = sanitizedPathJoin(fc.documentRoot, fc.pathInfo)
 	}
 
+	// Batch request headers into per-thread C memory so all $_SERVER variables
+	// are registered in a single CGO call. Oversized headers that do not fit in
+	// the scratch arena fall back to individual registration calls below.
 	savedScratchUsed := thread.scratch.used
+	var (
+		contentLength string
+		knownSlice    []C.frankenphp_known_header
+		uncommonSlice []C.frankenphp_uncommon_header
+		nKnown        int
+		nUncommon     int
+		overflowCount int
+	)
+
+	if nHeaders := len(request.Header); nHeaders > 0 {
+		knownSlice = thread.scratch.ensureKnownHeaders(nHeaders)
+		for field, val := range request.Header {
+			// HTTP_HOST comes from request.Host: over HTTP/2, net/http keeps a "host" field distinct from :authority
+			if field == "Host" {
+				continue
+			}
+			if field == "Content-Length" && len(val) > 0 {
+				contentLength = val[0]
+			}
+
+			v := joinHeaderValues(val)
+			if k := commonHeaders[field]; k != nil {
+				if knownSlice != nil {
+					if cVal := thread.copyScratchBytes(v); cVal != nil {
+						knownSlice[nKnown] = C.frankenphp_known_header{
+							key:     k,
+							val:     cVal,
+							val_len: C.size_t(len(v)),
+						}
+						nKnown++
+						continue
+					}
+				}
+				overflowCount++
+				continue
+			}
+
+			if uncommonSlice == nil {
+				uncommonSlice = thread.scratch.ensureUncommonHeaders(nHeaders)
+			}
+			if uncommonSlice != nil {
+				k := phpheaders.GetUnCommonHeader(field)
+				// k is already NUL-terminated by phpheaders.GetUnCommonHeader.
+				cKey := thread.copyScratchBytes(k)
+				cVal := thread.copyScratchBytes(v)
+				if cKey != nil && cVal != nil {
+					uncommonSlice[nUncommon] = C.frankenphp_uncommon_header{
+						key:     cKey,
+						val:     cVal,
+						val_len: C.size_t(len(v)),
+					}
+					nUncommon++
+					continue
+				}
+			}
+			overflowCount++
+		}
+	}
+
+	var knownPtr *C.frankenphp_known_header
+	if nKnown > 0 {
+		knownPtr = thread.scratch.knownHeaders
+	}
+	var uncommonPtr *C.frankenphp_uncommon_header
+	if nUncommon > 0 {
+		uncommonPtr = thread.scratch.uncommonHeaders
+	}
+
+	// Populate frankenphp_server_vars in C memory (with CGI strings copied into
+	// the per-thread scratch arena) so the CGO call passes two 8-byte C pointers
+	// instead of copying a 352-byte struct by value and reflection-checking 21 Go pointers.
 	if sv := thread.scratch.ensureServerVars(); sv != nil {
 		copyField := func(s string) (*C.char, bool) {
 			if s == "" {
@@ -197,15 +285,26 @@ func addKnownVariablesToServer(thread *phpThread, fc *frankenPHPContext, trackVa
 				https:                    https,
 				server_protocol_interned: serverProtoInterned,
 				server_port_interned:     serverPortInterned,
+				known_headers:            knownPtr,
+				known_headers_len:        C.size_t(nKnown),
+				uncommon_headers:         uncommonPtr,
+				uncommon_headers_len:     C.size_t(nUncommon),
+			}
+			if overflowCount == 0 {
+				// Let the C caller invoke frankenphp_register_server_vars
+				// directly without a nested Go->C CGO call; scratch memory
+				// is reclaimed at request end.
+				return sv
 			}
 			C.frankenphp_register_server_vars(trackVarsArray, sv)
+			// PHP has copied all header values into zend_strings; reclaim the scratch space.
 			thread.scratch.used = savedScratchUsed
-			return
+			addHeadersToServer(request, trackVarsArray)
+			return nil
 		}
-		thread.scratch.used = savedScratchUsed
 	}
 
-	C.frankenphp_register_server_vars_by_value(trackVarsArray, C.frankenphp_server_vars{
+	vars := C.frankenphp_server_vars{
 		// approximate total length to avoid array re-hashing:
 		// 29 CGI vars + headers + environment
 		total_num_vars: C.size_t(29 + len(request.Header) + len(fc.env) + lengthOfEnv),
@@ -254,7 +353,22 @@ func addKnownVariablesToServer(thread *phpThread, fc *frankenPHPContext, trackVa
 		https:                    https,       // "on" or empty
 		server_protocol_interned: serverProtoInterned,
 		server_port_interned:     serverPortInterned,
-	})
+
+		// Batched request headers
+		known_headers:        knownPtr,
+		known_headers_len:    C.size_t(nKnown),
+		uncommon_headers:     uncommonPtr,
+		uncommon_headers_len: C.size_t(nUncommon),
+	}
+	C.frankenphp_register_server_vars_by_value(trackVarsArray, vars)
+
+	// PHP has copied all header values into zend_strings; reclaim the scratch space.
+	thread.scratch.used = savedScratchUsed
+
+	if overflowCount > 0 {
+		addHeadersToServer(request, trackVarsArray)
+	}
+	return nil
 }
 
 func addHeadersToServer(request *http.Request, trackVarsArray *C.zval) {
@@ -264,8 +378,8 @@ func addHeadersToServer(request *http.Request, trackVarsArray *C.zval) {
 			continue
 		}
 
+		v := joinHeaderValues(val)
 		if k := commonHeaders[field]; k != nil {
-			v := strings.Join(val, ", ")
 			C.frankenphp_register_known_variable(k, toUnsafeChar(v), C.size_t(len(v)), trackVarsArray)
 			continue
 		}
@@ -273,7 +387,6 @@ func addHeadersToServer(request *http.Request, trackVarsArray *C.zval) {
 		// if the header name could not be cached, it needs to be registered safely
 		// this is more inefficient but allows additional sanitizing by PHP
 		k := phpheaders.GetUnCommonHeader(field)
-		v := strings.Join(val, ", ")
 		C.frankenphp_register_variable_safe(toUnsafeChar(k), toUnsafeChar(v), C.size_t(len(v)), trackVarsArray)
 	}
 }
@@ -289,19 +402,18 @@ func registerPreparedEnv(fc *frankenPHPContext, preparedEnvLen int) {
 }
 
 //export go_register_server_variables
-func go_register_server_variables(threadIndex C.uintptr_t, trackVarsArray *C.zval) C.bool {
+func go_register_server_variables(threadIndex C.uintptr_t, trackVarsArray *C.zval) (*C.frankenphp_server_vars, C.bool) {
 	thread := phpThreads[threadIndex]
 	fc := thread.handler.frankenPHPContext()
 
 	if fc.request == nil {
 		// go_update_request_info() never ran
-		return false
+		return nil, false
 	}
 
-	addKnownVariablesToServer(thread, fc, trackVarsArray)
-	addHeadersToServer(fc.request, trackVarsArray)
+	sv := addKnownVariablesAndHeadersToServer(thread, fc, trackVarsArray)
 
-	return C.bool(len(fc.env) != 0 || len(fc.server.env) != 0)
+	return sv, C.bool(len(fc.env) != 0 || len(fc.server.env) != 0)
 }
 
 // splitCgiPath splits the request path into SCRIPT_NAME, SCRIPT_FILENAME, PATH_INFO, DOCUMENT_URI

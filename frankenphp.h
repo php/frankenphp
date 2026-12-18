@@ -71,6 +71,18 @@ typedef struct go_string {
   char *data;
 } go_string;
 
+typedef struct frankenphp_known_header {
+  zend_string *key;
+  char *val;
+  size_t val_len;
+} frankenphp_known_header;
+
+typedef struct frankenphp_uncommon_header {
+  char *key;
+  char *val;
+  size_t val_len;
+} frankenphp_uncommon_header;
+
 typedef struct frankenphp_server_vars {
   size_t total_num_vars;
   char *remote_addr;
@@ -114,6 +126,10 @@ typedef struct frankenphp_server_vars {
   zend_string *https;
   zend_string *server_protocol_interned;
   zend_string *server_port_interned;
+  frankenphp_known_header *known_headers;
+  size_t known_headers_len;
+  frankenphp_uncommon_header *uncommon_headers;
+  size_t uncommon_headers_len;
 } frankenphp_server_vars;
 
 /**
