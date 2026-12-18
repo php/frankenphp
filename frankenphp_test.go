@@ -2011,3 +2011,95 @@ func TestOutOfMemoryDuringRequestStartup(t *testing.T) {
 
 	assert.NotContains(t, buf.String(), "Restarting unhealthy thread")
 }
+
+// Verify uncommon request headers after the CGO handoff (both batched scratch
+// path and scratch-overflow fallback): clean ASCII keys take the direct path,
+// dotted keys still get PHP-mangled, empty values stay present, and
+// filter.default still filters uncommon header values.
+func TestUncommonHeadersSanitizationAndFilter(t *testing.T) {
+	largePrefix := strings.Repeat("a", 9000)
+	largeEmptyKey := "X-Empty-" + strings.Repeat("k", 8200)
+	largeEmptyPHPKey := "HTTP_X_EMPTY_" + strings.Repeat("K", 8200)
+
+	for _, tc := range []struct {
+		name     string
+		opts     *testOptions
+		rawVal   string
+		expected string
+		dotVal   string
+		overflow bool
+	}{
+		{
+			name:     "module unfiltered",
+			opts:     &testOptions{nbParallelRequests: 1},
+			rawVal:   "<b>hello</b>",
+			expected: "<b>hello</b>",
+			dotVal:   "dot-val",
+		},
+		{
+			name:     "worker unfiltered",
+			opts:     &testOptions{workerScript: "server-variable.php", nbWorkers: 1, nbParallelRequests: 1},
+			rawVal:   "<b>hello</b>",
+			expected: "<b>hello</b>",
+			dotVal:   "dot-val",
+		},
+		{
+			name:     "worker overflow unfiltered",
+			opts:     &testOptions{workerScript: "server-variable.php", nbWorkers: 1, nbParallelRequests: 1},
+			rawVal:   largePrefix + "<b>hello</b>",
+			expected: largePrefix + "<b>hello</b>",
+			dotVal:   largePrefix + "dot-val",
+			overflow: true,
+		},
+		{
+			name: "worker filter.default",
+			opts: &testOptions{
+				workerScript:       "server-variable.php",
+				nbWorkers:          1,
+				nbParallelRequests: 1,
+				phpIni:             map[string]string{"filter.default": "full_special_chars", "display_errors": "0"},
+			},
+			rawVal:   "<b>hello</b>",
+			expected: "&lt;b&gt;hello&lt;/b&gt;",
+			dotVal:   "dot-val",
+		},
+		{
+			name: "worker overflow filter.default",
+			opts: &testOptions{
+				workerScript:       "server-variable.php",
+				nbWorkers:          1,
+				nbParallelRequests: 1,
+				phpIni:             map[string]string{"filter.default": "full_special_chars", "display_errors": "0"},
+			},
+			rawVal:   largePrefix + "<b>hello</b>",
+			expected: largePrefix + "&lt;b&gt;hello&lt;/b&gt;",
+			dotVal:   largePrefix + "dot-val",
+			overflow: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.opts.phpIni["filter.default"] != "" && frankenphp.Version().VersionID >= 80600 {
+				t.Skip("filter.default is deprecated in PHP 8.6 and triggers upstream ZTS startup issues in ts_resource(0)")
+			}
+			runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+				req := httptest.NewRequest(http.MethodGet, "http://example.com/server-variable.php", nil)
+				req.Header.Set("X-Clean-Header", strings.Clone(tc.rawVal))
+				req.Header["X-Dotted.Header"] = []string{strings.Clone(tc.dotVal)}
+				req.Header.Set("X-Empty-Header", "")
+				if tc.overflow {
+					req.Header[largeEmptyKey] = []string{""}
+				}
+
+				body, resp := testRequest(req, handler, t)
+				require.Equal(t, http.StatusOK, resp.StatusCode)
+				assert.Contains(t, body, "[HTTP_X_CLEAN_HEADER] => "+tc.expected)
+				assert.Contains(t, body, "[HTTP_X_DOTTED_HEADER] => "+tc.dotVal)
+				assert.NotContains(t, body, "[HTTP_X_DOTTED.HEADER]")
+				assert.Contains(t, body, "[HTTP_X_EMPTY_HEADER] => \n")
+				if tc.overflow {
+					assert.Contains(t, body, "["+largeEmptyPHPKey+"] => \n")
+				}
+			}, tc.opts)
+		})
+	}
+}

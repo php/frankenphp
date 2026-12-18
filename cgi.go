@@ -2,13 +2,13 @@ package frankenphp
 
 // #cgo nocallback frankenphp_register_server_vars
 // #cgo nocallback frankenphp_register_server_vars_by_value
-// #cgo nocallback frankenphp_register_variable_safe
+// #cgo nocallback frankenphp_register_variable_safe_ex
 // #cgo nocallback frankenphp_register_known_variable
 // #cgo nocallback frankenphp_init_persistent_string
 // #cgo nocallback frankenphp_add_to_prepared_env
 // #cgo noescape frankenphp_register_server_vars
 // #cgo noescape frankenphp_register_server_vars_by_value
-// #cgo noescape frankenphp_register_variable_safe
+// #cgo noescape frankenphp_register_variable_safe_ex
 // #cgo noescape frankenphp_register_known_variable
 // #cgo noescape frankenphp_init_persistent_string
 // #cgo noescape frankenphp_add_to_prepared_env
@@ -183,15 +183,17 @@ func addKnownVariablesAndHeadersToServer(thread *phpThread, fc *frankenPHPContex
 				uncommonSlice = thread.scratch.ensureUncommonHeaders(nHeaders)
 			}
 			if uncommonSlice != nil {
-				k := phpheaders.GetUnCommonHeader(field)
-				// k is already NUL-terminated by phpheaders.GetUnCommonHeader.
+				k, direct := phpheaders.UncommonHeaderKey(field)
+				// k is already NUL-terminated by phpheaders.UncommonHeaderKey.
 				cKey := thread.copyScratchBytes(k)
 				cVal := thread.copyScratchBytes(v)
 				if cKey != nil && cVal != nil {
 					uncommonSlice[nUncommon] = C.frankenphp_uncommon_header{
 						key:     cKey,
+						key_len: C.size_t(len(k) - 1),
 						val:     cVal,
 						val_len: C.size_t(len(v)),
+						direct:  C.bool(direct),
 					}
 					nUncommon++
 					continue
@@ -384,10 +386,8 @@ func addHeadersToServer(request *http.Request, trackVarsArray *C.zval) {
 			continue
 		}
 
-		// if the header name could not be cached, it needs to be registered safely
-		// this is more inefficient but allows additional sanitizing by PHP
-		k := phpheaders.GetUnCommonHeader(field)
-		C.frankenphp_register_variable_safe(toUnsafeChar(k), toUnsafeChar(v), C.size_t(len(v)), trackVarsArray)
+		k, direct := phpheaders.UncommonHeaderKey(field)
+		C.frankenphp_register_variable_safe_ex(toUnsafeChar(k), C.size_t(len(k)-1), C.bool(direct), toUnsafeChar(v), C.size_t(len(v)), trackVarsArray)
 	}
 }
 
