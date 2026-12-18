@@ -34,10 +34,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #ifndef PHP_WIN32
+#include <dlfcn.h>
 #include <unistd.h>
 #endif
 #if defined(__linux__)
 #include <sys/prctl.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <mach-o/getsect.h>
+#include <mach/mach.h>
 #elif defined(__FreeBSD__)
 #include <pthread_np.h>
 #include <sys/procctl.h>
@@ -173,7 +178,200 @@ static pid_t fork_parent_pid = 0;
 
 static void frankenphp_fork_prepare(void) { fork_parent_pid = getpid(); }
 
+#if defined(ZTS) && !defined(ZEND_SIGNALS)
+/* Only the PHP CLI thread has access to pcntl's thread-local signal queue. */
+static THREAD_LOCAL bool cli_active;
+
+#ifdef __APPLE__
+/* pthread_kill takes a non-reentrant lock when targeting another thread. */
+extern int __pthread_kill(mach_port_t, int);
+#define cli_self() pthread_mach_thread_np(pthread_self())
+#define cli_kill __pthread_kill
+#define cli_resent(i) ((i)->si_pid == getpid())
+
+static _Atomic(__typeof__(&sigaction)) libc_sigaction = sigaction;
+static __typeof__(sigaction) cli_sigaction;
+static __typeof__(&sigprocmask) volatile libc_sigprocmask = sigprocmask;
+
+/* Keep dispatch thread-local but honor explicit process-wide masks. */
+static int cli_sigprocmask(int how, const sigset_t *set, sigset_t *old) {
+  const char *name = cli_active ? get_active_function_name() : NULL;
+  if (!cli_active || (name && !strcmp(name, "pcntl_sigprocmask"))) {
+    return libc_sigprocmask(how, set, old);
+  }
+  return pthread_sigmask(how, set, old);
+}
+
+/* Mach-O binds libphp and independently loaded pcntl bundles to libSystem. */
+static void bind_cli_image(const struct mach_header *mh, intptr_t slide) {
+  Dl_info info, php;
+  if (!dladdr(php_module_startup, &php) ||
+      (mh != php.dli_fbase &&
+       (!dladdr(mh, &info) || !strstr(info.dli_fname, "pcntl")))) {
+    return;
+  }
+
+  /* The GOT is read-only. Lazy imports live in writable data. */
+  mach_port_t task = mach_task_self();
+  int prot = VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY;
+  for (int lazy = 0; lazy <= 1; lazy++) {
+    unsigned long size;
+    void **slots = (void **)getsectiondata(
+        (const void *)mh, lazy ? "__DATA" : "__DATA_CONST",
+        lazy ? "__la_symbol_ptr" : "__got", &size);
+
+    for (size_t i = 0; slots && i < size / sizeof(*slots); i++) {
+      if (slots[i] != libc_sigaction && slots[i] != libc_sigprocmask) {
+        continue;
+      }
+
+      vm_address_t addr = (vm_address_t)&slots[i];
+      if (!lazy && vm_protect(task, addr, sizeof(*slots), false, prot)) {
+        continue;
+      }
+
+      slots[i] = slots[i] == libc_sigprocmask ? (void *)cli_sigprocmask
+                                              : (void *)cli_sigaction;
+      if (!lazy) {
+        vm_protect(task, addr, sizeof(*slots), false, VM_PROT_READ);
+      }
+    }
+  }
+}
+
+static void bind_cli_pcntl(void) {
+  _dyld_register_func_for_add_image(bind_cli_image);
+}
+
+#else
+#define cli_self pthread_self
+#define cli_kill pthread_kill
+#define cli_resent(i) ((i)->si_code != SI_USER && (i)->si_pid == getpid())
+#define cli_sigaction sigaction
+
+#if __has_feature(memory_sanitizer)
+/* Let MSan track the previous action and signal handler arguments. */
+extern __typeof__(sigaction) __interceptor_sigaction;
+static _Atomic(__typeof__(&sigaction)) libc_sigaction = __interceptor_sigaction;
+#else
+extern __typeof__(sigaction) __sigaction __attribute__((weak));
+static _Atomic(__typeof__(&sigaction)) libc_sigaction = __sigaction;
+#endif
+
+#if defined(RTLD_DEEPBIND) && PHP_VERSION_ID < 80500
+/* Before PHP 8.5, glibc's deep binding lets pcntl.so bypass our sigaction
+ * wrapper. PHP changed the CLI default in php/php-src#18612. */
+void *dlopen(const char *path, int flags) {
+  __typeof__(&dlopen) next = dlsym(RTLD_NEXT, "dlopen");
+  const char *suffix = path ? strrchr(path, '/') : NULL;
+  if (suffix && !strcmp(suffix, "/pcntl.so")) {
+    flags &= ~RTLD_DEEPBIND;
+  }
+  return next(path, flags);
+}
+#endif
+#endif /* __APPLE__ */
+
+typedef void (*cli_signal_handler)(int, siginfo_t *, void *);
+
+static _Atomic(__typeof__(cli_self())) cli_thread;
+static struct cli_signal {
+  _Atomic(cli_signal_handler) handler;
+  atomic_uint users;
+  atomic_uint busy;
+  siginfo_t info;
+} cli_signals[NSIG];
+
+static void frankenphp_mark_fork_child(void) {
+  is_forked_child = true;
+  cli_thread = cli_self();
+
+  /* Only the calling thread survives fork(). */
+  for (int i = 1; i < NSIG; i++) {
+    cli_signals[i].users = 0;
+    cli_signals[i].busy = 0;
+    cli_signals[i].info.si_signo = 0;
+  }
+}
+
+static void forward_cli_signal(int sig, siginfo_t *info, void *context) {
+  int saved_errno = errno;
+  struct cli_signal *s = &cli_signals[sig];
+
+  atomic_fetch_add(&s->users, 1);
+  cli_signal_handler handler = atomic_load(&s->handler);
+  if (handler) {
+    bool local = cli_self() == cli_thread;
+
+    /* Preserve the original sender when forwarding. A synchronous wait can
+     * consume the wakeup, so saved metadata must never block delivery. */
+    if (!atomic_exchange(&s->busy, true)) {
+      if (!local) {
+        s->info = *info;
+      } else if (s->info.si_signo && cli_resent(info)) {
+        *info = s->info;
+        s->info.si_signo = 0;
+      }
+      s->busy = false;
+    }
+
+    if (local) {
+      handler(sig, info, context);
+    } else {
+      cli_kill(cli_thread, sig);
+    }
+  }
+
+  atomic_fetch_sub(&s->users, 1);
+  errno = saved_errno;
+}
+
+/* Install the forwarder directly, without exposing pcntl's raw handler. */
+int cli_sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
+  __typeof__(&sigaction) next = libc_sigaction;
+  if (!next) {
+    /* Shared musl hides __sigaction. */
+    next = dlsym(RTLD_NEXT, "sigaction");
+    libc_sigaction = next;
+  }
+
+  if (!cli_active || !act || !(act->sa_flags & SA_SIGINFO) ||
+      (sig != SIGTERM && sig != SIGINT && sig != SIGHUP && sig != SIGQUIT &&
+       sig != SIGUSR1 && sig != SIGUSR2 && sig != SIGALRM)) {
+    return next(sig, act, old);
+  }
+
+  /* pcntl also restores SIG_DFL during request shutdown, outside PHP code. */
+  if (act->sa_handler != SIG_DFL) {
+    const char *name = get_active_function_name();
+    if (!name || strcmp(name, "pcntl_signal")) {
+      return next(sig, act, old);
+    }
+  }
+
+  struct cli_signal *s = &cli_signals[sig];
+  if (act->sa_handler != SIG_IGN && act->sa_handler != SIG_DFL) {
+    struct sigaction copy = *act;
+    s->handler = act->sa_sigaction;
+    copy.sa_flags |= SA_ONSTACK;
+    copy.sa_sigaction = forward_cli_signal;
+    return next(sig, &copy, old);
+  }
+
+  /* Drain senders before pcntl restores SIG_DFL and the CLI thread exits. */
+  if (atomic_exchange(&s->handler, NULL)) {
+    while (atomic_load(&s->users)) {
+      sched_yield();
+    }
+    s->info.si_signo = 0;
+  }
+
+  return next(sig, act, old);
+}
+
+#else
 static void frankenphp_mark_fork_child(void) { is_forked_child = true; }
+#endif /* ZTS && !ZEND_SIGNALS */
 
 #if defined(FRANKENPHP_KQUEUE_PARENT_DEATH)
 /* Watcher thread for platforms without a kernel parent-death signal.
@@ -1486,6 +1684,14 @@ static const zend_function_entry frankenphp_cli_functions[] = {
 static PHP_MINIT_FUNCTION(frankenphp_cli) {
   register_frankenphp_symbols(module_number);
 
+#if defined(ZTS) && !defined(PHP_WIN32) && !defined(ZEND_SIGNALS)
+  cli_thread = cli_self();
+  cli_active = true;
+#ifdef __APPLE__
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, bind_cli_pcntl);
+#endif
+#endif
   return SUCCESS;
 }
 

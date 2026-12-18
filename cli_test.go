@@ -1,6 +1,7 @@
 package frankenphp_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -139,7 +140,8 @@ func TestExecuteScriptCLISignals(t *testing.T) {
 	cmd := exec.Command("internal/testcli/testcli", "testdata/command-pcntl.php")
 	stdoutStderr, err := cmd.CombinedOutput()
 	var exitError *exec.ExitError
-	if errors.As(err, &exitError) && exitError.ExitCode() == 2 {
+	if errors.As(err, &exitError) && exitError.ExitCode() == 2 &&
+		bytes.Contains(stdoutStderr, []byte("pcntl/posix not fully loaded")) {
 		t.Skipf("pcntl/posix not available: %s", stdoutStderr)
 	}
 	assert.NoError(t, err, "output: %s", stdoutStderr)

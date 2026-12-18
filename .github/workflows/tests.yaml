@@ -154,6 +154,9 @@ jobs:
           } >> "${GITHUB_ENV}"
       - name: Build
         run: go build -tags nowatcher
+      - name: Build testcli binary
+        working-directory: internal/testcli/
+        run: go build -tags nowatcher
       - name: Run library tests
         run: gotestsum -- -tags nowatcher -race ./...
       - name: Run Caddy module tests
