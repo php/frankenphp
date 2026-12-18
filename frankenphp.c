@@ -140,6 +140,8 @@ HashTable *main_thread_env = NULL;
 
 static THREAD_LOCAL uintptr_t thread_index;
 static THREAD_LOCAL bool is_worker_thread = false;
+static THREAD_LOCAL bool request_rejected_during_startup = false;
+static THREAD_LOCAL bool has_cached_cookie_data = false;
 /* putenv() overrides layered over the other env tables, an IS_NULL entry
  * unsets the variable */
 static THREAD_LOCAL HashTable *sandboxed_env = NULL;
@@ -417,16 +419,14 @@ void frankenphp_update_local_thread_context(bool is_worker) {
   PG(ignore_user_abort) = is_worker ? 1 : original_user_abort_setting;
 }
 
-static void frankenphp_update_request_context() {
+static void frankenphp_apply_request_context(char *authorization_header) {
   /* the server context is stored on the go side, still SG(server_context) needs
    * to not be NULL */
   frankenphp_local_server_ctx.thread_index = thread_index;
   SG(server_context) = &frankenphp_local_server_ctx;
   /* status It is not reset by zend engine, set it to 200. */
   SG(sapi_headers).http_response_code = 200;
-
-  char *authorization_header =
-      go_update_request_info(thread_index, &SG(request_info));
+  has_cached_cookie_data = true;
 
   /* let PHP handle basic auth */
   if (UNEXPECTED(authorization_header != NULL)) {
@@ -434,13 +434,16 @@ static void frankenphp_update_request_context() {
   }
 }
 
-static void frankenphp_free_request_context() {
-  if (SG(request_info).cookie_data != NULL) {
-    free(SG(request_info).cookie_data);
-    SG(request_info).cookie_data = NULL;
-  }
+static void frankenphp_update_request_context() {
+  char *authorization_header =
+      go_update_request_info(thread_index, &SG(request_info));
+  frankenphp_apply_request_context(authorization_header);
+}
 
-  /* freed via thread.Unpin() */
+static void frankenphp_free_request_context() {
+  /* freed via thread scratch reset / thread.Unpin() */
+  has_cached_cookie_data = false;
+  SG(request_info).cookie_data = NULL;
   SG(request_info).request_method = NULL;
   SG(request_info).query_string = NULL;
   SG(request_info).content_type = NULL;
@@ -788,15 +791,21 @@ void get_full_env(zval *track_vars_array) {
 }
 
 /* Adapted from php_request_startup() */
-static int frankenphp_worker_request_startup() {
+static int frankenphp_worker_request_startup(bool request_info_ready,
+                                             char *authorization_header) {
   int retval = SUCCESS;
+  request_rejected_during_startup = false;
 
   /* Use the default error handler while parsing the worker request */
   zval orig_user_error_handler;
   ZVAL_COPY_VALUE(&orig_user_error_handler, &EG(user_error_handler));
   ZVAL_UNDEF(&EG(user_error_handler));
 
-  frankenphp_update_request_context();
+  if (EXPECTED(request_info_ready)) {
+    frankenphp_apply_request_context(authorization_header);
+  } else {
+    frankenphp_update_request_context();
+  }
 
   zend_try {
     php_output_activate();
@@ -1095,11 +1104,13 @@ next_request:
 #endif
 
   zval handler_parameters = {0};
-  bool has_request = go_frankenphp_worker_handle_request_start(
-      thread_index, &handler_parameters);
+  struct go_frankenphp_worker_handle_request_start_return start =
+      go_frankenphp_worker_handle_request_start(
+          thread_index, &handler_parameters, &SG(request_info));
+  bool has_request = start.r0;
   /* Startup also runs when shutting down, to keep sapi_activate() and
    * sapi_deactivate() balanced for the code after the worker loop */
-  if (frankenphp_worker_request_startup() == FAILURE) {
+  if (frankenphp_worker_request_startup(start.r2, start.r1) == FAILURE) {
     /* The engine can't run userland code after a caught bailout, end the
      * script so the pending request gets closed */
     zend_bailout();
@@ -1112,7 +1123,7 @@ next_request:
 
   /* a request rejected while it started (body over the limit) is already
    * answered: returning would run the script's loop body for it */
-  if (UNEXPECTED(go_is_context_done(thread_index))) {
+  if (UNEXPECTED(request_rejected_during_startup)) {
     frankenphp_worker_request_shutdown();
     go_frankenphp_finish_worker_request(thread_index, NULL);
     zval_ptr_dtor(&handler_parameters);
@@ -1645,6 +1656,8 @@ static size_t frankenphp_read_post(char *buffer, size_t count_bytes) {
     return result.r0;
   }
 
+  request_rejected_during_startup = true;
+
   /* PHP never asks again after a short read and serves php://input from its
    * buffer: drop it so a read retried after the exception doesn't get a
    * prefix of the body */
@@ -1673,6 +1686,9 @@ static size_t frankenphp_read_post(char *buffer, size_t count_bytes) {
 }
 
 static char *frankenphp_read_cookies(void) {
+  if (EXPECTED(has_cached_cookie_data)) {
+    return SG(request_info).cookie_data;
+  }
   return go_read_cookies(frankenphp_thread_index());
 }
 
@@ -2080,6 +2096,7 @@ static void *php_thread(void *arg) {
       has_attempted_shutdown = false;
 
       frankenphp_update_request_context();
+      request_rejected_during_startup = false;
 
       if (UNEXPECTED(php_request_startup() == FAILURE)) {
         /* only the request failed, the thread can serve the next one */
@@ -2110,7 +2127,7 @@ static void *php_thread(void *arg) {
 
       /* Execute the PHP script, potential bailout to zend_catch. A body over
        * the limit was rejected while parsing the request. */
-      if (EXPECTED(!go_is_context_done(thread_index)) &&
+      if (EXPECTED(!request_rejected_during_startup) &&
           EXPECTED(open_primary_script(&file_handle))) {
         php_execute_script(&file_handle);
       }

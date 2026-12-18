@@ -821,14 +821,22 @@ func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (r
 	return
 }
 
-//export go_read_cookies
-func go_read_cookies(threadIndex C.uintptr_t) *C.char {
-	request := phpThreads[threadIndex].handler.frankenPHPContext().request
+func copyCookiesCString(thread *phpThread, request *http.Request) *C.char {
 	if request == nil {
 		return nil
 	}
 
-	cookie := strings.Join(request.Header["Cookie"], "; ")
+	cookies := request.Header["Cookie"]
+	if len(cookies) == 0 {
+		return nil
+	}
+
+	var cookie string
+	if len(cookies) == 1 {
+		cookie = cookies[0]
+	} else {
+		cookie = strings.Join(cookies, "; ")
+	}
 	if cookie == "" {
 		return nil
 	}
@@ -838,8 +846,13 @@ func go_read_cookies(threadIndex C.uintptr_t) *C.char {
 		cookie = strings.ReplaceAll(cookie, "\x00", "")
 	}
 
-	// freed in frankenphp_free_request_context()
-	return C.CString(cookie)
+	return thread.copyCString(cookie)
+}
+
+//export go_read_cookies
+func go_read_cookies(threadIndex C.uintptr_t) *C.char {
+	thread := phpThreads[threadIndex]
+	return copyCookiesCString(thread, thread.handler.frankenPHPContext().request)
 }
 
 // getLogger returns the logger and context safely even if phpThreads have not been created yet
