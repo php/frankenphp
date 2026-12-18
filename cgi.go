@@ -84,7 +84,7 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 
 	// IP of the interface that accepted the connection, absent for Unix sockets
 	var serverAddr string
-	switch addr := request.Context().Value(http.LocalAddrContextKey).(type) {
+	switch addr := fc.ctx.Value(http.LocalAddrContextKey).(type) {
 	case *net.TCPAddr:
 		serverAddr = addr.IP.String()
 	case *net.UDPAddr:
@@ -93,11 +93,12 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 
 	contentLength := request.Header.Get("Content-Length")
 
-	phpSelf := fc.scriptName + fc.pathInfo
+	phpSelf := fc.scriptName
 
 	// PATH_TRANSLATED is only defined if PATH_INFO is, see http://www.oreilly.com/openbook/cgi/ch02_04.html
 	var pathTranslated string
 	if fc.pathInfo != "" {
+		phpSelf += fc.pathInfo
 		pathTranslated = sanitizedPathJoin(fc.documentRoot, fc.pathInfo)
 	}
 
