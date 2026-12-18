@@ -111,6 +111,7 @@ func (handler *regularThread) waitForRequest() string {
 	case fc = <-handler.thread.requestChan:
 	}
 
+	fc.retain()
 	handler.requestCount++
 	handler.thread.contextMu.Lock()
 	handler.fc = fc
@@ -121,10 +122,12 @@ func (handler *regularThread) waitForRequest() string {
 }
 
 func (handler *regularThread) afterRequest() {
-	handler.fc.closeContext()
+	fc := handler.fc
+	fc.closeContext()
 	handler.thread.contextMu.Lock()
 	handler.fc = nil
 	handler.thread.contextMu.Unlock()
+	fc.release()
 }
 
 func handleRequestWithRegularPHPThreads(fc *frankenPHPContext) error {
@@ -164,6 +167,8 @@ func handleRequestWithRegularPHPThreads(fc *frankenPHPContext) error {
 
 			return nil
 		case scaleChan <- fc:
+			// The autoscaler now holds a reference to fc asynchronously.
+			fc.pooled = false
 			// the request has triggered scaling, continue to wait for a thread
 		case <-fc.ctx.Done():
 			queuedRegularThreads.Add(-1)

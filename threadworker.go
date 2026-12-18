@@ -113,11 +113,12 @@ func tearDownWorkerScript(handler *workerThread, exitStatus int) {
 
 	// if the worker request is not nil, the script might have crashed
 	// make sure to close the worker request context
-	if handler.workerFrankenPHPContext != nil {
-		handler.workerFrankenPHPContext.closeContext()
+	if fc := handler.workerFrankenPHPContext; fc != nil {
+		fc.closeContext()
 		handler.thread.contextMu.Lock()
 		handler.workerFrankenPHPContext = nil
 		handler.thread.contextMu.Unlock()
+		fc.release()
 	}
 
 	// on exit status 0 we just run the worker script again
@@ -231,6 +232,7 @@ func (handler *workerThread) waitForWorkerRequest() (bool, any) {
 	case fc = <-handler.worker.requestChan:
 	}
 
+	fc.retain()
 	handler.requestCount++
 	handler.thread.contextMu.Lock()
 	handler.workerFrankenPHPContext = fc
@@ -293,6 +295,8 @@ func go_frankenphp_finish_worker_request(threadIndex C.uintptr_t, retval *C.zval
 			fc.logger.LogAttrs(fc.ctx, slog.LevelDebug, "request handling finished", slog.String("worker", fc.worker.name), slog.Int("thread", thread.threadIndex), slog.String("url", fc.request.RequestURI))
 		}
 	}
+
+	fc.release()
 }
 
 // when frankenphp_finish_request() is directly called from PHP

@@ -390,6 +390,8 @@ func (worker *worker) handleRequest(fc *frankenPHPContext) error {
 
 			return nil
 		case workerScaleChan <- fc:
+			// The autoscaler now holds a reference to fc asynchronously.
+			fc.pooled = false
 			// the scaler may belong to the instance that replaced this worker
 			if worker.stopped.Load() {
 				worker.queuedRequests.Add(-1)

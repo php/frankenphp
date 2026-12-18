@@ -781,6 +781,43 @@ func go_write_headers(threadIndex C.uintptr_t, status C.int, headers *C.zend_lli
 	return C.bool(true)
 }
 
+type rwUnwrapper interface {
+	Unwrap() http.ResponseWriter
+}
+
+type rwReadDeadliner interface {
+	SetReadDeadline(time.Time) error
+}
+
+func unwrapReadDeadliner(rw http.ResponseWriter) rwReadDeadliner {
+	for {
+		if d, ok := rw.(rwReadDeadliner); ok {
+			return d
+		}
+		u, ok := rw.(rwUnwrapper)
+		if !ok {
+			return nil
+		}
+		rw = u.Unwrap()
+	}
+}
+
+func flushResponseWriter(rw http.ResponseWriter) error {
+	for {
+		switch f := rw.(type) {
+		case http.Flusher:
+			f.Flush()
+			return nil
+		case interface{ FlushError() error }:
+			return f.FlushError()
+		case rwUnwrapper:
+			rw = f.Unwrap()
+		default:
+			return http.ErrNotSupported
+		}
+	}
+}
+
 //export go_sapi_flush
 func go_sapi_flush(threadIndex C.uintptr_t) bool {
 	thread := phpThreads[threadIndex]
@@ -801,7 +838,7 @@ func go_sapi_flush(threadIndex C.uintptr_t) bool {
 		return true
 	}
 
-	err := http.NewResponseController(fc.responseWriter).Flush()
+	err := flushResponseWriter(fc.responseWriter)
 	if err == nil {
 		return false
 	}
@@ -826,17 +863,17 @@ func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (r
 		return 0, C.FRANKENPHP_READ_POST_OK
 	}
 
-	var rc *http.ResponseController
+	var rd rwReadDeadliner
 	if fc.requestBodyTimeout > 0 {
-		rc = http.NewResponseController(fc.responseWriter)
+		rd = unwrapReadDeadliner(fc.responseWriter)
 	}
 
 	p := unsafe.Slice((*byte)(unsafe.Pointer(cBuf)), countBytes)
 	var err error
 	for readBytes < countBytes && err == nil {
-		if rc != nil {
+		if rd != nil {
 			// reset before each read: bound a stall, not a steady upload
-			_ = rc.SetReadDeadline(time.Now().Add(fc.requestBodyTimeout))
+			_ = rd.SetReadDeadline(time.Now().Add(fc.requestBodyTimeout))
 		}
 
 		var n int
@@ -851,8 +888,8 @@ func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (r
 	}
 
 	// an expired deadline must stay: net/http drains the unread body before writing the response
-	if rc != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
-		_ = rc.SetReadDeadline(time.Time{})
+	if rd != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+		_ = rd.SetReadDeadline(time.Time{})
 	}
 
 	// PHP can't see read errors: fail the request rather than expose a truncated body.

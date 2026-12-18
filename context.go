@@ -12,8 +12,19 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
+
+var contextPool = sync.Pool{
+	New: func() any {
+		return &frankenPHPContext{
+			done:   make(chan any, 1),
+			pooled: true,
+		}
+	},
+}
 
 // frankenPHPContext provides contextual information about the Request to handle.
 type frankenPHPContext struct {
@@ -59,6 +70,42 @@ type frankenPHPContext struct {
 
 	done      chan any
 	startedAt time.Time
+
+	pooled bool
+	refs   atomic.Int32
+}
+
+func acquireContext() *frankenPHPContext {
+	fc := contextPool.Get().(*frankenPHPContext)
+	fc.pooled = true
+	fc.refs.Store(1)
+	return fc
+}
+
+func (fc *frankenPHPContext) retain() {
+	if fc.pooled {
+		fc.refs.Add(1)
+	}
+}
+
+func (fc *frankenPHPContext) release() {
+	if !fc.pooled {
+		return
+	}
+	if fc.refs.Add(-1) != 0 {
+		return
+	}
+	// Drain any unread completion signal before returning to the pool.
+	select {
+	case <-fc.done:
+	default:
+	}
+	done := fc.done
+	*fc = frankenPHPContext{
+		done:   done,
+		pooled: true,
+	}
+	contextPool.Put(fc)
 }
 
 // NewRequestWithContext creates a new FrankenPHP request context.
@@ -80,16 +127,22 @@ func NewRequestWithContext(r *http.Request, opts ...RequestOption) (*http.Reques
 }
 
 func newContextFromRequest(request *http.Request, responseWriter http.ResponseWriter, s *Server, opts ...RequestOption) (*frankenPHPContext, error) {
-	fc := &frankenPHPContext{
-		ctx:            request.Context(),
-		done:           make(chan any),
-		startedAt:      time.Now(),
-		server:         s,
-		splitPath:      s.splitPath,
-		logger:         s.logger,
-		request:        request,
-		documentRoot:   s.root,
-		responseWriter: responseWriter,
+	return newContextFromRequestWithURL(request, responseWriter, s, nil, opts...)
+}
+
+func newContextFromRequestWithURL(request *http.Request, responseWriter http.ResponseWriter, s *Server, originalURL *url.URL, opts ...RequestOption) (*frankenPHPContext, error) {
+	fc := acquireContext()
+	fc.ctx = request.Context()
+	fc.startedAt = time.Now()
+	fc.server = s
+	fc.splitPath = s.splitPath
+	fc.logger = s.logger
+	fc.request = request
+	fc.documentRoot = s.root
+	fc.responseWriter = responseWriter
+	if originalURL != nil {
+		fc.originalURL = originalURL
+		fc.requestURI = originalURL.RequestURI()
 	}
 
 	for _, o := range opts {
@@ -97,6 +150,7 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 			if _, rejected := errors.AsType[ErrRejected](err); rejected {
 				fc.reject(err)
 			}
+			fc.release()
 
 			return nil, err
 		}
@@ -128,6 +182,7 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 		} else {
 			var err error
 			if fc.documentRoot, err = os.Getwd(); err != nil {
+				fc.release()
 				return nil, err
 			}
 		}
@@ -146,6 +201,7 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 
 	if err := splitCgiPath(fc); err != nil {
 		fc.reject(err)
+		fc.release()
 
 		return nil, err
 	}
@@ -224,12 +280,16 @@ func (fc *frankenPHPContext) closeContext() {
 		return
 	}
 
-	// Snapshot before close(fc.done): that call is what eventually lets the
+	// Snapshot before signaling fc.done: that call is what eventually lets the
 	// handler return and cancels request.Context(), so clientHasClosed()
 	// must be read before it, not after.
 	fc.clientHadClosed = fc.clientHasClosed()
-	close(fc.done)
 	fc.isDone = true
+	if fc.pooled {
+		fc.done <- nil
+		return
+	}
+	close(fc.done)
 }
 
 // validate checks if the request should be outright rejected
