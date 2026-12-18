@@ -809,6 +809,8 @@ static int frankenphp_worker_request_startup() {
 
     /* Keep the current execution context */
     sapi_activate();
+    /* Optimization: skip sapi_deactivate()'s post-body drain CGO round-trip on
+     * bodyless requests */
     if (request_has_no_body) {
       SG(post_read) = true;
     }
@@ -2101,6 +2103,8 @@ static void *php_thread(void *arg) {
         continue;
       }
 
+      /* Optimization: skip sapi_deactivate()'s post-body drain CGO round-trip
+       * on bodyless requests */
       if (request_has_no_body) {
         SG(post_read) = true;
       }
