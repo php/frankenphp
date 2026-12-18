@@ -2,6 +2,7 @@
 #include <SAPI.h>
 #include <Zend/zend_alloc.h>
 #include <Zend/zend_exceptions.h>
+#include <Zend/zend_gc.h>
 #include <Zend/zend_interfaces.h>
 #include <Zend/zend_smart_str.h>
 #include <errno.h>
@@ -461,8 +462,12 @@ static void frankenphp_free_request_context() {
 }
 
 static bool frankenphp_release_super_globals_once() {
-  bool released =
+  zend_gc_status gc_before;
+  zend_gc_get_status(&gc_before);
+
+  bool may_have_run_dtor =
       zend_hash_del(&EG(symbol_table), frankenphp_strings.session) == SUCCESS;
+  bool released_compound = false;
 
   zend_auto_global *auto_global;
   zend_string *_env = ZSTR_KNOWN(ZEND_STR_AUTOGLOBAL_ENV);
@@ -484,12 +489,34 @@ static bool frankenphp_release_super_globals_once() {
     zval garbage;
     ZVAL_COPY_VALUE(&garbage, value);
     ZVAL_EMPTY_ARRAY(value);
+    /* A destructor can run directly if garbage hits refcount 0, or indirectly
+     * if zval_ptr_dtor() triggers synchronous cycle collection via
+     * gc_possible_root(). Check gc_after.runs below to catch the latter. */
+    bool is_compound = Z_REFCOUNTED(garbage) && Z_TYPE(garbage) != IS_STRING;
+    bool can_dtor = is_compound && Z_REFCOUNT(garbage) == 1;
     zval_ptr_dtor(&garbage);
-    released = true;
+    if (is_compound) {
+      released_compound = true;
+    }
+    if (UNEXPECTED(can_dtor)) {
+      may_have_run_dtor = true;
+    }
   }
   ZEND_HASH_FOREACH_END();
 
-  return released;
+  if (!may_have_run_dtor && released_compound) {
+    if (UNEXPECTED(gc_collect_cycles != zend_gc_collect_cycles)) {
+      may_have_run_dtor = true;
+    } else {
+      zend_gc_status gc_after;
+      zend_gc_get_status(&gc_after);
+      if (UNEXPECTED(gc_after.runs != gc_before.runs)) {
+        may_have_run_dtor = true;
+      }
+    }
+  }
+
+  return may_have_run_dtor;
 }
 
 /* Destructors must run before the next client's output is active */
@@ -499,21 +526,37 @@ static void frankenphp_release_super_globals() {
   }
 }
 
+static inline void frankenphp_reset_empty_http_global(int track_var,
+                                                      zend_string *name) {
+  zval *global = &PG(http_globals)[track_var];
+  if (UNEXPECTED(Z_REFCOUNTED_P(global))) {
+    zval_ptr_dtor_nogc(global);
+  }
+  ZVAL_EMPTY_ARRAY(global);
+  zval *existing = zend_hash_find(&EG(symbol_table), name);
+  if (EXPECTED(existing != NULL && Z_TYPE_P(existing) == IS_ARRAY &&
+               Z_ARR_P(existing) == Z_ARR_P(global))) {
+    return;
+  }
+  zend_hash_update(&EG(symbol_table), name, global);
+}
+
 /* reset all 'auto globals' in worker mode except of $_ENV
  * see: php_hash_environment() */
 static void frankenphp_reset_super_globals() {
-  zend_try {
-    /* only $_FILES needs to be flushed explicitly
-     * $_GET, $_POST, $_COOKIE and $_SERVER are flushed on reimport
-     * $_ENV is not flushed
-     * for more info see: php_startup_auto_globals()
-     */
-    zval *files = &PG(http_globals)[TRACK_VARS_FILES];
-    zval_ptr_dtor_nogc(files);
-    memset(files, 0, sizeof(*files));
+  /* only $_FILES needs to be flushed explicitly
+   * $_GET, $_POST, $_COOKIE and $_SERVER are flushed on reimport
+   * $_ENV is not flushed
+   * for more info see: php_startup_auto_globals()
+   */
+  zval *files = &PG(http_globals)[TRACK_VARS_FILES];
+  if (UNEXPECTED(Z_REFCOUNTED_P(files))) {
+    zend_try { zval_ptr_dtor_nogc(files); }
+    zend_end_try();
   }
-  zend_end_try();
+  ZVAL_UNDEF(files);
 
+  bool default_treat = sapi_module.treat_data == php_default_treat_data;
   zend_auto_global *auto_global;
   zend_string *_env = ZSTR_KNOWN(ZEND_STR_AUTOGLOBAL_ENV);
   zend_string *_server = ZSTR_KNOWN(ZEND_STR_AUTOGLOBAL_SERVER);
@@ -535,8 +578,35 @@ static void frankenphp_reset_super_globals() {
             auto_global->auto_global_callback(auto_global->name);
       }
     } else if (auto_global->auto_global_callback) {
-      /* $_GET, $_POST, $_COOKIE, $_FILES are reimported here */
-      auto_global->armed = auto_global->auto_global_callback(auto_global->name);
+      /* $_GET, $_POST, $_COOKIE, $_FILES are reimported here; bind the
+       * immutable empty array directly when there is no data to parse so we
+       * skip per-request HashTable allocation and destruction. */
+      if (default_treat &&
+          zend_string_equals_literal(auto_global->name, "_GET") &&
+          (SG(request_info).query_string == NULL ||
+           SG(request_info).query_string[0] == '\0')) {
+        frankenphp_reset_empty_http_global(TRACK_VARS_GET, auto_global->name);
+        auto_global->armed = false;
+      } else if (zend_string_equals_literal(auto_global->name, "_POST") &&
+                 (SG(request_info).request_method == NULL ||
+                  strcasecmp(SG(request_info).request_method, "POST") != 0)) {
+        frankenphp_reset_empty_http_global(TRACK_VARS_POST, auto_global->name);
+        auto_global->armed = false;
+      } else if (default_treat &&
+                 zend_string_equals_literal(auto_global->name, "_COOKIE") &&
+                 (SG(request_info).cookie_data == NULL ||
+                  SG(request_info).cookie_data[0] == '\0')) {
+        frankenphp_reset_empty_http_global(TRACK_VARS_COOKIE,
+                                           auto_global->name);
+        auto_global->armed = false;
+      } else if (zend_string_equals_literal(auto_global->name, "_FILES") &&
+                 Z_TYPE(PG(http_globals)[TRACK_VARS_FILES]) == IS_UNDEF) {
+        frankenphp_reset_empty_http_global(TRACK_VARS_FILES, auto_global->name);
+        auto_global->armed = false;
+      } else {
+        auto_global->armed =
+            auto_global->auto_global_callback(auto_global->name);
+      }
     } else {
       /* $_SESSION will land here (not an http_global) */
       auto_global->armed = 0;
