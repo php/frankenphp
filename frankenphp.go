@@ -828,13 +828,15 @@ func go_read_cookies(threadIndex C.uintptr_t) *C.char {
 		return nil
 	}
 
-	cookie := strings.Join(request.Header.Values("Cookie"), "; ")
+	cookie := strings.Join(request.Header["Cookie"], "; ")
 	if cookie == "" {
 		return nil
 	}
 
 	// remove potential null bytes
-	cookie = strings.ReplaceAll(cookie, "\x00", "")
+	if strings.IndexByte(cookie, 0) >= 0 {
+		cookie = strings.ReplaceAll(cookie, "\x00", "")
+	}
 
 	// freed in frankenphp_free_request_context()
 	return C.CString(cookie)
