@@ -267,8 +267,7 @@ func (fc *frankenPHPContext) clientHasClosed() bool {
 		return false // not in HTTP context
 	}
 
-	// Err() performs a lock-free atomic load on cancelCtx without lazily
-	// allocating the Done() channel and acquiring cancelCtx.mu on every request.
+	// Checking Err avoids allocating the context's Done channel.
 	return fc.ctx.Err() != nil
 }
 
