@@ -2103,3 +2103,50 @@ func TestUncommonHeadersSanitizationAndFilter(t *testing.T) {
 		})
 	}
 }
+
+func TestEmptyProcessEnvironmentLifecycle(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestEmptyProcessEnvironmentLifecycleChild$", "-test.v")
+	cmd.Env = append(os.Environ(), "FRANKENPHP_EMPTY_ENV_CHILD=1")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+}
+
+func TestEmptyProcessEnvironmentLifecycleChild(t *testing.T) {
+	if os.Getenv("FRANKENPHP_EMPTY_ENV_CHILD") != "1" {
+		t.Skip("helper subprocess for TestEmptyProcessEnvironmentLifecycle")
+	}
+
+	os.Clearenv()
+
+	checkOnce := func() {
+		require.NoError(t, frankenphp.Init(
+			frankenphp.WithNumThreads(1),
+			frankenphp.WithPhpIni(map[string]string{"variables_order": "EGPCS"}),
+		))
+		defer frankenphp.Shutdown()
+
+		for range 2 {
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/empty-env.php", nil)
+			req, err := frankenphp.NewRequestWithContext(req, frankenphp.WithRequestDocumentRoot(testDataDir, false))
+			require.NoError(t, err)
+			w := httptest.NewRecorder()
+			require.NoError(t, frankenphp.ServeHTTP(w, req))
+			require.Equal(t, http.StatusOK, w.Code)
+
+			var res map[string]any
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+			assert.Equal(t, []any{}, res["getenv"])
+			assert.Equal(t, []any{}, res["env"])
+			assert.Equal(t, "CGI/1.1", res["gateway_interface"])
+			assert.Equal(t, "FrankenPHP", res["server_software"])
+			assert.Equal(t, "", res["auth_type"])
+			assert.Equal(t, "", res["remote_ident"])
+			assert.Nil(t, res["mutated_server"])
+		}
+	}
+
+	// Run across an in-process Shutdown/Init cycle to verify the empty immutable
+	// snapshots remain valid after restart.
+	checkOnce()
+	checkOnce()
+}

@@ -245,7 +245,7 @@ func addKnownVariablesAndHeadersToServer(thread *phpThread, fc *frankenPHPContex
 		if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 &&
 			ok10 && ok11 && ok12 && ok13 && ok14 && ok15 && ok16 && ok17 {
 			*sv = C.frankenphp_server_vars{
-				total_num_vars:           C.size_t(29 + len(request.Header) + len(fc.env) + lengthOfEnv),
+				total_num_vars:           C.size_t(29 + len(request.Header) + lengthOfEnv),
 				remote_addr:              cIP,
 				remote_addr_len:          C.size_t(len(ip)),
 				remote_host:              cIP,
@@ -309,7 +309,7 @@ func addKnownVariablesAndHeadersToServer(thread *phpThread, fc *frankenPHPContex
 	vars := C.frankenphp_server_vars{
 		// approximate total length to avoid array re-hashing:
 		// 29 CGI vars + headers + environment
-		total_num_vars: C.size_t(29 + len(request.Header) + len(fc.env) + lengthOfEnv),
+		total_num_vars: C.size_t(29 + len(request.Header) + lengthOfEnv),
 
 		// CGI vars with variable values
 		remote_addr:         toUnsafeChar(ip),
