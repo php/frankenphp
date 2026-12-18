@@ -139,6 +139,7 @@ HashTable *main_thread_env = NULL;
 #endif
 
 static THREAD_LOCAL uintptr_t thread_index;
+static THREAD_LOCAL bool is_frankenphp_thread = false;
 static THREAD_LOCAL bool is_worker_thread = false;
 /* putenv() overrides layered over the other env tables, an IS_NULL entry
  * unsets the variable */
@@ -161,6 +162,9 @@ typedef struct {
 static THREAD_LOCAL frankenphp_server_ctx frankenphp_local_server_ctx;
 
 uintptr_t frankenphp_thread_index(void) {
+  if (EXPECTED(is_frankenphp_thread)) {
+    return thread_index;
+  }
   frankenphp_server_ctx *ctx = (frankenphp_server_ctx *)SG(server_context);
   /* Fall back to the OS thread's own TLS before
    * frankenphp_update_request_context(). */
@@ -622,46 +626,56 @@ static void frankenphp_release_request_bodies(php_stream *request_body) {
 /* Reset session state between worker requests, preserving user handlers.
  * Based on php_rshutdown_session_globals() + php_rinit_session_globals(). */
 static void frankenphp_reset_session_state(void) {
-  if (PS(session_status) == php_session_active) {
+#ifdef ZTS
+#ifdef ZEND_ENABLE_STATIC_TSRMLS_CACHE
+  php_ps_globals *ps = TSRMG_BULK_STATIC(ps_globals_id, php_ps_globals *);
+#else
+  php_ps_globals *ps = TSRMG_BULK(ps_globals_id, php_ps_globals *);
+#endif
+#else
+  php_ps_globals *ps = &ps_globals;
+#endif
+
+  if (ps->session_status == php_session_active) {
     php_session_flush(1);
   }
 
-  if (!Z_ISUNDEF(PS(http_session_vars))) {
-    zval_ptr_dtor(&PS(http_session_vars));
-    ZVAL_UNDEF(&PS(http_session_vars));
+  if (!Z_ISUNDEF(ps->http_session_vars)) {
+    zval_ptr_dtor(&ps->http_session_vars);
+    ZVAL_UNDEF(&ps->http_session_vars);
   }
 
-  if (PS(mod_data) || PS(mod_user_implemented)) {
-    zend_try { PS(mod)->s_close(&PS(mod_data)); }
+  if (ps->mod_data || ps->mod_user_implemented) {
+    zend_try { ps->mod->s_close(&ps->mod_data); }
     zend_end_try();
   }
 
-  if (PS(id)) {
-    zend_string_release_ex(PS(id), 0);
-    PS(id) = NULL;
+  if (ps->id) {
+    zend_string_release_ex(ps->id, 0);
+    ps->id = NULL;
   }
 
-  if (PS(session_vars)) {
-    zend_string_release_ex(PS(session_vars), 0);
-    PS(session_vars) = NULL;
+  if (ps->session_vars) {
+    zend_string_release_ex(ps->session_vars, 0);
+    ps->session_vars = NULL;
   }
 
-  /* PS(mod_user_class_name) and PS(mod_user_names) are preserved */
+  /* ps->mod_user_class_name and ps->mod_user_names are preserved */
 
 #if PHP_VERSION_ID >= 80300
-  if (PS(session_started_filename)) {
-    zend_string_release(PS(session_started_filename));
-    PS(session_started_filename) = NULL;
-    PS(session_started_lineno) = 0;
+  if (ps->session_started_filename) {
+    zend_string_release(ps->session_started_filename);
+    ps->session_started_filename = NULL;
+    ps->session_started_lineno = 0;
   }
 #endif
 
-  PS(session_status) = php_session_none;
-  PS(in_save_handler) = 0;
-  PS(set_handler) = 0;
-  PS(mod_data) = NULL;
-  PS(mod_user_is_open) = 0;
-  PS(define_sid) = 1;
+  ps->session_status = php_session_none;
+  ps->in_save_handler = 0;
+  ps->set_handler = 0;
+  ps->mod_data = NULL;
+  ps->mod_user_is_open = 0;
+  ps->define_sid = 1;
 }
 #endif
 
@@ -1677,9 +1691,8 @@ static char *frankenphp_read_cookies(void) {
 }
 
 /* all variables with well defined keys can safely be registered like this */
-static inline void frankenphp_register_trusted_var(zend_string *z_key,
-                                                   char *value, size_t val_len,
-                                                   HashTable *ht) {
+static void frankenphp_register_trusted_var(zend_string *z_key, char *value,
+                                            size_t val_len, HashTable *ht) {
   if (value == NULL) {
     zval empty;
     ZVAL_EMPTY_STRING(&empty);
@@ -1688,7 +1701,7 @@ static inline void frankenphp_register_trusted_var(zend_string *z_key,
   }
   size_t new_val_len = val_len;
 
-  if (!should_filter_var ||
+  if (EXPECTED(!should_filter_var) ||
       sapi_module.input_filter(PARSE_SERVER, ZSTR_VAL(z_key), &value,
                                new_val_len, &new_val_len)) {
     zval z_value;
@@ -2032,6 +2045,7 @@ static void frankenphp_destroy_thread_persistent_list(void) {
 
 static void *php_thread(void *arg) {
   thread_index = (uintptr_t)arg;
+  is_frankenphp_thread = true;
   char thread_name[16] = {0};
   snprintf(thread_name, 16, "php-%" PRIxPTR, thread_index);
   set_thread_name(thread_name);
