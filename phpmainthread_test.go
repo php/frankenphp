@@ -49,12 +49,14 @@ func TestTransitionRegularThreadToWorkerThread(t *testing.T) {
 	// transition to regular thread
 	convertToRegularThread(phpThreads[0])
 	assert.IsType(t, &regularThread{}, phpThreads[0].handler)
+	regular := regularThreads.requests.Load()
 
 	// transition to worker thread
 	worker := getDummyWorker(t, "transition-worker-1.php")
 	convertToWorkerThread(phpThreads[0], worker)
 	assert.IsType(t, &workerThread{}, phpThreads[0].handler)
 	assert.Len(t, worker.threads.snapshot(), 1)
+	assert.NotEqual(t, (*regular)[0], (*worker.threads.requests.Load())[0])
 
 	// transition back to inactive thread
 	convertToInactiveThread(phpThreads[0])
@@ -79,6 +81,7 @@ func TestTransitionAThreadBetween2DifferentWorkers(t *testing.T) {
 	assert.Same(t, firstWorker, firstHandler.worker)
 	assert.Len(t, firstWorker.threads.snapshot(), 1)
 	assert.Len(t, secondWorker.threads.snapshot(), 0)
+	first := firstWorker.threads.requests.Load()
 
 	// convert to second worker thread
 	convertToWorkerThread(phpThreads[0], secondWorker)
@@ -86,6 +89,7 @@ func TestTransitionAThreadBetween2DifferentWorkers(t *testing.T) {
 	assert.Same(t, secondWorker, secondHandler.worker)
 	assert.Len(t, firstWorker.threads.snapshot(), 0)
 	assert.Len(t, secondWorker.threads.snapshot(), 1)
+	assert.NotEqual(t, (*first)[0], (*secondWorker.threads.requests.Load())[0])
 
 	drainPHPThreads()
 	assert.Nil(t, phpThreads)

@@ -129,18 +129,11 @@ func handleRequestWithRegularPHPThreads(fc *frankenPHPContext) error {
 
 	runtime.Gosched()
 
-	if queuedRegularThreads.Load() == 0 {
-		for _, thread := range regularThreads.snapshot() {
-			select {
-			case thread.requestChan <- fc:
-				<-fc.done
-				metrics.StopRequest()
+	if queuedRegularThreads.Load() == 0 && regularThreads.tryDispatch(fc) {
+		<-fc.done
+		metrics.StopRequest()
 
-				return nil
-			default:
-				// thread was not available
-			}
-		}
+		return nil
 	}
 
 	// if no thread was available, mark the request as queued and fan it out to all threads

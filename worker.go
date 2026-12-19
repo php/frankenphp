@@ -305,19 +305,11 @@ func (worker *worker) handleRequest(fc *frankenPHPContext) error {
 
 	runtime.Gosched()
 
-	if worker.queuedRequests.Load() == 0 {
-		// dispatch requests to all worker threads in order
-		for _, thread := range worker.threads.snapshot() {
-			select {
-			case thread.requestChan <- fc:
-				<-fc.done
-				metrics.StopWorkerRequest(worker.name, time.Since(fc.startedAt))
+	if worker.queuedRequests.Load() == 0 && worker.threads.tryDispatch(fc) {
+		<-fc.done
+		metrics.StopWorkerRequest(worker.name, time.Since(fc.startedAt))
 
-				return nil
-			default:
-				// thread is busy, continue
-			}
-		}
+		return nil
 	}
 
 	// if no thread was available, mark the request as queued and apply the scaling strategy

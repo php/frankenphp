@@ -7,12 +7,11 @@ import (
 )
 
 // threadPool holds active PHP threads for a worker or the regular thread pool.
-// Writers synchronize on mu and publish an immutable cloned snapshot so request
-// dispatch reads the slice lock-free without nil checks.
+// Dispatch snapshots capture each assignment's channel so threads can be reused.
 type threadPool struct {
-	mu    sync.Mutex
-	items []*phpThread
-	snap  atomic.Pointer[[]*phpThread]
+	mu       sync.Mutex
+	items    []*phpThread
+	requests atomic.Pointer[[]chan<- *frankenPHPContext]
 }
 
 func newThreadPool(capacity int) *threadPool {
@@ -23,11 +22,11 @@ func newThreadPool(capacity int) *threadPool {
 }
 
 func (p *threadPool) publishLocked() {
-	snap := slices.Clone(p.items)
-	if snap == nil {
-		snap = []*phpThread{}
+	requests := make([]chan<- *frankenPHPContext, len(p.items))
+	for i, thread := range p.items {
+		requests[i] = thread.requestChan
 	}
-	p.snap.Store(&snap)
+	p.requests.Store(&requests)
 }
 
 func (p *threadPool) reset(capacity int) {
@@ -66,11 +65,25 @@ func (p *threadPool) detach(thread *phpThread) {
 	p.mu.Unlock()
 }
 
-// return a snapshot for safe iteration, the actual threads might change anytime
+func (p *threadPool) tryDispatch(fc *frankenPHPContext) bool {
+	for _, ch := range *p.requests.Load() {
+		select {
+		case ch <- fc:
+			return true
+		default:
+		}
+	}
+
+	return false
+}
+
 func (p *threadPool) snapshot() []*phpThread {
-	return *p.snap.Load()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return slices.Clone(p.items)
 }
 
 func (p *threadPool) count() int {
-	return len(*p.snap.Load())
+	return len(*p.requests.Load())
 }

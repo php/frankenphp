@@ -52,7 +52,6 @@ type threadHandler interface {
 func newPHPThread(threadIndex int) *phpThread {
 	return &phpThread{
 		threadIndex: threadIndex,
-		requestChan: make(chan *frankenPHPContext),
 		state:       state.NewThreadState(),
 	}
 }
@@ -279,6 +278,8 @@ func (thread *phpThread) setHandler(handler threadHandler) {
 
 	thread.state.WaitFor(state.TransitionInProgress)
 	thread.handler = handler
+	// Stale pool snapshots must never reach the new handler.
+	thread.requestChan = make(chan *frankenPHPContext)
 	thread.drainChan = make(chan struct{})
 	thread.state.Set(state.TransitionComplete)
 }
