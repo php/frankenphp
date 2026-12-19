@@ -15,6 +15,7 @@ import (
 	"github.com/dunglas/frankenphp/internal/memory"
 	"github.com/dunglas/frankenphp/internal/state"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var testDataPath, _ = filepath.Abs("./testdata")
@@ -93,6 +94,93 @@ func TestTransitionAThreadBetween2DifferentWorkers(t *testing.T) {
 
 	drainPHPThreads()
 	assert.Nil(t, phpThreads)
+}
+
+func TestStaleDispatchSnapshotDoesNotReachReassignedThread(t *testing.T) {
+	setupGlobals(t)
+
+	worker1Path := filepath.Join(testDataPath, "transition-worker-1.php")
+	worker2Path := filepath.Join(testDataPath, "transition-worker-2.php")
+	require.NoError(t, Init(
+		WithNumThreads(1),
+		WithWorkers("worker-1", worker1Path, 1, WithWorkerMaxFailures(0)),
+		WithWorkers("worker-2", worker2Path, 1, WithWorkerMaxFailures(0)),
+	))
+
+	worker1 := globalWorkersByPath[worker1Path]
+	worker2 := globalWorkersByPath[worker2Path]
+
+	// Keep a single active thread so each target pool must serve requests on the reassigned thread.
+	convertToInactiveThread(regularThreads.snapshot()[0])
+	convertToInactiveThread(worker2.threads.snapshot()[0])
+	thread := worker1.threads.snapshot()[0]
+
+	waitUntilWaiting := func() {
+		t.Helper()
+		thread.state.WaitFor(state.Ready)
+		require.Eventually(t, thread.state.IsInWaitingState, 5*time.Second, time.Millisecond)
+	}
+	assertStaleChannelCannotDispatch := func(stale chan<- *frankenPHPContext, script string) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "http://localhost/"+script, nil)
+		fc, err := newContextFromRequest(r, httptest.NewRecorder(), fallbackServer, WithRequestDocumentRoot(testDataPath, false))
+		require.NoError(t, err)
+
+		select {
+		case stale <- fc:
+			<-fc.done
+			t.Fatal("stale dispatch channel delivered a request to a reassigned thread")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+
+	// Autoscaler path: worker-1 -> inactive -> worker-2
+	waitUntilWaiting()
+	staleW1 := worker1.threads.channels()
+	require.Len(t, staleW1, 1)
+
+	convertToInactiveThread(thread)
+	convertToWorkerThread(thread, worker2)
+	waitUntilWaiting()
+
+	assertStaleChannelCannotDispatch(staleW1[0], "transition-worker-1.php")
+	assertRequestBody(t, "http://localhost/transition-worker-2.php", "Hello from worker 2")
+
+	// worker-2 -> regular
+	waitUntilWaiting()
+	staleW2 := worker2.threads.channels()
+	require.Len(t, staleW2, 1)
+
+	convertToRegularThread(thread)
+	waitUntilWaiting()
+
+	assertStaleChannelCannotDispatch(staleW2[0], "transition-worker-2.php")
+	assertRequestBody(t, "http://localhost/transition-regular.php", "Hello from regular thread")
+
+	// regular -> worker-1
+	waitUntilWaiting()
+	staleRegular := regularThreads.channels()
+	require.Len(t, staleRegular, 1)
+
+	convertToWorkerThread(thread, worker1)
+	waitUntilWaiting()
+
+	assertStaleChannelCannotDispatch(staleRegular[0], "transition-regular.php")
+	assertRequestBody(t, "http://localhost/transition-worker-1.php", "Hello from worker 1")
+
+	// worker-1 -> inactive -> worker-1 (re-assigned to the same worker)
+	waitUntilWaiting()
+	staleW1Again := worker1.threads.channels()
+	require.Len(t, staleW1Again, 1)
+
+	convertToInactiveThread(thread)
+	assertStaleChannelCannotDispatch(staleW1Again[0], "transition-worker-1.php")
+
+	convertToWorkerThread(thread, worker1)
+	waitUntilWaiting()
+
+	assertStaleChannelCannotDispatch(staleW1Again[0], "transition-worker-1.php")
+	assertRequestBody(t, "http://localhost/transition-worker-1.php", "Hello from worker 1")
 }
 
 // try all possible handler transitions
