@@ -150,8 +150,8 @@ func (thread *phpThread) releaseAfterFailedReboot(handler threadHandler) {
 		if w.onThreadShutdown != nil {
 			w.onThreadShutdown(thread.threadIndex)
 		}
-		w.detachThread(thread)
-		go restoreThread(mt, w.num, w.threadsSnapshot, func() (*phpThread, error) { return addWorkerThread(w) })
+		w.threads.detach(thread)
+		go restoreThread(mt, w.num, w.threads.snapshot, func() (*phpThread, error) { return addWorkerThread(w) })
 	}
 
 	thread.state.Set(state.Reserved)

@@ -275,18 +275,6 @@ func unlockStartup() {
 	}
 }
 
-func (worker *worker) attachThread(thread *phpThread) {
-	worker.threads.attach(thread)
-}
-
-func (worker *worker) detachThread(thread *phpThread) {
-	worker.threads.detach(thread)
-}
-
-func (worker *worker) threadsSnapshot() []*phpThread {
-	return worker.threads.snapshot()
-}
-
 func (worker *worker) countThreads() int {
 	return worker.threads.count()
 }
