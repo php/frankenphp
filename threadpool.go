@@ -14,11 +14,12 @@ type threadPool struct {
 	requests atomic.Pointer[[]chan<- *frankenPHPContext]
 }
 
-func newThreadPool(capacity int) *threadPool {
-	p := &threadPool{}
-	p.reset(capacity)
+func (p *threadPool) channels() []chan<- *frankenPHPContext {
+	if requests := p.requests.Load(); requests != nil {
+		return *requests
+	}
 
-	return p
+	return nil
 }
 
 func (p *threadPool) publishLocked() {
@@ -66,7 +67,7 @@ func (p *threadPool) detach(thread *phpThread) {
 }
 
 func (p *threadPool) tryDispatch(fc *frankenPHPContext) bool {
-	for _, ch := range *p.requests.Load() {
+	for _, ch := range p.channels() {
 		select {
 		case ch <- fc:
 			return true
@@ -82,8 +83,4 @@ func (p *threadPool) snapshot() []*phpThread {
 	defer p.mu.Unlock()
 
 	return slices.Clone(p.items)
-}
-
-func (p *threadPool) count() int {
-	return len(*p.requests.Load())
 }

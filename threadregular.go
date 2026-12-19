@@ -22,7 +22,7 @@ type regularThread struct {
 }
 
 var (
-	regularThreads       = newThreadPool(0)
+	regularThreads       threadPool
 	numRegularThreads    int
 	regularRequestChan   = make(chan *frankenPHPContext)
 	queuedRegularThreads = atomic.Int32{}

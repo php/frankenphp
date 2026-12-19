@@ -28,7 +28,7 @@ type worker struct {
 	maxThreads             int
 	requestOptions         []RequestOption
 	requestChan            chan *frankenPHPContext
-	threads                *threadPool
+	threads                threadPool
 	maxConsecutiveFailures int
 	onThreadReady          func(int)
 	onThreadShutdown       func(int)
@@ -209,13 +209,13 @@ func newWorker(o workerOpt) (*worker, error) {
 		num:                    o.num,
 		maxThreads:             o.maxThreads,
 		requestChan:            make(chan *frankenPHPContext),
-		threads:                newThreadPool(o.num),
 		maxConsecutiveFailures: o.maxConsecutiveFailures,
 		onThreadReady:          o.onThreadReady,
 		onThreadShutdown:       o.onThreadShutdown,
 		server:                 o.server,
 	}
 
+	w.threads.reset(o.num)
 	w.configureMercure(&o)
 
 	w.requestOptions = append(
@@ -276,7 +276,7 @@ func unlockStartup() {
 }
 
 func (worker *worker) countThreads() int {
-	return worker.threads.count()
+	return len(worker.threads.channels())
 }
 
 // check if max_threads has been reached
@@ -285,7 +285,7 @@ func (worker *worker) isAtThreadLimit() bool {
 		return false
 	}
 
-	return worker.threads.count() >= worker.maxThreads
+	return worker.countThreads() >= worker.maxThreads
 }
 
 func (worker *worker) handleRequest(fc *frankenPHPContext) error {
