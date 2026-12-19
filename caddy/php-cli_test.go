@@ -10,6 +10,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestPHPCLIFallback(t *testing.T) {
+	for _, arg := range []string{"run", "php-server", "php-cli", "help", "-h", "--help", "-v", "--version=true", "__complete", "__completeNoDesc"} {
+		assert.True(t, isCaddyCommand([]string{arg}), arg)
+	}
+	assert.True(t, isCaddyCommand([]string{"--config", "Caddyfile", "adapt"}))
+
+	assert.False(t, isCaddyCommand([]string{"artisan", "schedule:run", "--verbose"}))
+	assert.False(t, isCaddyCommand([]string{"path with spaces/script.php", "run"}))
+	assert.False(t, isCaddyCommand([]string{"-d", "memory_limit=128M", "-r", "echo 42;"}))
+	assert.False(t, isCaddyCommand([]string{"-r", "echo 42;", "--", "version"}))
+}
+
 func TestResolveEmbeddedScript(t *testing.T) {
 	app := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(app, "bin"), 0o755))
