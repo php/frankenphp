@@ -1950,6 +1950,13 @@ static void set_thread_name(char *thread_name) {
 
 /* Like php-fpm, answer a script that can't be opened instead of compiling it */
 static bool open_primary_script(zend_file_handle *file_handle) {
+  /* Like php_fopen_primary_script(): lets opcache serve a cached script
+   * without opening the file */
+  zend_string *resolved_path = zend_resolve_path(file_handle->filename);
+  if (resolved_path) {
+    zend_string_release_ex(resolved_path, false);
+  }
+
   bool orig_display_errors = PG(display_errors);
   PG(display_errors) = 0;
   zend_result result = zend_stream_open(file_handle);
