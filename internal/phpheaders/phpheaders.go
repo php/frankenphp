@@ -116,31 +116,51 @@ var CommonRequestHeaders = map[string]string{
 	"X-Real-Ip":                 "HTTP_X_REAL_IP",
 }
 
+type headerEntry struct {
+	name string
+	// direct is true only for nonempty names made up of ASCII letters, digits,
+	// hyphens, and underscores (sufficient condition for direct insertion into
+	// $_SERVER when input filtering is disabled).
+	direct bool
+}
+
 // Cache up to 256 uncommon headers
 // This is ~2.5x faster than converting the header each time
 var (
-	headerKeyCache = otter.Must(&otter.Options[string, string]{MaximumSize: 256})
-	loader         = otter.LoaderFunc[string, string](func(_ context.Context, key string) (string, error) {
-		return headerName(key), nil
+	headerKeyCache = otter.Must(&otter.Options[string, headerEntry]{MaximumSize: 256})
+	loader         = otter.LoaderFunc[string, headerEntry](func(_ context.Context, key string) (headerEntry, error) {
+		return buildHeaderEntry(key), nil
 	})
 )
 
 // GetUnCommonHeader must not take the request context: otter returns its error on a cache miss once it is canceled.
 func GetUnCommonHeader(key string) string {
-	phpHeaderKey, err := headerKeyCache.Get(context.Background(), key, loader)
+	keyName, _ := UncommonHeaderKey(key)
+	return keyName
+}
+
+// UncommonHeaderKey returns the NUL-terminated PHP $_SERVER key for an uncommon
+// HTTP header and whether it may be inserted directly when filtering is disabled.
+func UncommonHeaderKey(key string) (keyName string, direct bool) {
+	e, err := headerKeyCache.Get(context.Background(), key, loader)
 	if err != nil {
 		panic(err)
 	}
 
-	return phpHeaderKey
+	return e.name, e.direct
 }
 
-// headerName converts a validated ASCII header name to its NUL-terminated PHP variable name.
-// net/http rejects invalid header names before they reach the handler.
 func headerName(key string) string {
+	return buildHeaderEntry(key).name
+}
+
+// buildHeaderEntry converts a validated ASCII header name to its NUL-terminated PHP variable name.
+// net/http rejects invalid header names before they reach the handler.
+func buildHeaderEntry(key string) headerEntry {
 	var b strings.Builder
 	b.Grow(len(key) + len("HTTP_") + 1)
 	b.WriteString("HTTP_")
+	direct := len(key) > 0
 	for i := range len(key) {
 		c := key[i]
 		switch {
@@ -148,9 +168,12 @@ func headerName(key string) string {
 			c -= 'a' - 'A'
 		case c == '-':
 			c = '_'
+		case (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_':
+		default:
+			direct = false
 		}
 		b.WriteByte(c)
 	}
 	b.WriteByte(0)
-	return b.String()
+	return headerEntry{name: b.String(), direct: direct}
 }

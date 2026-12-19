@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -367,4 +368,125 @@ func TestRequestBodyRereadAfterError(t *testing.T) {
 			})
 		}
 	}, &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1)}})
+}
+
+// Bodyless requests (nil Body or http.NoBody with no declared bytes) must skip
+// SAPI deactivation's read_post drain callback, while a subsequent custom reader
+// (even with ContentLength == 0) must still deliver its exact bytes.
+func TestBodylessPostDrainSkipped(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts *testOptions
+	}{
+		{
+			name: "classic",
+			opts: &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1)}},
+		},
+		{
+			name: "worker",
+			opts: &testOptions{workerScript: "input.php", nbWorkers: 1, nbParallelRequests: 1},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+				frankenphp.TrackReadPostCalls(true)
+				t.Cleanup(func() { frankenphp.TrackReadPostCalls(false) })
+
+				for _, bodyCase := range []struct {
+					name string
+					body io.ReadCloser
+				}{
+					{"nil body", nil},
+					{"http.NoBody", http.NoBody},
+				} {
+					t.Run(bodyCase.name, func(t *testing.T) {
+						frankenphp.TrackReadPostCalls(true)
+						req := httptest.NewRequest(http.MethodPost, "http://example.com/input.php", nil)
+						req.Body = bodyCase.body
+						req.ContentLength = 0
+
+						body, resp := testRequest(req, handler, t)
+						assert.Equal(t, http.StatusOK, resp.StatusCode)
+						assert.Equal(t, "", body)
+						assert.Equal(t, int64(0), frankenphp.ReadPostCallCount())
+					})
+				}
+
+				t.Run("custom reader with zero ContentLength", func(t *testing.T) {
+					frankenphp.TrackReadPostCalls(true)
+					req := httptest.NewRequest(http.MethodPost, "http://example.com/input.php", nil)
+					req.Body = io.NopCloser(strings.NewReader("custom-body-bytes"))
+					req.ContentLength = 0
+
+					body, resp := testRequest(req, handler, t)
+					assert.Equal(t, http.StatusOK, resp.StatusCode)
+					assert.Equal(t, "custom-body-bytes", body)
+					assert.Positive(t, frankenphp.ReadPostCallCount())
+				})
+			}, tc.opts)
+		})
+	}
+}
+
+// Middleware passing http.NoBody or a nil Body with a positive ContentLength
+// must still fail incomplete-body validation rather than returning an empty body.
+func TestNoBodyWithPositiveContentLengthRejected(t *testing.T) {
+	t.Run("classic", func(t *testing.T) {
+		runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+			for _, bodyCase := range []struct {
+				name string
+				body io.ReadCloser
+			}{
+				{"http.NoBody", http.NoBody},
+				{"nil body", nil},
+			} {
+				t.Run(bodyCase.name, func(t *testing.T) {
+					marker := filepath.Join(t.TempDir(), "marker")
+					req := httptest.NewRequest(http.MethodPut, "http://example.com/read-input-then-touch.php?marker="+marker, nil)
+					req.Body = bodyCase.body
+					req.ContentLength = 16
+					req.Header.Set("Content-Type", "application/json")
+
+					w := httptest.NewRecorder()
+					handler(w, req)
+
+					assert.Equal(t, http.StatusBadRequest, w.Code)
+					waitForThread(t, handler)
+					assert.NoFileExists(t, marker)
+					assert.FileExists(t, marker+"-caught")
+				})
+			}
+		}, &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1)}})
+	})
+
+	t.Run("worker", func(t *testing.T) {
+		runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+			for _, bodyCase := range []struct {
+				name string
+				body io.ReadCloser
+			}{
+				{"http.NoBody", http.NoBody},
+				{"nil body", nil},
+			} {
+				t.Run(bodyCase.name, func(t *testing.T) {
+					req := httptest.NewRequest(http.MethodPut, "http://example.com/worker-read-input.php", nil)
+					req.Body = bodyCase.body
+					req.ContentLength = 16
+					req.Header.Set("Content-Type", "application/json")
+
+					w := httptest.NewRecorder()
+					handler(w, req)
+
+					assert.Equal(t, http.StatusBadRequest, w.Code)
+				})
+			}
+
+			// Worker remains healthy after rejecting incomplete bodies.
+			req := httptest.NewRequest(http.MethodPut, "http://example.com/worker-read-input.php", strings.NewReader("hello"))
+			req.Header.Set("Content-Type", "application/json")
+			body, resp := testRequest(req, handler, t)
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, "count=3 finally=2 read=5", body)
+		}, &testOptions{workerScript: "worker-read-input.php", nbWorkers: 1, nbParallelRequests: 1})
+	})
 }

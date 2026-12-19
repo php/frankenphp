@@ -8,9 +8,15 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func newTestState(s State) *ThreadState {
+	ts := NewThreadState()
+	ts.Set(s)
+	return ts
+}
+
 func Test2GoroutinesYieldToEachOtherViaStates(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		threadState := &ThreadState{currentState: Booting}
+		threadState := newTestState(Booting)
 
 		go func() {
 			threadState.WaitFor(Inactive)
@@ -26,7 +32,7 @@ func Test2GoroutinesYieldToEachOtherViaStates(t *testing.T) {
 
 func TestStateShouldHaveCorrectAmountOfSubscribers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		threadState := &ThreadState{currentState: Booting}
+		threadState := newTestState(Booting)
 
 		// 3 subscribers waiting for different states
 		go threadState.WaitFor(Inactive)
@@ -45,7 +51,7 @@ func TestStateShouldHaveCorrectAmountOfSubscribers(t *testing.T) {
 
 func TestWaitForStateWithTimeoutGivesUpAndDropsItsSubscriber(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		threadState := &ThreadState{currentState: Booting}
+		threadState := newTestState(Booting)
 
 		// the fake clock makes the timeout fire instantly instead of after a real second
 		assert.False(t, threadState.WaitForStateWithTimeout(time.Second, Ready))
@@ -55,7 +61,7 @@ func TestWaitForStateWithTimeoutGivesUpAndDropsItsSubscriber(t *testing.T) {
 
 func TestRequestSafeStateChangeRefusesAThreadThatEndedOnItsOwn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		threadState := &ThreadState{currentState: TransitionComplete}
+		threadState := newTestState(TransitionComplete)
 
 		refused := make(chan bool, 1)
 		go func() {

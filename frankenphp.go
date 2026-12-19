@@ -27,6 +27,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/textproto"
 	"os"
 	"os/signal"
 	"runtime"
@@ -446,7 +447,10 @@ func Init(options ...Option) error {
 	}
 
 	numRegularThreads = opt.numThreads - workerThreadCount
+	regularThreadMu.Lock()
 	regularThreads = make([]*phpThread, 0, numRegularThreads)
+	publishRegularThreadsLocked()
+	regularThreadMu.Unlock()
 	for range numRegularThreads {
 		convertToRegularThread(getInactivePHPThread())
 	}
@@ -632,8 +636,8 @@ func go_apache_request_headers(threadIndex C.uintptr_t) (*C.go_string, C.size_t)
 	return sd, C.size_t(len(headers) / 2)
 }
 
-func addHeader(fc *frankenPHPContext, hdr http.Header, h *C.sapi_header_struct) {
-	key, val := splitRawHeader(h.header, int(h.header_len))
+func addHeader(fc *frankenPHPContext, hdr http.Header, h *C.sapi_header_struct, slab *[]string) {
+	key, val, canonical := splitRawHeaderCanonical(h.header, int(h.header_len))
 	if key == "" {
 		if fc.logger.Enabled(fc.ctx, slog.LevelDebug) {
 			fc.logger.LogAttrs(fc.ctx, slog.LevelDebug, "invalid header", slog.String("header", C.GoStringN(h.header, C.int(h.header_len))))
@@ -641,7 +645,20 @@ func addHeader(fc *frankenPHPContext, hdr http.Header, h *C.sapi_header_struct) 
 
 		return
 	}
-	hdr.Add(key, val)
+	if !canonical {
+		key = textproto.CanonicalMIMEHeaderKey(key)
+	}
+	if hdr[key] == nil && slab != nil && len(*slab) > 0 {
+		// Use a 3-index slice of cap 1 so a second header with the same key
+		// (or downstream Header.Add) allocates independently without
+		// overwriting adjacent slots in the slab.
+		s := (*slab)[:1:1]
+		s[0] = val
+		*slab = (*slab)[1:]
+		hdr[key] = s
+		return
+	}
+	hdr[key] = append(hdr[key], val)
 }
 
 // split the raw header coming from C with minimal allocations
@@ -654,7 +671,12 @@ func splitRawHeader(rawHeader *C.char, length int) (string, string) {
 		return "", "" // No colon found, invalid header
 	}
 
-	headerKey := C.GoStringN(rawHeader, C.int(i))
+	var headerKey string
+	if k, ok := internCanonicalHeaderKey(buf[:i]); ok {
+		headerKey = k
+	} else if i > 0 {
+		headerKey = C.GoStringN(rawHeader, C.int(i))
+	}
 
 	// skip whitespaces after the colon
 	j := i + 1
@@ -663,10 +685,46 @@ func splitRawHeader(rawHeader *C.char, length int) (string, string) {
 	}
 
 	// anything left is the header value
-	valuePtr := (*C.char)(unsafe.Add(unsafe.Pointer(rawHeader), j))
-	headerValue := C.GoStringN(valuePtr, C.int(length-j))
+	var headerValue string
+	if v, ok := internCommonHeaderValue(buf[j:length]); ok {
+		headerValue = v
+	} else {
+		valuePtr := (*C.char)(unsafe.Add(unsafe.Pointer(rawHeader), j))
+		headerValue = C.GoStringN(valuePtr, C.int(length-j))
+	}
 
 	return headerKey, headerValue
+}
+
+// splitRawHeaderCanonical parses a raw SAPI header and returns canonical=true
+// when key is already in textproto.CanonicalMIMEHeaderKey form.
+func splitRawHeaderCanonical(rawHeader *C.char, length int) (string, string, bool) {
+	buf := unsafe.Slice((*byte)(unsafe.Pointer(rawHeader)), length)
+
+	i := bytes.IndexByte(buf, ':')
+	if i <= 0 {
+		return "", "", false
+	}
+
+	headerKey, canonical := internCommonHeaderKeyFold(buf[:i])
+	if !canonical {
+		headerKey = C.GoStringN(rawHeader, C.int(i))
+	}
+
+	j := i + 1
+	for j < length && buf[j] == ' ' {
+		j++
+	}
+
+	var headerValue string
+	if v, ok := internCommonHeaderValue(buf[j:length]); ok {
+		headerValue = v
+	} else {
+		valuePtr := (*C.char)(unsafe.Add(unsafe.Pointer(rawHeader), j))
+		headerValue = C.GoStringN(valuePtr, C.int(length-j))
+	}
+
+	return headerKey, headerValue, canonical
 }
 
 //export go_write_headers
@@ -687,11 +745,15 @@ func go_write_headers(threadIndex C.uintptr_t, status C.int, headers *C.zend_lli
 	}
 
 	hdr := fc.responseWriter.Header()
+	var slab []string
+	if n := int(headers.count); n > 0 {
+		slab = make([]string, n)
+	}
 	current := headers.head
 	for current != nil {
 		h := (*C.sapi_header_struct)(unsafe.Pointer(&(current.data)))
 
-		addHeader(fc, hdr, h)
+		addHeader(fc, hdr, h, &slab)
 		current = current.next
 	}
 
@@ -722,6 +784,43 @@ func go_write_headers(threadIndex C.uintptr_t, status C.int, headers *C.zend_lli
 	return C.bool(true)
 }
 
+type rwUnwrapper interface {
+	Unwrap() http.ResponseWriter
+}
+
+type rwReadDeadliner interface {
+	SetReadDeadline(time.Time) error
+}
+
+func unwrapReadDeadliner(rw http.ResponseWriter) rwReadDeadliner {
+	for {
+		if d, ok := rw.(rwReadDeadliner); ok {
+			return d
+		}
+		u, ok := rw.(rwUnwrapper)
+		if !ok {
+			return nil
+		}
+		rw = u.Unwrap()
+	}
+}
+
+func flushResponseWriter(rw http.ResponseWriter) error {
+	for {
+		switch f := rw.(type) {
+		case http.Flusher:
+			f.Flush()
+			return nil
+		case interface{ FlushError() error }:
+			return f.FlushError()
+		case rwUnwrapper:
+			rw = f.Unwrap()
+		default:
+			return http.ErrNotSupported
+		}
+	}
+}
+
 //export go_sapi_flush
 func go_sapi_flush(threadIndex C.uintptr_t) bool {
 	thread := phpThreads[threadIndex]
@@ -742,7 +841,7 @@ func go_sapi_flush(threadIndex C.uintptr_t) bool {
 		return true
 	}
 
-	err := http.NewResponseController(fc.responseWriter).Flush()
+	err := flushResponseWriter(fc.responseWriter)
 	if err == nil {
 		return false
 	}
@@ -758,8 +857,17 @@ func go_sapi_flush(threadIndex C.uintptr_t) bool {
 	return false
 }
 
+var (
+	trackReadPostCalls atomic.Bool
+	readPostCallCount  atomic.Int64
+)
+
 //export go_read_post
 func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (readBytes C.size_t, readError C.frankenphp_read_post_error) {
+	if trackReadPostCalls.Load() {
+		readPostCallCount.Add(1)
+	}
+
 	fc := phpThreads[threadIndex].handler.frankenPHPContext()
 
 	// net/http forbids reading the body after the handler returns; body wrappers may touch the dead stream
@@ -767,17 +875,20 @@ func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (r
 		return 0, C.FRANKENPHP_READ_POST_OK
 	}
 
-	var rc *http.ResponseController
+	var rd rwReadDeadliner
 	if fc.requestBodyTimeout > 0 {
-		rc = http.NewResponseController(fc.responseWriter)
+		rd = unwrapReadDeadliner(fc.responseWriter)
 	}
 
 	p := unsafe.Slice((*byte)(unsafe.Pointer(cBuf)), countBytes)
 	var err error
+	if fc.request.Body == nil {
+		err = io.EOF
+	}
 	for readBytes < countBytes && err == nil {
-		if rc != nil {
+		if rd != nil {
 			// reset before each read: bound a stall, not a steady upload
-			_ = rc.SetReadDeadline(time.Now().Add(fc.requestBodyTimeout))
+			_ = rd.SetReadDeadline(time.Now().Add(fc.requestBodyTimeout))
 		}
 
 		var n int
@@ -792,8 +903,8 @@ func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (r
 	}
 
 	// an expired deadline must stay: net/http drains the unread body before writing the response
-	if rc != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
-		_ = rc.SetReadDeadline(time.Time{})
+	if rd != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+		_ = rd.SetReadDeadline(time.Time{})
 	}
 
 	// PHP can't see read errors: fail the request rather than expose a truncated body.
@@ -821,14 +932,22 @@ func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (r
 	return
 }
 
-//export go_read_cookies
-func go_read_cookies(threadIndex C.uintptr_t) *C.char {
-	request := phpThreads[threadIndex].handler.frankenPHPContext().request
+func copyCookiesCString(thread *phpThread, request *http.Request) *C.char {
 	if request == nil {
 		return nil
 	}
 
-	cookie := strings.Join(request.Header["Cookie"], "; ")
+	cookies := request.Header["Cookie"]
+	if len(cookies) == 0 {
+		return nil
+	}
+
+	var cookie string
+	if len(cookies) == 1 {
+		cookie = cookies[0]
+	} else {
+		cookie = strings.Join(cookies, "; ")
+	}
 	if cookie == "" {
 		return nil
 	}
@@ -838,8 +957,13 @@ func go_read_cookies(threadIndex C.uintptr_t) *C.char {
 		cookie = strings.ReplaceAll(cookie, "\x00", "")
 	}
 
-	// freed in frankenphp_free_request_context()
-	return C.CString(cookie)
+	return thread.copyCString(cookie)
+}
+
+//export go_read_cookies
+func go_read_cookies(threadIndex C.uintptr_t) *C.char {
+	thread := phpThreads[threadIndex]
+	return copyCookiesCString(thread, thread.handler.frankenPHPContext().request)
 }
 
 // getLogger returns the logger and context safely even if phpThreads have not been created yet

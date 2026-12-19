@@ -235,58 +235,59 @@ func (f *FrankenPHPModule) ServeHTTP(w http.ResponseWriter, r *http.Request, _ c
 	}
 
 	ctx := r.Context()
-	var repl *caddy.Replacer
-	if f.resolvedDocumentRoot == "" || len(f.requestEnv) > 0 {
-		repl = ctx.Value(caddy.ReplacerCtxKey).(*caddy.Replacer)
-	}
+	origReq := ctx.Value(caddyhttp.OriginalRequestCtxKey).(http.Request)
 
-	// Allow room for Mercure, split/timeout options and URI/root/env overrides, with headroom.
-	opts := make([]frankenphp.RequestOption, 0, 8)
-	opts = append(opts, f.requestOptions...)
-	opts = append(opts, frankenphp.WithOriginalRequest(new(ctx.Value(caddyhttp.OriginalRequestCtxKey).(http.Request))))
+	var err error
+	if f.resolvedDocumentRoot != "" && len(f.requestEnv) == 0 {
+		err = f.server.ServeHTTPWithOriginalURL(w, r, origReq.URL, origReq.RequestURI, f.requestOptions...)
+	} else {
+		repl := ctx.Value(caddy.ReplacerCtxKey).(*caddy.Replacer)
 
-	// if the root contains a caddy placeholder, it needs to be resolved here in the hot path
-	if f.resolvedDocumentRoot == "" {
-		var documentRoot string
-		if f.Root == inheritedDocumentRoot {
-			// Caddy expanded it already, so only the whole path can be checked
-			documentRoot = repl.ReplaceKnown(f.Root, "")
-			if fastabs.ClimbsAfterStart(documentRoot) {
-				return caddyhttp.Error(http.StatusBadRequest, frankenphp.ErrInvalidRequestPath)
-			}
-		} else {
-			var err error
-			if documentRoot, err = f.expandDocumentRoot(repl); err != nil {
-				return caddyhttp.Error(http.StatusBadRequest, frankenphp.ErrInvalidRequestPath)
+		var optsBuf [8]frankenphp.RequestOption
+		opts := append(optsBuf[:0], f.requestOptions...)
+
+		// if the root contains a caddy placeholder, it needs to be resolved here in the hot path
+		if f.resolvedDocumentRoot == "" {
+			var documentRoot string
+			if f.Root == inheritedDocumentRoot {
+				// Caddy expanded it already, so only the whole path can be checked
+				documentRoot = repl.ReplaceKnown(f.Root, "")
+				if fastabs.ClimbsAfterStart(documentRoot) {
+					return caddyhttp.Error(http.StatusBadRequest, frankenphp.ErrInvalidRequestPath)
+				}
+			} else {
+				if documentRoot, err = f.expandDocumentRoot(repl); err != nil {
+					return caddyhttp.Error(http.StatusBadRequest, frankenphp.ErrInvalidRequestPath)
+				}
+
+				// Placeholder values are checked, so the remaining dot segments are the operator's
+				if documentRoot != "" {
+					documentRoot = filepath.Clean(documentRoot)
+				}
 			}
 
-			// Placeholder values are checked, so the remaining dot segments are the operator's
-			if documentRoot != "" {
-				documentRoot = filepath.Clean(documentRoot)
+			if documentRoot == "" && frankenphp.EmbeddedAppPath != "" {
+				documentRoot = frankenphp.EmbeddedAppPath
 			}
+
+			// If we do not have a resolved document root, then we cannot resolve the symlink of our cwd because it may
+			// resolve to a different directory than the one we are currently in.
+			// This is especially important if there are workers running.
+			opts = append(opts, frankenphp.WithRequestDocumentRoot(documentRoot, false))
 		}
 
-		if documentRoot == "" && frankenphp.EmbeddedAppPath != "" {
-			documentRoot = frankenphp.EmbeddedAppPath
+		// all env variables that contain caddy placeholders need to be resolved here in the hot path
+		if len(f.requestEnv) > 0 {
+			env := make(frankenphp.PreparedEnv, len(f.requestEnv))
+			for k, v := range f.requestEnv {
+				env[k] = repl.ReplaceKnown(v, "")
+			}
+
+			opts = append(opts, frankenphp.WithRequestPreparedEnv(env))
 		}
 
-		// If we do not have a resolved document root, then we cannot resolve the symlink of our cwd because it may
-		// resolve to a different directory than the one we are currently in.
-		// This is especially important if there are workers running.
-		opts = append(opts, frankenphp.WithRequestDocumentRoot(documentRoot, false))
+		err = f.server.ServeHTTPWithOriginalURL(w, r, origReq.URL, origReq.RequestURI, opts...)
 	}
-
-	// all env variables that contain caddy placeholders need to be resolved here in the hot path
-	if len(f.requestEnv) > 0 {
-		env := make(frankenphp.PreparedEnv, len(f.requestEnv))
-		for k, v := range f.requestEnv {
-			env[k] = repl.ReplaceKnown(v, "")
-		}
-
-		opts = append(opts, frankenphp.WithRequestPreparedEnv(env))
-	}
-
-	err := f.server.ServeHTTP(w, r, opts...)
 
 	if _, rejected := errors.AsType[frankenphp.ErrRejected](err); err != nil && !rejected {
 		return caddyhttp.Error(http.StatusInternalServerError, err)

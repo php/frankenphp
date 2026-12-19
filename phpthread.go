@@ -1,6 +1,7 @@
 package frankenphp
 
 // #cgo nocallback frankenphp_new_php_thread
+// #include <stdlib.h>
 // #include "frankenphp.h"
 import "C"
 import (
@@ -15,10 +16,120 @@ import (
 	"github.com/dunglas/frankenphp/internal/state"
 )
 
+const defaultCScratchCap = 8192
+
+var emptyCString = C.CString("")
+
+// cScratchArena is a per-OS-thread C-heap bump buffer used to hand NUL-terminated
+// strings and batched header values to PHP without per-request Go heap allocations
+// or runtime.Pinner calls. It is never reallocated mid-request so returned pointers
+// stay valid until reset() at request end.
+type cScratchArena struct {
+	buf  *C.char
+	cap  int
+	used int
+
+	knownHeaders    *C.frankenphp_known_header
+	knownCap        int
+	uncommonHeaders *C.frankenphp_uncommon_header
+	uncommonCap     int
+	serverVars      *C.frankenphp_server_vars
+}
+
+func (a *cScratchArena) initBuf() bool {
+	p := C.malloc(C.size_t(defaultCScratchCap))
+	if p == nil {
+		return false
+	}
+	a.buf = (*C.char)(p)
+	a.cap = defaultCScratchCap
+	return true
+}
+
+func (a *cScratchArena) alloc(n int) (*C.char, []byte) {
+	if a.buf == nil && !a.initBuf() {
+		return nil, nil
+	}
+	if a.used+n > a.cap {
+		return nil, nil
+	}
+	off := a.used
+	a.used += n
+	ptr := (*C.char)(unsafe.Add(unsafe.Pointer(a.buf), off))
+	return ptr, unsafe.Slice((*byte)(unsafe.Pointer(ptr)), n)
+}
+
+func (a *cScratchArena) ensureKnownHeaders(n int) []C.frankenphp_known_header {
+	if n > a.knownCap {
+		newCap := max(32, n)
+		elemSize := unsafe.Sizeof(C.frankenphp_known_header{})
+		p := C.realloc(unsafe.Pointer(a.knownHeaders), C.size_t(uintptr(newCap)*elemSize))
+		if p == nil {
+			return nil
+		}
+		a.knownHeaders = (*C.frankenphp_known_header)(p)
+		a.knownCap = newCap
+	}
+	return unsafe.Slice(a.knownHeaders, a.knownCap)
+}
+
+func (a *cScratchArena) ensureUncommonHeaders(n int) []C.frankenphp_uncommon_header {
+	if n > a.uncommonCap {
+		newCap := max(16, n)
+		elemSize := unsafe.Sizeof(C.frankenphp_uncommon_header{})
+		p := C.realloc(unsafe.Pointer(a.uncommonHeaders), C.size_t(uintptr(newCap)*elemSize))
+		if p == nil {
+			return nil
+		}
+		a.uncommonHeaders = (*C.frankenphp_uncommon_header)(p)
+		a.uncommonCap = newCap
+	}
+	return unsafe.Slice(a.uncommonHeaders, a.uncommonCap)
+}
+
+func (a *cScratchArena) ensureServerVars() *C.frankenphp_server_vars {
+	if a.serverVars == nil {
+		p := C.calloc(1, C.size_t(unsafe.Sizeof(C.frankenphp_server_vars{})))
+		if p == nil {
+			return nil
+		}
+		a.serverVars = (*C.frankenphp_server_vars)(p)
+	}
+	return a.serverVars
+}
+
+func (a *cScratchArena) reset() {
+	a.used = 0
+}
+
+func (a *cScratchArena) free() {
+	if a.buf != nil {
+		C.free(unsafe.Pointer(a.buf))
+		a.buf = nil
+		a.cap = 0
+		a.used = 0
+	}
+	if a.knownHeaders != nil {
+		C.free(unsafe.Pointer(a.knownHeaders))
+		a.knownHeaders = nil
+		a.knownCap = 0
+	}
+	if a.uncommonHeaders != nil {
+		C.free(unsafe.Pointer(a.uncommonHeaders))
+		a.uncommonHeaders = nil
+		a.uncommonCap = 0
+	}
+	if a.serverVars != nil {
+		C.free(unsafe.Pointer(a.serverVars))
+		a.serverVars = nil
+	}
+}
+
 // representation of the actual underlying PHP thread
 // identified by the index in the phpThreads slice
 type phpThread struct {
 	runtime.Pinner
+	scratch      cScratchArena
 	threadIndex  int
 	requestChan  chan *frankenPHPContext
 	drainChan    chan struct{}
@@ -342,6 +453,50 @@ func (thread *phpThread) pinCString(s string) *C.char {
 	return thread.pinString(s + "\x00")
 }
 
+// copyCString copies s + NUL into the thread's reusable C scratch arena,
+// falling back to pinCString only if the request exceeds the arena capacity.
+func (thread *phpThread) copyCString(s string) *C.char {
+	if s == "" {
+		return emptyCString
+	}
+	if ptr, dst := thread.scratch.alloc(len(s) + 1); ptr != nil {
+		copy(dst, s)
+		dst[len(s)] = 0
+		return ptr
+	}
+	return thread.pinCString(s)
+}
+
+// copyCStringConcat copies a + b + NUL directly into the thread's C scratch
+// arena without allocating a concatenated Go string.
+func (thread *phpThread) copyCStringConcat(a, b string) *C.char {
+	n := len(a) + len(b)
+	if n == 0 {
+		return emptyCString
+	}
+	if ptr, dst := thread.scratch.alloc(n + 1); ptr != nil {
+		copy(dst, a)
+		copy(dst[len(a):], b)
+		dst[n] = 0
+		return ptr
+	}
+	return thread.pinCString(a + b)
+}
+
+// copyScratchBytes copies s into C memory without a trailing NUL byte.
+// Returns nil if s does not fit in the scratch arena.
+func (thread *phpThread) copyScratchBytes(s string) *C.char {
+	if s == "" {
+		return emptyCString
+	}
+	ptr, dst := thread.scratch.alloc(len(s))
+	if ptr == nil {
+		return nil
+	}
+	copy(dst, s)
+	return ptr
+}
+
 func (*phpThread) updateContext(isWorker bool) {
 	C.frankenphp_update_local_thread_context(C.bool(isWorker))
 }
@@ -356,8 +511,9 @@ func go_frankenphp_before_script_execution(threadIndex C.uintptr_t) *C.char {
 		return nil
 	}
 
-	// return the name of the PHP script that should be executed
-	return thread.pinCString(scriptName)
+	// return the name of the PHP script that should be executed;
+	// zend_stream_init_filename() copies it into a zend_string immediately.
+	return thread.copyCString(scriptName)
 }
 
 //export go_frankenphp_after_script_execution
@@ -366,6 +522,7 @@ func go_frankenphp_after_script_execution(threadIndex C.uintptr_t, exitStatus C.
 	thread.handler.afterScriptExecution(int(exitStatus))
 
 	// unpin all memory used during script execution
+	thread.scratch.reset()
 	thread.Unpin()
 }
 
@@ -395,6 +552,7 @@ func go_frankenphp_clear_force_kill_slot(threadIndex C.uintptr_t) {
 //export go_frankenphp_on_thread_shutdown
 func go_frankenphp_on_thread_shutdown(threadIndex C.uintptr_t) {
 	thread := phpThreads[threadIndex]
+	thread.scratch.free()
 	thread.Unpin()
 
 	switch thread.state.Get() {

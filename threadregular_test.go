@@ -21,6 +21,7 @@ func TestCancelledRequestLeavesRegularQueue(t *testing.T) {
 	regularThreadMu.Lock()
 	savedThreads := regularThreads
 	regularThreads = nil
+	publishRegularThreadsLocked()
 	regularThreadMu.Unlock()
 	savedMaxWaitTime := maxWaitTime.Swap(0)
 	savedScaleChan := scaleChan
@@ -28,6 +29,7 @@ func TestCancelledRequestLeavesRegularQueue(t *testing.T) {
 	t.Cleanup(func() {
 		regularThreadMu.Lock()
 		regularThreads = savedThreads
+		publishRegularThreadsLocked()
 		regularThreadMu.Unlock()
 		maxWaitTime.Store(savedMaxWaitTime)
 		scaleChan = savedScaleChan
@@ -51,6 +53,7 @@ func TestRequestsQueuedBeforeThreadsAreReadyAreHandedOver(t *testing.T) {
 	regularThreadMu.Lock()
 	savedThreads := regularThreads
 	regularThreads = nil
+	publishRegularThreadsLocked()
 	regularThreadMu.Unlock()
 	savedMaxWaitTime := maxWaitTime.Swap(0)
 	savedScaleChan := scaleChan
@@ -58,6 +61,7 @@ func TestRequestsQueuedBeforeThreadsAreReadyAreHandedOver(t *testing.T) {
 	t.Cleanup(func() {
 		regularThreadMu.Lock()
 		regularThreads = savedThreads
+		publishRegularThreadsLocked()
 		regularThreadMu.Unlock()
 		maxWaitTime.Store(savedMaxWaitTime)
 		scaleChan = savedScaleChan

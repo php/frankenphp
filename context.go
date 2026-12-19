@@ -12,8 +12,19 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
+
+var contextPool = sync.Pool{
+	New: func() any {
+		return &frankenPHPContext{
+			done:   make(chan any, 1),
+			pooled: true,
+		}
+	},
+}
 
 // frankenPHPContext provides contextual information about the Request to handle.
 type frankenPHPContext struct {
@@ -59,6 +70,42 @@ type frankenPHPContext struct {
 
 	done      chan any
 	startedAt time.Time
+
+	pooled bool
+	refs   atomic.Int32
+}
+
+func acquireContext() *frankenPHPContext {
+	fc := contextPool.Get().(*frankenPHPContext)
+	fc.pooled = true
+	fc.refs.Store(1)
+	return fc
+}
+
+func (fc *frankenPHPContext) retain() {
+	if fc.pooled {
+		fc.refs.Add(1)
+	}
+}
+
+func (fc *frankenPHPContext) release() {
+	if !fc.pooled {
+		return
+	}
+	if fc.refs.Add(-1) != 0 {
+		return
+	}
+	// Drain any unread completion signal before returning to the pool.
+	select {
+	case <-fc.done:
+	default:
+	}
+	done := fc.done
+	*fc = frankenPHPContext{
+		done:   done,
+		pooled: true,
+	}
+	contextPool.Put(fc)
 }
 
 // NewRequestWithContext creates a new FrankenPHP request context.
@@ -80,16 +127,37 @@ func NewRequestWithContext(r *http.Request, opts ...RequestOption) (*http.Reques
 }
 
 func newContextFromRequest(request *http.Request, responseWriter http.ResponseWriter, s *Server, opts ...RequestOption) (*frankenPHPContext, error) {
-	fc := &frankenPHPContext{
-		ctx:            request.Context(),
-		done:           make(chan any),
-		startedAt:      time.Now(),
-		server:         s,
-		splitPath:      s.splitPath,
-		logger:         s.logger,
-		request:        request,
-		documentRoot:   s.root,
-		responseWriter: responseWriter,
+	return newContextFromRequestWithURL(request, responseWriter, s, nil, "", opts...)
+}
+
+// fastRequestURI returns u.RequestURI() without allocating when rawRequestURI
+// already holds the exact escaped-path + "?" + raw-query wire form.
+func fastRequestURI(u *url.URL, rawRequestURI string) string {
+	if rawRequestURI != "" && u.Opaque == "" && u.RawQuery != "" &&
+		len(rawRequestURI) == len(u.Path)+1+len(u.RawQuery) &&
+		rawRequestURI[len(u.Path)] == '?' &&
+		rawRequestURI[:len(u.Path)] == u.Path &&
+		rawRequestURI[len(u.Path)+1:] == u.RawQuery &&
+		u.EscapedPath() == u.Path {
+		return rawRequestURI
+	}
+
+	return u.RequestURI()
+}
+
+func newContextFromRequestWithURL(request *http.Request, responseWriter http.ResponseWriter, s *Server, originalURL *url.URL, originalRequestURI string, opts ...RequestOption) (*frankenPHPContext, error) {
+	fc := acquireContext()
+	fc.ctx = request.Context()
+	fc.startedAt = time.Now()
+	fc.server = s
+	fc.splitPath = s.splitPath
+	fc.logger = s.logger
+	fc.request = request
+	fc.documentRoot = s.root
+	fc.responseWriter = responseWriter
+	if originalURL != nil {
+		fc.originalURL = originalURL
+		fc.requestURI = fastRequestURI(originalURL, originalRequestURI)
 	}
 
 	for _, o := range opts {
@@ -97,6 +165,7 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 			if _, rejected := errors.AsType[ErrRejected](err); rejected {
 				fc.reject(err)
 			}
+			fc.release()
 
 			return nil, err
 		}
@@ -119,7 +188,7 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 	// when using Caddy's http module, the original unchanged uri will be used here
 	// request.URL is often already rewritten to match a PHP script path
 	if fc.requestURI == "" {
-		fc.requestURI = fc.request.URL.RequestURI()
+		fc.requestURI = fastRequestURI(fc.request.URL, fc.request.RequestURI)
 	}
 
 	if fc.documentRoot == "" {
@@ -128,6 +197,7 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 		} else {
 			var err error
 			if fc.documentRoot, err = os.Getwd(); err != nil {
+				fc.release()
 				return nil, err
 			}
 		}
@@ -146,6 +216,7 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 
 	if err := splitCgiPath(fc); err != nil {
 		fc.reject(err)
+		fc.release()
 
 		return nil, err
 	}
@@ -224,12 +295,16 @@ func (fc *frankenPHPContext) closeContext() {
 		return
 	}
 
-	// Snapshot before close(fc.done): that call is what eventually lets the
+	// Snapshot before signaling fc.done: that call is what eventually lets the
 	// handler return and cancels request.Context(), so clientHasClosed()
 	// must be read before it, not after.
 	fc.clientHadClosed = fc.clientHasClosed()
-	close(fc.done)
 	fc.isDone = true
+	if fc.pooled {
+		fc.done <- nil
+		return
+	}
+	close(fc.done)
 }
 
 // validate checks if the request should be outright rejected

@@ -1,12 +1,14 @@
 package frankenphp
 
 // #cgo nocallback frankenphp_register_server_vars
-// #cgo nocallback frankenphp_register_variable_safe
+// #cgo nocallback frankenphp_register_server_vars_by_value
+// #cgo nocallback frankenphp_register_variable_safe_ex
 // #cgo nocallback frankenphp_register_known_variable
 // #cgo nocallback frankenphp_init_persistent_string
 // #cgo nocallback frankenphp_add_to_prepared_env
 // #cgo noescape frankenphp_register_server_vars
-// #cgo noescape frankenphp_register_variable_safe
+// #cgo noescape frankenphp_register_server_vars_by_value
+// #cgo noescape frankenphp_register_variable_safe_ex
 // #cgo noescape frankenphp_register_known_variable
 // #cgo noescape frankenphp_init_persistent_string
 // #cgo noescape frankenphp_add_to_prepared_env
@@ -32,7 +34,23 @@ import (
 //
 // TODO: handle this case https://github.com/caddyserver/caddy/issues/3718
 // Inspired by https://github.com/caddyserver/caddy/blob/master/modules/caddyhttp/reverseproxy/fastcgi/fastcgi.go
-func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
+func joinHeaderValues(val []string) string {
+	switch len(val) {
+	case 0:
+		return ""
+	case 1:
+		return val[0]
+	default:
+		return strings.Join(val, ", ")
+	}
+}
+
+// addKnownVariablesAndHeadersToServer prepares $_SERVER variables and request
+// headers. When all values fit in the thread's C scratch arena (the common
+// path), it returns the C-allocated struct pointer so the C caller registers
+// them directly without a nested Go->C CGO call. On scratch overflow, it
+// registers via the fallback path and returns nil.
+func addKnownVariablesAndHeadersToServer(thread *phpThread, fc *frankenPHPContext, trackVarsArray *C.zval) *C.frankenphp_server_vars {
 	request := fc.request
 	ip, port := splitRemoteAddr(request.RemoteAddr)
 
@@ -91,7 +109,25 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 		serverAddr = addr.IP.String()
 	}
 
-	contentLength := request.Header.Get("Content-Length")
+	var serverPortInterned *C.zend_string
+	switch serverPort {
+	case "80":
+		serverPortInterned = C.frankenphp_strings.port80
+	case "443":
+		serverPortInterned = C.frankenphp_strings.port443
+	}
+
+	var serverProtoInterned *C.zend_string
+	switch request.Proto {
+	case "HTTP/1.1":
+		serverProtoInterned = C.frankenphp_strings.http11
+	case "HTTP/2.0":
+		serverProtoInterned = C.frankenphp_strings.http20
+	case "HTTP/1.0":
+		serverProtoInterned = C.frankenphp_strings.http10
+	case "HTTP/3.0":
+		serverProtoInterned = C.frankenphp_strings.http30
+	}
 
 	phpSelf := fc.scriptName
 
@@ -102,10 +138,178 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 		pathTranslated = sanitizedPathJoin(fc.documentRoot, fc.pathInfo)
 	}
 
-	C.frankenphp_register_server_vars(trackVarsArray, C.frankenphp_server_vars{
+	// Batch request headers into per-thread C memory so all $_SERVER variables
+	// are registered in a single CGO call. Oversized headers that do not fit in
+	// the scratch arena fall back to individual registration calls below.
+	savedScratchUsed := thread.scratch.used
+	var (
+		contentLength string
+		knownSlice    []C.frankenphp_known_header
+		uncommonSlice []C.frankenphp_uncommon_header
+		nKnown        int
+		nUncommon     int
+		overflowCount int
+	)
+
+	if nHeaders := len(request.Header); nHeaders > 0 {
+		knownSlice = thread.scratch.ensureKnownHeaders(nHeaders)
+		for field, val := range request.Header {
+			// HTTP_HOST comes from request.Host: over HTTP/2, net/http keeps a "host" field distinct from :authority
+			if field == "Host" {
+				continue
+			}
+			if field == "Content-Length" && len(val) > 0 {
+				contentLength = val[0]
+			}
+
+			v := joinHeaderValues(val)
+			if k := commonHeaders[field]; k != nil {
+				if knownSlice != nil {
+					if cVal := thread.copyScratchBytes(v); cVal != nil {
+						knownSlice[nKnown] = C.frankenphp_known_header{
+							key:     k,
+							val:     cVal,
+							val_len: C.size_t(len(v)),
+						}
+						nKnown++
+						continue
+					}
+				}
+				overflowCount++
+				continue
+			}
+
+			if uncommonSlice == nil {
+				uncommonSlice = thread.scratch.ensureUncommonHeaders(nHeaders)
+			}
+			if uncommonSlice != nil {
+				k, direct := phpheaders.UncommonHeaderKey(field)
+				// k is already NUL-terminated by phpheaders.UncommonHeaderKey.
+				cKey := thread.copyScratchBytes(k)
+				cVal := thread.copyScratchBytes(v)
+				if cKey != nil && cVal != nil {
+					uncommonSlice[nUncommon] = C.frankenphp_uncommon_header{
+						key:     cKey,
+						key_len: C.size_t(len(k) - 1),
+						val:     cVal,
+						val_len: C.size_t(len(v)),
+						direct:  C.bool(direct),
+					}
+					nUncommon++
+					continue
+				}
+			}
+			overflowCount++
+		}
+	}
+
+	var knownPtr *C.frankenphp_known_header
+	if nKnown > 0 {
+		knownPtr = thread.scratch.knownHeaders
+	}
+	var uncommonPtr *C.frankenphp_uncommon_header
+	if nUncommon > 0 {
+		uncommonPtr = thread.scratch.uncommonHeaders
+	}
+
+	// Populate frankenphp_server_vars in C memory (with CGI strings copied into
+	// the per-thread scratch arena) so the CGO call passes two 8-byte C pointers
+	// instead of copying a 352-byte struct by value and reflection-checking 21 Go pointers.
+	if sv := thread.scratch.ensureServerVars(); sv != nil {
+		copyField := func(s string) (*C.char, bool) {
+			if s == "" {
+				return nil, true
+			}
+			p := thread.copyScratchBytes(s)
+			return p, p != nil
+		}
+
+		cIP, ok1 := copyField(ip)
+		cPort, ok2 := copyField(port)
+		cDocRoot, ok3 := copyField(fc.documentRoot)
+		cPathInfo, ok4 := copyField(fc.pathInfo)
+		cPathTrans, ok5 := copyField(pathTranslated)
+		cPHPSelf, ok6 := copyField(phpSelf)
+		cDocURI, ok7 := copyField(fc.docURI)
+		cScriptFile, ok8 := copyField(fc.scriptFilename)
+		cScriptName, ok9 := copyField(fc.scriptName)
+		cServerName, ok10 := copyField(reqHost)
+		cServerPort, ok11 := copyField(serverPort)
+		cServerAddr, ok12 := copyField(serverAddr)
+		cContentLen, ok13 := copyField(contentLength)
+		cServerProto, ok14 := copyField(request.Proto)
+		cHTTPHost, ok15 := copyField(request.Host)
+		cReqURI, ok16 := copyField(fc.requestURI)
+		cSSLCipher, ok17 := copyField(sslCipher)
+
+		if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 &&
+			ok10 && ok11 && ok12 && ok13 && ok14 && ok15 && ok16 && ok17 {
+			*sv = C.frankenphp_server_vars{
+				total_num_vars:           C.size_t(29 + len(request.Header) + lengthOfEnv),
+				remote_addr:              cIP,
+				remote_addr_len:          C.size_t(len(ip)),
+				remote_host:              cIP,
+				remote_host_len:          C.size_t(len(ip)),
+				remote_port:              cPort,
+				remote_port_len:          C.size_t(len(port)),
+				document_root:            cDocRoot,
+				document_root_len:        C.size_t(len(fc.documentRoot)),
+				path_info:                cPathInfo,
+				path_info_len:            C.size_t(len(fc.pathInfo)),
+				path_translated:          cPathTrans,
+				path_translated_len:      C.size_t(len(pathTranslated)),
+				php_self:                 cPHPSelf,
+				php_self_len:             C.size_t(len(phpSelf)),
+				document_uri:             cDocURI,
+				document_uri_len:         C.size_t(len(fc.docURI)),
+				script_filename:          cScriptFile,
+				script_filename_len:      C.size_t(len(fc.scriptFilename)),
+				script_name:              cScriptName,
+				script_name_len:          C.size_t(len(fc.scriptName)),
+				server_name:              cServerName,
+				server_name_len:          C.size_t(len(reqHost)),
+				server_port:              cServerPort,
+				server_port_len:          C.size_t(len(serverPort)),
+				server_addr:              cServerAddr,
+				server_addr_len:          C.size_t(len(serverAddr)),
+				content_length:           cContentLen,
+				content_length_len:       C.size_t(len(contentLength)),
+				server_protocol:          cServerProto,
+				server_protocol_len:      C.size_t(len(request.Proto)),
+				http_host:                cHTTPHost,
+				http_host_len:            C.size_t(len(request.Host)),
+				request_uri:              cReqURI,
+				request_uri_len:          C.size_t(len(fc.requestURI)),
+				ssl_cipher:               cSSLCipher,
+				ssl_cipher_len:           C.size_t(len(sslCipher)),
+				request_scheme:           rs,
+				ssl_protocol:             sslProtocol,
+				https:                    https,
+				server_protocol_interned: serverProtoInterned,
+				server_port_interned:     serverPortInterned,
+				known_headers:            knownPtr,
+				known_headers_len:        C.size_t(nKnown),
+				uncommon_headers:         uncommonPtr,
+				uncommon_headers_len:     C.size_t(nUncommon),
+			}
+			if overflowCount == 0 {
+				// Let the C caller invoke frankenphp_register_server_vars
+				// directly without a nested Go->C CGO call; scratch memory
+				// is reclaimed at request end.
+				return sv
+			}
+			C.frankenphp_register_server_vars(trackVarsArray, sv)
+			// PHP has copied all header values into zend_strings; reclaim the scratch space.
+			thread.scratch.used = savedScratchUsed
+			addHeadersToServer(request, trackVarsArray)
+			return nil
+		}
+	}
+
+	vars := C.frankenphp_server_vars{
 		// approximate total length to avoid array re-hashing:
 		// 29 CGI vars + headers + environment
-		total_num_vars: C.size_t(29 + len(request.Header) + len(fc.env) + lengthOfEnv),
+		total_num_vars: C.size_t(29 + len(request.Header) + lengthOfEnv),
 
 		// CGI vars with variable values
 		remote_addr:         toUnsafeChar(ip),
@@ -146,10 +350,27 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 		ssl_cipher_len:      C.size_t(len(sslCipher)),
 
 		// CGI vars with known values
-		request_scheme: rs,          // "http" or "https"
-		ssl_protocol:   sslProtocol, // values from tlsProtocol
-		https:          https,       // "on" or empty
-	})
+		request_scheme:           rs,          // "http" or "https"
+		ssl_protocol:             sslProtocol, // values from tlsProtocol
+		https:                    https,       // "on" or empty
+		server_protocol_interned: serverProtoInterned,
+		server_port_interned:     serverPortInterned,
+
+		// Batched request headers
+		known_headers:        knownPtr,
+		known_headers_len:    C.size_t(nKnown),
+		uncommon_headers:     uncommonPtr,
+		uncommon_headers_len: C.size_t(nUncommon),
+	}
+	C.frankenphp_register_server_vars_by_value(trackVarsArray, vars)
+
+	// PHP has copied all header values into zend_strings; reclaim the scratch space.
+	thread.scratch.used = savedScratchUsed
+
+	if overflowCount > 0 {
+		addHeadersToServer(request, trackVarsArray)
+	}
+	return nil
 }
 
 func addHeadersToServer(request *http.Request, trackVarsArray *C.zval) {
@@ -159,17 +380,14 @@ func addHeadersToServer(request *http.Request, trackVarsArray *C.zval) {
 			continue
 		}
 
+		v := joinHeaderValues(val)
 		if k := commonHeaders[field]; k != nil {
-			v := strings.Join(val, ", ")
 			C.frankenphp_register_known_variable(k, toUnsafeChar(v), C.size_t(len(v)), trackVarsArray)
 			continue
 		}
 
-		// if the header name could not be cached, it needs to be registered safely
-		// this is more inefficient but allows additional sanitizing by PHP
-		k := phpheaders.GetUnCommonHeader(field)
-		v := strings.Join(val, ", ")
-		C.frankenphp_register_variable_safe(toUnsafeChar(k), toUnsafeChar(v), C.size_t(len(v)), trackVarsArray)
+		k, direct := phpheaders.UncommonHeaderKey(field)
+		C.frankenphp_register_variable_safe_ex(toUnsafeChar(k), C.size_t(len(k)-1), C.bool(direct), toUnsafeChar(v), C.size_t(len(v)), trackVarsArray)
 	}
 }
 
@@ -184,19 +402,18 @@ func registerPreparedEnv(fc *frankenPHPContext, preparedEnvLen int) {
 }
 
 //export go_register_server_variables
-func go_register_server_variables(threadIndex C.uintptr_t, trackVarsArray *C.zval) C.bool {
+func go_register_server_variables(threadIndex C.uintptr_t, trackVarsArray *C.zval) (*C.frankenphp_server_vars, C.bool) {
 	thread := phpThreads[threadIndex]
 	fc := thread.handler.frankenPHPContext()
 
 	if fc.request == nil {
 		// go_update_request_info() never ran
-		return false
+		return nil, false
 	}
 
-	addKnownVariablesToServer(fc, trackVarsArray)
-	addHeadersToServer(fc.request, trackVarsArray)
+	sv := addKnownVariablesAndHeadersToServer(thread, fc, trackVarsArray)
 
-	return C.bool(len(fc.env) != 0 || len(fc.server.env) != 0)
+	return sv, C.bool(len(fc.env) != 0 || len(fc.server.env) != 0)
 }
 
 // splitCgiPath splits the request path into SCRIPT_NAME, SCRIPT_FILENAME, PATH_INFO, DOCUMENT_URI
@@ -516,21 +733,22 @@ func splitPos(path string, splitPath []string) int {
 	return -1
 }
 
-// go_update_request_info updates the sapi_request_info struct
-// See: https://github.com/php/php-src/blob/345e04b619c3bc11ea17ee02cdecad6ae8ce5891/main/SAPI.h#L72
-//
-//export go_update_request_info
-func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) *C.char {
-	thread := phpThreads[threadIndex]
+func updateRequestInfo(thread *phpThread, info *C.sapi_request_info) (*C.char, C.bool) {
 	fc := thread.handler.frankenPHPContext()
 	request := fc.request
 
 	// PHP stats this as the executed script (getlastmod(), session cache limiters...), unlike the PATH_TRANSLATED CGI variable
-	info.path_translated = thread.pinCString(fc.scriptFilename)
+	info.path_translated = thread.copyCString(fc.scriptFilename)
 
 	if request == nil {
-		return nil
+		info.cookie_data = nil
+		return nil, true
 	}
+
+	// Only mark bodyless requests as already read when no bytes are declared,
+	// so middleware passing http.NoBody (or nil) with a positive ContentLength
+	// still hits go_read_post()'s incomplete-body rejection.
+	noBody := C.bool((request.Body == nil || request.Body == http.NoBody) && request.ContentLength <= 0)
 
 	preparedEnvLen := len(fc.env) + len(fc.server.env)
 	if preparedEnvLen != 0 {
@@ -540,25 +758,36 @@ func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) 
 	if m, ok := cStringHTTPMethods[request.Method]; ok {
 		info.request_method = m
 	} else {
-		info.request_method = thread.pinCString(request.Method)
+		info.request_method = thread.copyCString(request.Method)
 	}
-	info.query_string = thread.pinCString(request.URL.RawQuery)
+	info.query_string = thread.copyCString(request.URL.RawQuery)
 	info.content_length = C.zend_long(request.ContentLength)
 
 	if contentType := request.Header["Content-Type"]; len(contentType) > 0 && contentType[0] != "" {
-		info.content_type = thread.pinCString(contentType[0])
+		info.content_type = thread.copyCString(contentType[0])
 	}
 
+	// Prefill cookie_data so frankenphp_read_cookies() avoids a separate CGO round-trip.
+	info.cookie_data = copyCookiesCString(thread, request)
+
 	// without the query string, which Phar::webPhar() would read as part of the entry; validate() rejects "?" in the path
-	info.request_uri = thread.pinCString(fc.scriptName + fc.pathInfo)
+	info.request_uri = thread.copyCStringConcat(fc.scriptName, fc.pathInfo)
 
 	info.proto_num = C.int(request.ProtoMajor*1000 + request.ProtoMinor)
 
 	if authorizationHeader := request.Header["Authorization"]; len(authorizationHeader) > 0 && authorizationHeader[0] != "" {
-		return thread.pinCString(authorizationHeader[0])
+		return thread.copyCString(authorizationHeader[0]), noBody
 	}
 
-	return nil
+	return nil, noBody
+}
+
+// go_update_request_info updates the sapi_request_info struct
+// See: https://github.com/php/php-src/blob/345e04b619c3bc11ea17ee02cdecad6ae8ce5891/main/SAPI.h#L72
+//
+//export go_update_request_info
+func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) (*C.char, C.bool) {
+	return updateRequestInfo(phpThreads[threadIndex], info)
 }
 
 // SanitizedPathJoin performs filepath.Join(root, reqPath) that

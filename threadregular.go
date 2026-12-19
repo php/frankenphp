@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dunglas/frankenphp/internal/state"
+	"golang.org/x/sys/cpu"
 )
 
 // representation of a non-worker PHP thread
@@ -25,11 +26,28 @@ type regularThread struct {
 
 var (
 	regularThreads       []*phpThread
+	regularThreadsSnap   atomic.Pointer[[]*phpThread]
 	numRegularThreads    int
 	regularThreadMu      = &sync.RWMutex{}
 	regularRequestChan   = make(chan *frankenPHPContext)
-	queuedRegularThreads = atomic.Int32{}
+	queuedRegularThreads struct {
+		_ cpu.CacheLinePad
+		atomic.Int32
+		_ cpu.CacheLinePad
+	}
 )
+
+func publishRegularThreadsLocked() {
+	snap := slices.Clone(regularThreads)
+	regularThreadsSnap.Store(&snap)
+}
+
+func loadRegularThreads() []*phpThread {
+	if snap := regularThreadsSnap.Load(); snap != nil {
+		return *snap
+	}
+	return nil
+}
 
 func convertToRegularThread(thread *phpThread) {
 	thread.setHandler(&regularThread{
@@ -99,32 +117,41 @@ func (handler *regularThread) waitForRequest() string {
 		}
 	}
 
-	handler.state.MarkAsWaiting(true)
-
 	var fc *frankenPHPContext
-
 	select {
 	case <-handler.thread.drainChan:
 		// go back to beforeScriptExecution
 		return handler.beforeScriptExecution()
 	case fc = <-regularRequestChan:
 	case fc = <-handler.thread.requestChan:
+	default:
+		handler.state.MarkAsWaiting(true)
+		select {
+		case <-handler.thread.drainChan:
+			// go back to beforeScriptExecution
+			return handler.beforeScriptExecution()
+		case fc = <-regularRequestChan:
+		case fc = <-handler.thread.requestChan:
+		}
+		handler.state.MarkAsWaiting(false)
 	}
 
+	fc.retain()
 	handler.requestCount++
 	handler.thread.contextMu.Lock()
 	handler.fc = fc
 	handler.thread.contextMu.Unlock()
-	handler.state.MarkAsWaiting(false)
 
 	return fc.scriptFilename
 }
 
 func (handler *regularThread) afterRequest() {
-	handler.fc.closeContext()
+	fc := handler.fc
+	fc.closeContext()
 	handler.thread.contextMu.Lock()
 	handler.fc = nil
 	handler.thread.contextMu.Unlock()
+	fc.release()
 }
 
 func handleRequestWithRegularPHPThreads(fc *frankenPHPContext) error {
@@ -133,11 +160,9 @@ func handleRequestWithRegularPHPThreads(fc *frankenPHPContext) error {
 	runtime.Gosched()
 
 	if queuedRegularThreads.Load() == 0 {
-		regularThreadMu.RLock()
-		for _, thread := range regularThreads {
+		for _, thread := range loadRegularThreads() {
 			select {
 			case thread.requestChan <- fc:
-				regularThreadMu.RUnlock()
 				<-fc.done
 				metrics.StopRequest()
 
@@ -146,7 +171,6 @@ func handleRequestWithRegularPHPThreads(fc *frankenPHPContext) error {
 				// thread was not available
 			}
 		}
-		regularThreadMu.RUnlock()
 	}
 
 	// if no thread was available, mark the request as queued and fan it out to all threads
@@ -164,6 +188,8 @@ func handleRequestWithRegularPHPThreads(fc *frankenPHPContext) error {
 
 			return nil
 		case scaleChan <- fc:
+			// The autoscaler now holds a reference to fc asynchronously.
+			fc.pooled = false
 			// the request has triggered scaling, continue to wait for a thread
 		case <-fc.ctx.Done():
 			queuedRegularThreads.Add(-1)
@@ -187,14 +213,12 @@ func handleRequestWithRegularPHPThreads(fc *frankenPHPContext) error {
 func attachRegularThread(thread *phpThread) {
 	regularThreadMu.Lock()
 	regularThreads = append(regularThreads, thread)
+	publishRegularThreadsLocked()
 	regularThreadMu.Unlock()
 }
 
 func regularThreadsSnapshot() []*phpThread {
-	regularThreadMu.RLock()
-	defer regularThreadMu.RUnlock()
-
-	return slices.Clone(regularThreads)
+	return loadRegularThreads()
 }
 
 func detachRegularThread(thread *phpThread) {
@@ -202,6 +226,7 @@ func detachRegularThread(thread *phpThread) {
 	for i, t := range regularThreads {
 		if t == thread {
 			regularThreads = append(regularThreads[:i], regularThreads[i+1:]...)
+			publishRegularThreadsLocked()
 			break
 		}
 	}

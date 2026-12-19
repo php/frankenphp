@@ -1,5 +1,6 @@
 package frankenphp
 
+// #include <SAPI.h>
 // #include "frankenphp.h"
 import "C"
 import (
@@ -113,11 +114,12 @@ func tearDownWorkerScript(handler *workerThread, exitStatus int) {
 
 	// if the worker request is not nil, the script might have crashed
 	// make sure to close the worker request context
-	if handler.workerFrankenPHPContext != nil {
-		handler.workerFrankenPHPContext.closeContext()
+	if fc := handler.workerFrankenPHPContext; fc != nil {
+		fc.closeContext()
 		handler.thread.contextMu.Lock()
 		handler.workerFrankenPHPContext = nil
 		handler.thread.contextMu.Unlock()
+		fc.release()
 	}
 
 	// on exit status 0 we just run the worker script again
@@ -179,7 +181,8 @@ func tearDownWorkerScript(handler *workerThread, exitStatus int) {
 
 // waitForWorkerRequest is called during frankenphp_handle_request in the php worker script.
 func (handler *workerThread) waitForWorkerRequest() (bool, any) {
-	// unpin any memory left over from previous requests
+	// reset scratch arena and unpin any memory left over from previous requests
+	handler.thread.scratch.reset()
 	handler.thread.Unpin()
 
 	if globalLogger.Enabled(globalCtx, slog.LevelDebug) {
@@ -217,8 +220,8 @@ func (handler *workerThread) waitForWorkerRequest() (bool, any) {
 		handler.state.Set(state.Ready)
 	}
 
-	handler.state.MarkAsWaiting(true)
-
+	// Fast path: if a request or drain signal is already ready, skip
+	// MarkAsWaiting (time.Now() + two atomic stores).
 	var fc *frankenPHPContext
 	select {
 	case <-handler.thread.drainChan:
@@ -229,13 +232,26 @@ func (handler *workerThread) waitForWorkerRequest() (bool, any) {
 		return false, nil
 	case fc = <-handler.thread.requestChan:
 	case fc = <-handler.worker.requestChan:
+	default:
+		handler.state.MarkAsWaiting(true)
+		select {
+		case <-handler.thread.drainChan:
+			if globalLogger.Enabled(globalCtx, slog.LevelDebug) {
+				globalLogger.LogAttrs(globalCtx, slog.LevelDebug, "shutting down", slog.String("worker", handler.worker.name), slog.Int("thread", handler.thread.threadIndex))
+			}
+
+			return false, nil
+		case fc = <-handler.thread.requestChan:
+		case fc = <-handler.worker.requestChan:
+		}
+		handler.state.MarkAsWaiting(false)
 	}
 
+	fc.retain()
 	handler.requestCount++
 	handler.thread.contextMu.Lock()
 	handler.workerFrankenPHPContext = fc
 	handler.thread.contextMu.Unlock()
-	handler.state.MarkAsWaiting(false)
 
 	if fc.logger.Enabled(fc.ctx, slog.LevelDebug) {
 		if handler.workerFrankenPHPContext.request == nil {
@@ -251,8 +267,9 @@ func (handler *workerThread) waitForWorkerRequest() (bool, any) {
 // go_frankenphp_worker_handle_request_start is called at the start of every php request served.
 //
 //export go_frankenphp_worker_handle_request_start
-func go_frankenphp_worker_handle_request_start(threadIndex C.uintptr_t, parameters *C.zval) C.bool {
-	handler := phpThreads[threadIndex].handler.(*workerThread)
+func go_frankenphp_worker_handle_request_start(threadIndex C.uintptr_t, parameters *C.zval, info *C.sapi_request_info) (C.bool, *C.char, C.bool, C.bool) {
+	thread := phpThreads[threadIndex]
+	handler := thread.handler.(*workerThread)
 	hasRequest, p := handler.waitForWorkerRequest()
 
 	if p != nil {
@@ -260,7 +277,12 @@ func go_frankenphp_worker_handle_request_start(threadIndex C.uintptr_t, paramete
 		phpValueInto(p, parameters)
 	}
 
-	return C.bool(hasRequest)
+	if !hasRequest {
+		return false, nil, false, true
+	}
+
+	authHeader, noBody := updateRequestInfo(thread, info)
+	return true, authHeader, true, noBody
 }
 
 // go_frankenphp_finish_worker_request is called at the end of every php request served.
@@ -293,6 +315,8 @@ func go_frankenphp_finish_worker_request(threadIndex C.uintptr_t, retval *C.zval
 			fc.logger.LogAttrs(fc.ctx, slog.LevelDebug, "request handling finished", slog.String("worker", fc.worker.name), slog.Int("thread", thread.threadIndex), slog.String("url", fc.request.RequestURI))
 		}
 	}
+
+	fc.release()
 }
 
 // when frankenphp_finish_request() is directly called from PHP

@@ -837,6 +837,35 @@ func TestSplitRawHeader(t *testing.T) {
 	}
 }
 
+func TestSplitRawHeaderCanonical(t *testing.T) {
+	for _, tc := range []struct {
+		raw       string
+		wantKey   string
+		wantVal   string
+		canonical bool
+	}{
+		{"Content-Type: application/json", "Content-Type", "application/json", true},
+		{"content-type: application/json; charset=utf-8", "Content-Type", "application/json; charset=utf-8", true},
+		{"ETag: \"abc\"", "Etag", "\"abc\"", true},
+		{"WWW-Authenticate: Bearer", "Www-Authenticate", "Bearer", true},
+		{"x-request-id: req-1", "X-Request-Id", "req-1", true},
+		{"X-Powered-By: " + phpPoweredByValue, "X-Powered-By", phpPoweredByValue, true},
+		{"X-Custom-Header: val", "X-Custom-Header", "val", false},
+		{": value", "", "", false},
+		{"missing separator", "", "", false},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			key, val, canonical := splitRawHeaderCanonical(toUnsafeChar(tc.raw), len(tc.raw))
+			assert.Equal(t, tc.wantKey, key)
+			assert.Equal(t, tc.wantVal, val)
+			assert.Equal(t, tc.canonical, canonical)
+			if canonical {
+				assert.Equal(t, http.CanonicalHeaderKey(key), key)
+			}
+		})
+	}
+}
+
 func FuzzSplitRawHeader(f *testing.F) {
 	for _, raw := range []string{"", "X-Test: value", "X-Test:\tvalue", "X-Test: a\x00b", "missing separator", ": value"} {
 		f.Add(raw)

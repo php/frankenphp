@@ -71,6 +71,20 @@ typedef struct go_string {
   char *data;
 } go_string;
 
+typedef struct frankenphp_known_header {
+  zend_string *key;
+  char *val;
+  size_t val_len;
+} frankenphp_known_header;
+
+typedef struct frankenphp_uncommon_header {
+  char *key;
+  size_t key_len;
+  char *val;
+  size_t val_len;
+  bool direct;
+} frankenphp_uncommon_header;
+
 typedef struct frankenphp_server_vars {
   size_t total_num_vars;
   char *remote_addr;
@@ -112,6 +126,12 @@ typedef struct frankenphp_server_vars {
   zend_string *request_scheme;
   zend_string *ssl_protocol;
   zend_string *https;
+  zend_string *server_protocol_interned;
+  zend_string *server_port_interned;
+  frankenphp_known_header *known_headers;
+  size_t known_headers_len;
+  frankenphp_uncommon_header *uncommon_headers;
+  size_t uncommon_headers_len;
 } frankenphp_server_vars;
 
 /**
@@ -157,6 +177,20 @@ typedef struct frankenphp_server_vars {
   X(tls12, "TLSv1.2")                                                          \
   X(tls13, "TLSv1.3")                                                          \
   X(session, "_SESSION")                                                       \
+  X(http10, "HTTP/1.0")                                                        \
+  X(http11, "HTTP/1.1")                                                        \
+  X(http20, "HTTP/2.0")                                                        \
+  X(http30, "HTTP/3.0")                                                        \
+  X(port80, "80")                                                              \
+  X(port443, "443")                                                            \
+  X(methodGet, "GET")                                                          \
+  X(methodPost, "POST")                                                        \
+  X(methodPut, "PUT")                                                          \
+  X(methodDelete, "DELETE")                                                    \
+  X(methodHead, "HEAD")                                                        \
+  X(methodOptions, "OPTIONS")                                                  \
+  X(methodPatch, "PATCH")                                                      \
+  X(methodQuery, "QUERY")                                                      \
   X(on, "on")                                                                  \
   X(empty, "")
 
@@ -198,8 +232,14 @@ void frankenphp_register_known_variable(zend_string *z_key, char *value,
                                         size_t val_len, zval *track_vars_array);
 void frankenphp_register_variable_safe(char *key, char *var, size_t val_len,
                                        zval *track_vars_array);
+void frankenphp_register_variable_safe_ex(char *key, size_t key_len,
+                                          bool direct, char *val,
+                                          size_t val_len,
+                                          zval *track_vars_array);
 void frankenphp_register_server_vars(zval *track_vars_array,
-                                     frankenphp_server_vars vars);
+                                     const frankenphp_server_vars *vars);
+void frankenphp_register_server_vars_by_value(zval *track_vars_array,
+                                              frankenphp_server_vars vars);
 void frankenphp_add_to_prepared_env(char *name, size_t name_len, char *val,
                                     size_t val_len, size_t size);
 

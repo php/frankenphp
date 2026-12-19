@@ -1807,6 +1807,26 @@ func TestPreviousRequestCodeDoesNotWriteToNextClient_worker(t *testing.T) {
 	}
 }
 
+// Isolated single-worker fixture (never initializes $_REQUEST) verifying:
+//  1. Releasing a cyclic superglobal still registers it as a GC possible root.
+//  2. Synchronous cycle collection triggered by a nonfinal decrement of $_SERVER
+//     during cleanup rescans and clears $_SESSION recreated by the destructor.
+func TestWorkerSuperGlobalCycleGCAndReentry(t *testing.T) {
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		body, _ := testGet("http://example.com/worker-gc-reentry.php/cycle", handler, t)
+		assert.Equal(t, "setup_roots=0\n", body)
+
+		body, _ = testGet("http://example.com/worker-gc-reentry.php/collect", handler, t)
+		assert.Equal(t, "collected=hank\n", body)
+
+		body, _ = testGet("http://example.com/worker-gc-reentry.php/gc-reentry", handler, t)
+		assert.Contains(t, body, "setup_runs_delta=0 ")
+
+		body, _ = testGet("http://example.com/worker-gc-reentry.php/verify-reentry", handler, t)
+		assert.Equal(t, "cleanup_ran_gc=yes collected=iris session=unset\n", body)
+	}, &testOptions{workerScript: "worker-gc-reentry.php", nbWorkers: 1, nbParallelRequests: 1})
+}
+
 func TestSessionNoLeakAfterExit_worker(t *testing.T) {
 	runTest(t, func(_ func(http.ResponseWriter, *http.Request), ts *httptest.Server, i int) {
 		// Client A: Set a secret value in session and call exit(1)
@@ -2010,4 +2030,227 @@ func TestOutOfMemoryDuringRequestStartup(t *testing.T) {
 	})
 
 	assert.NotContains(t, buf.String(), "Restarting unhealthy thread")
+}
+
+// Populated worker superglobals must transition cleanly to exact empty arrays
+// (including $_REQUEST with explicit GPC request_order), support copy-on-write
+// mutations on the empty arrays, and stay empty on the following request.
+func TestEmptyWorkerSuperGlobalsTransition_worker(t *testing.T) {
+	phpIni := map[string]string{
+		"auto_globals_jit": "1",
+		"request_order":    "GPC",
+	}
+
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		// 1. Populated request: query, multipart POST + upload, and cookie.
+		var mp bytes.Buffer
+		mw := multipart.NewWriter(&mp)
+		require.NoError(t, mw.WriteField("p", "post_val"))
+		fw, err := mw.CreateFormFile("up", "sample.txt")
+		require.NoError(t, err)
+		_, err = fw.Write([]byte("file-content"))
+		require.NoError(t, err)
+		require.NoError(t, mw.Close())
+
+		req := httptest.NewRequest(http.MethodPost, "http://example.com/worker-empty-superglobals.php?q=get_val", &mp)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		req.AddCookie(&http.Cookie{Name: "c", Value: "cookie_val"})
+
+		body, resp := testRequest(req, handler, t)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		var res map[string]any
+		require.NoError(t, json.Unmarshal([]byte(body), &res))
+		assert.Equal(t, map[string]any{"q": "get_val"}, res["get"])
+		assert.Equal(t, map[string]any{"p": "post_val"}, res["post"])
+		assert.Equal(t, map[string]any{"c": "cookie_val"}, res["cookie"])
+		assert.Equal(t, map[string]any{"up": "sample.txt"}, res["files"])
+		assert.Equal(t, map[string]any{"q": "get_val", "p": "post_val", "c": "cookie_val"}, res["request"])
+
+		// 2. Empty GET on the same worker: verify exact empty superglobals, then mutate them.
+		req2 := httptest.NewRequest(http.MethodGet, "http://example.com/worker-empty-superglobals.php", nil)
+		req2.Header.Set("X-Mutate", "1")
+		body, resp = testRequest(req2, handler, t)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		res = nil
+		require.NoError(t, json.Unmarshal([]byte(body), &res))
+		assert.Equal(t, []any{}, res["get"])
+		assert.Equal(t, []any{}, res["post"])
+		assert.Equal(t, []any{}, res["cookie"])
+		assert.Equal(t, []any{}, res["files"])
+		assert.Equal(t, []any{}, res["request"])
+		assert.Equal(t, map[string]any{"get": "g", "post": "p", "cookie": "c", "files": "f"}, res["after_mutate"])
+
+		// 3. Second empty GET: mutations from request 2 must not persist.
+		body, resp = testGet("http://example.com/worker-empty-superglobals.php", handler, t)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		res = nil
+		require.NoError(t, json.Unmarshal([]byte(body), &res))
+		assert.Equal(t, []any{}, res["get"])
+		assert.Equal(t, []any{}, res["post"])
+		assert.Equal(t, []any{}, res["cookie"])
+		assert.Equal(t, []any{}, res["files"])
+		assert.Equal(t, []any{}, res["request"])
+
+		// 4. Subsequent multipart upload after empty GETs verifies TRACK_VARS_FILES resets cleanly.
+		var mp2 bytes.Buffer
+		mw2 := multipart.NewWriter(&mp2)
+		fw2, err := mw2.CreateFormFile("up2", "second.txt")
+		require.NoError(t, err)
+		_, err = fw2.Write([]byte("second-content"))
+		require.NoError(t, err)
+		require.NoError(t, mw2.Close())
+
+		req4 := httptest.NewRequest(http.MethodPost, "http://example.com/worker-empty-superglobals.php", &mp2)
+		req4.Header.Set("Content-Type", mw2.FormDataContentType())
+		body, resp = testRequest(req4, handler, t)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		res = nil
+		require.NoError(t, json.Unmarshal([]byte(body), &res))
+		assert.Equal(t, []any{}, res["get"])
+		assert.Equal(t, []any{}, res["post"])
+		assert.Equal(t, map[string]any{"up2": "second.txt"}, res["files"])
+	}, &testOptions{workerScript: "worker-empty-superglobals.php", nbWorkers: 1, nbParallelRequests: 1, phpIni: phpIni})
+}
+
+// Verify uncommon request headers after the CGO handoff (both batched scratch
+// path and scratch-overflow fallback): clean ASCII keys take the direct path,
+// dotted keys still get PHP-mangled, empty values stay present, and
+// filter.default still filters uncommon header values.
+func TestUncommonHeadersSanitizationAndFilter(t *testing.T) {
+	largePrefix := strings.Repeat("a", 9000)
+	largeEmptyKey := "X-Empty-" + strings.Repeat("k", 8200)
+	largeEmptyPHPKey := "HTTP_X_EMPTY_" + strings.Repeat("K", 8200)
+
+	for _, tc := range []struct {
+		name     string
+		opts     *testOptions
+		rawVal   string
+		expected string
+		dotVal   string
+		overflow bool
+	}{
+		{
+			name:     "module unfiltered",
+			opts:     &testOptions{nbParallelRequests: 1},
+			rawVal:   "<b>hello</b>",
+			expected: "<b>hello</b>",
+			dotVal:   "dot-val",
+		},
+		{
+			name:     "worker unfiltered",
+			opts:     &testOptions{workerScript: "server-variable.php", nbWorkers: 1, nbParallelRequests: 1},
+			rawVal:   "<b>hello</b>",
+			expected: "<b>hello</b>",
+			dotVal:   "dot-val",
+		},
+		{
+			name:     "worker overflow unfiltered",
+			opts:     &testOptions{workerScript: "server-variable.php", nbWorkers: 1, nbParallelRequests: 1},
+			rawVal:   largePrefix + "<b>hello</b>",
+			expected: largePrefix + "<b>hello</b>",
+			dotVal:   largePrefix + "dot-val",
+			overflow: true,
+		},
+		{
+			name: "worker filter.default",
+			opts: &testOptions{
+				workerScript:       "server-variable.php",
+				nbWorkers:          1,
+				nbParallelRequests: 1,
+				phpIni:             map[string]string{"filter.default": "full_special_chars", "display_errors": "0"},
+			},
+			rawVal:   "<b>hello</b>",
+			expected: "&lt;b&gt;hello&lt;/b&gt;",
+			dotVal:   "dot-val",
+		},
+		{
+			name: "worker overflow filter.default",
+			opts: &testOptions{
+				workerScript:       "server-variable.php",
+				nbWorkers:          1,
+				nbParallelRequests: 1,
+				phpIni:             map[string]string{"filter.default": "full_special_chars", "display_errors": "0"},
+			},
+			rawVal:   largePrefix + "<b>hello</b>",
+			expected: largePrefix + "&lt;b&gt;hello&lt;/b&gt;",
+			dotVal:   largePrefix + "dot-val",
+			overflow: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.opts.phpIni["filter.default"] != "" && frankenphp.Version().VersionID >= 80600 {
+				t.Skip("filter.default is deprecated in PHP 8.6 and triggers upstream ZTS startup issues in ts_resource(0)")
+			}
+			runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+				req := httptest.NewRequest(http.MethodGet, "http://example.com/server-variable.php", nil)
+				req.Header.Set("X-Clean-Header", strings.Clone(tc.rawVal))
+				req.Header["X-Dotted.Header"] = []string{strings.Clone(tc.dotVal)}
+				req.Header.Set("X-Empty-Header", "")
+				if tc.overflow {
+					req.Header[largeEmptyKey] = []string{""}
+				}
+
+				body, resp := testRequest(req, handler, t)
+				require.Equal(t, http.StatusOK, resp.StatusCode)
+				assert.Contains(t, body, "[HTTP_X_CLEAN_HEADER] => "+tc.expected)
+				assert.Contains(t, body, "[HTTP_X_DOTTED_HEADER] => "+tc.dotVal)
+				assert.NotContains(t, body, "[HTTP_X_DOTTED.HEADER]")
+				assert.Contains(t, body, "[HTTP_X_EMPTY_HEADER] => \n")
+				if tc.overflow {
+					assert.Contains(t, body, "["+largeEmptyPHPKey+"] => \n")
+				}
+			}, tc.opts)
+		})
+	}
+}
+
+func TestEmptyProcessEnvironmentLifecycle(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestEmptyProcessEnvironmentLifecycleChild$", "-test.v")
+	cmd.Env = append(os.Environ(), "FRANKENPHP_EMPTY_ENV_CHILD=1")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+}
+
+func TestEmptyProcessEnvironmentLifecycleChild(t *testing.T) {
+	if os.Getenv("FRANKENPHP_EMPTY_ENV_CHILD") != "1" {
+		t.Skip("helper subprocess for TestEmptyProcessEnvironmentLifecycle")
+	}
+
+	os.Clearenv()
+
+	checkOnce := func() {
+		require.NoError(t, frankenphp.Init(
+			frankenphp.WithNumThreads(1),
+			frankenphp.WithPhpIni(map[string]string{"variables_order": "EGPCS"}),
+		))
+		defer frankenphp.Shutdown()
+
+		for range 2 {
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/empty-env.php", nil)
+			req, err := frankenphp.NewRequestWithContext(req, frankenphp.WithRequestDocumentRoot(testDataDir, false))
+			require.NoError(t, err)
+			w := httptest.NewRecorder()
+			require.NoError(t, frankenphp.ServeHTTP(w, req))
+			require.Equal(t, http.StatusOK, w.Code)
+
+			var res map[string]any
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+			assert.Equal(t, []any{}, res["getenv"])
+			assert.Equal(t, []any{}, res["env"])
+			assert.Equal(t, "CGI/1.1", res["gateway_interface"])
+			assert.Equal(t, "FrankenPHP", res["server_software"])
+			assert.Equal(t, "", res["auth_type"])
+			assert.Equal(t, "", res["remote_ident"])
+			assert.Nil(t, res["mutated_server"])
+		}
+	}
+
+	// Run across an in-process Shutdown/Init cycle to verify the empty immutable
+	// snapshots remain valid after restart.
+	checkOnce()
+	checkOnce()
 }

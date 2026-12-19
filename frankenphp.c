@@ -2,6 +2,7 @@
 #include <SAPI.h>
 #include <Zend/zend_alloc.h>
 #include <Zend/zend_exceptions.h>
+#include <Zend/zend_gc.h>
 #include <Zend/zend_interfaces.h>
 #include <Zend/zend_smart_str.h>
 #include <errno.h>
@@ -131,6 +132,7 @@ bool should_filter_var = 0;
 bool original_user_abort_setting = 0;
 frankenphp_interned_strings_t frankenphp_strings = {0};
 HashTable *main_thread_env = NULL;
+static HashTable *main_thread_server_base = NULL;
 
 #if defined(__ELF__) && defined(__GNUC__)
 #define THREAD_LOCAL __thread __attribute__((tls_model("local-exec")))
@@ -139,7 +141,11 @@ HashTable *main_thread_env = NULL;
 #endif
 
 static THREAD_LOCAL uintptr_t thread_index;
+static THREAD_LOCAL bool is_frankenphp_thread = false;
 static THREAD_LOCAL bool is_worker_thread = false;
+static THREAD_LOCAL bool request_rejected_during_startup = false;
+static THREAD_LOCAL bool has_cached_cookie_data = false;
+static THREAD_LOCAL bool request_has_no_body = false;
 /* putenv() overrides layered over the other env tables, an IS_NULL entry
  * unsets the variable */
 static THREAD_LOCAL HashTable *sandboxed_env = NULL;
@@ -161,6 +167,9 @@ typedef struct {
 static THREAD_LOCAL frankenphp_server_ctx frankenphp_local_server_ctx;
 
 uintptr_t frankenphp_thread_index(void) {
+  if (EXPECTED(is_frankenphp_thread)) {
+    return thread_index;
+  }
   frankenphp_server_ctx *ctx = (frankenphp_server_ctx *)SG(server_context);
   /* Fall back to the OS thread's own TLS before
    * frankenphp_update_request_context(). */
@@ -417,16 +426,16 @@ void frankenphp_update_local_thread_context(bool is_worker) {
   PG(ignore_user_abort) = is_worker ? 1 : original_user_abort_setting;
 }
 
-static void frankenphp_update_request_context() {
+static void frankenphp_apply_request_context(char *authorization_header,
+                                             bool no_body) {
   /* the server context is stored on the go side, still SG(server_context) needs
    * to not be NULL */
   frankenphp_local_server_ctx.thread_index = thread_index;
   SG(server_context) = &frankenphp_local_server_ctx;
   /* status It is not reset by zend engine, set it to 200. */
   SG(sapi_headers).http_response_code = 200;
-
-  char *authorization_header =
-      go_update_request_info(thread_index, &SG(request_info));
+  has_cached_cookie_data = true;
+  request_has_no_body = no_body;
 
   /* let PHP handle basic auth */
   if (UNEXPECTED(authorization_header != NULL)) {
@@ -434,13 +443,17 @@ static void frankenphp_update_request_context() {
   }
 }
 
-static void frankenphp_free_request_context() {
-  if (SG(request_info).cookie_data != NULL) {
-    free(SG(request_info).cookie_data);
-    SG(request_info).cookie_data = NULL;
-  }
+static void frankenphp_update_request_context() {
+  struct go_update_request_info_return info =
+      go_update_request_info(thread_index, &SG(request_info));
+  frankenphp_apply_request_context(info.r0, info.r1);
+}
 
-  /* freed via thread.Unpin() */
+static void frankenphp_free_request_context() {
+  /* freed via thread scratch reset / thread.Unpin() */
+  has_cached_cookie_data = false;
+  request_has_no_body = false;
+  SG(request_info).cookie_data = NULL;
   SG(request_info).request_method = NULL;
   SG(request_info).query_string = NULL;
   SG(request_info).content_type = NULL;
@@ -449,8 +462,12 @@ static void frankenphp_free_request_context() {
 }
 
 static bool frankenphp_release_super_globals_once() {
-  bool released =
+  zend_gc_status gc_before;
+  zend_gc_get_status(&gc_before);
+
+  bool may_have_run_dtor =
       zend_hash_del(&EG(symbol_table), frankenphp_strings.session) == SUCCESS;
+  bool released_compound = false;
 
   zend_auto_global *auto_global;
   zend_string *_env = ZSTR_KNOWN(ZEND_STR_AUTOGLOBAL_ENV);
@@ -472,12 +489,34 @@ static bool frankenphp_release_super_globals_once() {
     zval garbage;
     ZVAL_COPY_VALUE(&garbage, value);
     ZVAL_EMPTY_ARRAY(value);
+    /* A destructor can run directly if garbage hits refcount 0, or indirectly
+     * if zval_ptr_dtor() triggers synchronous cycle collection via
+     * gc_possible_root(). Check gc_after.runs below to catch the latter. */
+    bool is_compound = Z_REFCOUNTED(garbage) && Z_TYPE(garbage) != IS_STRING;
+    bool can_dtor = is_compound && Z_REFCOUNT(garbage) == 1;
     zval_ptr_dtor(&garbage);
-    released = true;
+    if (is_compound) {
+      released_compound = true;
+    }
+    if (UNEXPECTED(can_dtor)) {
+      may_have_run_dtor = true;
+    }
   }
   ZEND_HASH_FOREACH_END();
 
-  return released;
+  if (!may_have_run_dtor && released_compound) {
+    if (UNEXPECTED(gc_collect_cycles != zend_gc_collect_cycles)) {
+      may_have_run_dtor = true;
+    } else {
+      zend_gc_status gc_after;
+      zend_gc_get_status(&gc_after);
+      if (UNEXPECTED(gc_after.runs != gc_before.runs)) {
+        may_have_run_dtor = true;
+      }
+    }
+  }
+
+  return may_have_run_dtor;
 }
 
 /* Destructors must run before the next client's output is active */
@@ -487,21 +526,37 @@ static void frankenphp_release_super_globals() {
   }
 }
 
+static inline void frankenphp_reset_empty_http_global(int track_var,
+                                                      zend_string *name) {
+  zval *global = &PG(http_globals)[track_var];
+  if (UNEXPECTED(Z_REFCOUNTED_P(global))) {
+    zval_ptr_dtor_nogc(global);
+  }
+  ZVAL_EMPTY_ARRAY(global);
+  zval *existing = zend_hash_find(&EG(symbol_table), name);
+  if (EXPECTED(existing != NULL && Z_TYPE_P(existing) == IS_ARRAY &&
+               Z_ARR_P(existing) == Z_ARR_P(global))) {
+    return;
+  }
+  zend_hash_update(&EG(symbol_table), name, global);
+}
+
 /* reset all 'auto globals' in worker mode except of $_ENV
  * see: php_hash_environment() */
 static void frankenphp_reset_super_globals() {
-  zend_try {
-    /* only $_FILES needs to be flushed explicitly
-     * $_GET, $_POST, $_COOKIE and $_SERVER are flushed on reimport
-     * $_ENV is not flushed
-     * for more info see: php_startup_auto_globals()
-     */
-    zval *files = &PG(http_globals)[TRACK_VARS_FILES];
-    zval_ptr_dtor_nogc(files);
-    memset(files, 0, sizeof(*files));
+  /* only $_FILES needs to be flushed explicitly
+   * $_GET, $_POST, $_COOKIE and $_SERVER are flushed on reimport
+   * $_ENV is not flushed
+   * for more info see: php_startup_auto_globals()
+   */
+  zval *files = &PG(http_globals)[TRACK_VARS_FILES];
+  if (UNEXPECTED(Z_REFCOUNTED_P(files))) {
+    zend_try { zval_ptr_dtor_nogc(files); }
+    zend_end_try();
   }
-  zend_end_try();
+  ZVAL_UNDEF(files);
 
+  bool default_treat = sapi_module.treat_data == php_default_treat_data;
   zend_auto_global *auto_global;
   zend_string *_env = ZSTR_KNOWN(ZEND_STR_AUTOGLOBAL_ENV);
   zend_string *_server = ZSTR_KNOWN(ZEND_STR_AUTOGLOBAL_SERVER);
@@ -523,8 +578,35 @@ static void frankenphp_reset_super_globals() {
             auto_global->auto_global_callback(auto_global->name);
       }
     } else if (auto_global->auto_global_callback) {
-      /* $_GET, $_POST, $_COOKIE, $_FILES are reimported here */
-      auto_global->armed = auto_global->auto_global_callback(auto_global->name);
+      /* $_GET, $_POST, $_COOKIE, $_FILES are reimported here; bind the
+       * immutable empty array directly when there is no data to parse so we
+       * skip per-request HashTable allocation and destruction. */
+      if (default_treat &&
+          zend_string_equals_literal(auto_global->name, "_GET") &&
+          (SG(request_info).query_string == NULL ||
+           SG(request_info).query_string[0] == '\0')) {
+        frankenphp_reset_empty_http_global(TRACK_VARS_GET, auto_global->name);
+        auto_global->armed = false;
+      } else if (zend_string_equals_literal(auto_global->name, "_POST") &&
+                 (SG(request_info).request_method == NULL ||
+                  strcasecmp(SG(request_info).request_method, "POST") != 0)) {
+        frankenphp_reset_empty_http_global(TRACK_VARS_POST, auto_global->name);
+        auto_global->armed = false;
+      } else if (default_treat &&
+                 zend_string_equals_literal(auto_global->name, "_COOKIE") &&
+                 (SG(request_info).cookie_data == NULL ||
+                  SG(request_info).cookie_data[0] == '\0')) {
+        frankenphp_reset_empty_http_global(TRACK_VARS_COOKIE,
+                                           auto_global->name);
+        auto_global->armed = false;
+      } else if (zend_string_equals_literal(auto_global->name, "_FILES") &&
+                 Z_TYPE(PG(http_globals)[TRACK_VARS_FILES]) == IS_UNDEF) {
+        frankenphp_reset_empty_http_global(TRACK_VARS_FILES, auto_global->name);
+        auto_global->armed = false;
+      } else {
+        auto_global->armed =
+            auto_global->auto_global_callback(auto_global->name);
+      }
     } else {
       /* $_SESSION will land here (not an http_global) */
       auto_global->armed = 0;
@@ -622,46 +704,56 @@ static void frankenphp_release_request_bodies(php_stream *request_body) {
 /* Reset session state between worker requests, preserving user handlers.
  * Based on php_rshutdown_session_globals() + php_rinit_session_globals(). */
 static void frankenphp_reset_session_state(void) {
-  if (PS(session_status) == php_session_active) {
+#ifdef ZTS
+#ifdef ZEND_ENABLE_STATIC_TSRMLS_CACHE
+  php_ps_globals *ps = TSRMG_BULK_STATIC(ps_globals_id, php_ps_globals *);
+#else
+  php_ps_globals *ps = TSRMG_BULK(ps_globals_id, php_ps_globals *);
+#endif
+#else
+  php_ps_globals *ps = &ps_globals;
+#endif
+
+  if (ps->session_status == php_session_active) {
     php_session_flush(1);
   }
 
-  if (!Z_ISUNDEF(PS(http_session_vars))) {
-    zval_ptr_dtor(&PS(http_session_vars));
-    ZVAL_UNDEF(&PS(http_session_vars));
+  if (!Z_ISUNDEF(ps->http_session_vars)) {
+    zval_ptr_dtor(&ps->http_session_vars);
+    ZVAL_UNDEF(&ps->http_session_vars);
   }
 
-  if (PS(mod_data) || PS(mod_user_implemented)) {
-    zend_try { PS(mod)->s_close(&PS(mod_data)); }
+  if (ps->mod_data || ps->mod_user_implemented) {
+    zend_try { ps->mod->s_close(&ps->mod_data); }
     zend_end_try();
   }
 
-  if (PS(id)) {
-    zend_string_release_ex(PS(id), 0);
-    PS(id) = NULL;
+  if (ps->id) {
+    zend_string_release_ex(ps->id, 0);
+    ps->id = NULL;
   }
 
-  if (PS(session_vars)) {
-    zend_string_release_ex(PS(session_vars), 0);
-    PS(session_vars) = NULL;
+  if (ps->session_vars) {
+    zend_string_release_ex(ps->session_vars, 0);
+    ps->session_vars = NULL;
   }
 
-  /* PS(mod_user_class_name) and PS(mod_user_names) are preserved */
+  /* ps->mod_user_class_name and ps->mod_user_names are preserved */
 
 #if PHP_VERSION_ID >= 80300
-  if (PS(session_started_filename)) {
-    zend_string_release(PS(session_started_filename));
-    PS(session_started_filename) = NULL;
-    PS(session_started_lineno) = 0;
+  if (ps->session_started_filename) {
+    zend_string_release(ps->session_started_filename);
+    ps->session_started_filename = NULL;
+    ps->session_started_lineno = 0;
   }
 #endif
 
-  PS(session_status) = php_session_none;
-  PS(in_save_handler) = 0;
-  PS(set_handler) = 0;
-  PS(mod_data) = NULL;
-  PS(mod_user_is_open) = 0;
-  PS(define_sid) = 1;
+  ps->session_status = php_session_none;
+  ps->in_save_handler = 0;
+  ps->set_handler = 0;
+  ps->mod_data = NULL;
+  ps->mod_user_is_open = 0;
+  ps->define_sid = 1;
 }
 #endif
 
@@ -776,8 +868,15 @@ static void frankenphp_copy_prepared_env(HashTable *ht) {
 
 void get_full_env(zval *track_vars_array) {
   HashTable *ht = Z_ARR_P(track_vars_array);
-  zend_hash_extend(ht, zend_hash_num_elements(main_thread_env), 0);
-  zend_hash_copy(ht, main_thread_env, NULL);
+  if (EXPECTED(zend_hash_num_elements(ht) == 0)) {
+    HashTable *dup = zend_array_dup(main_thread_env);
+    zend_array_destroy(ht);
+    ZVAL_ARR(track_vars_array, dup);
+    ht = dup;
+  } else {
+    zend_hash_extend(ht, zend_hash_num_elements(main_thread_env), 0);
+    zend_hash_copy(ht, main_thread_env, NULL);
+  }
 
   /* $_ENV outlives worker requests, it must not capture the env of the
    * request that first used it */
@@ -788,15 +887,22 @@ void get_full_env(zval *track_vars_array) {
 }
 
 /* Adapted from php_request_startup() */
-static int frankenphp_worker_request_startup() {
+static int frankenphp_worker_request_startup(bool request_info_ready,
+                                             char *authorization_header,
+                                             bool no_body) {
   int retval = SUCCESS;
+  request_rejected_during_startup = false;
 
   /* Use the default error handler while parsing the worker request */
   zval orig_user_error_handler;
   ZVAL_COPY_VALUE(&orig_user_error_handler, &EG(user_error_handler));
   ZVAL_UNDEF(&EG(user_error_handler));
 
-  frankenphp_update_request_context();
+  if (EXPECTED(request_info_ready)) {
+    frankenphp_apply_request_context(authorization_header, no_body);
+  } else {
+    frankenphp_update_request_context();
+  }
 
   zend_try {
     php_output_activate();
@@ -1095,11 +1201,14 @@ next_request:
 #endif
 
   zval handler_parameters = {0};
-  bool has_request = go_frankenphp_worker_handle_request_start(
-      thread_index, &handler_parameters);
+  struct go_frankenphp_worker_handle_request_start_return start =
+      go_frankenphp_worker_handle_request_start(
+          thread_index, &handler_parameters, &SG(request_info));
+  bool has_request = start.r0;
   /* Startup also runs when shutting down, to keep sapi_activate() and
    * sapi_deactivate() balanced for the code after the worker loop */
-  if (frankenphp_worker_request_startup() == FAILURE) {
+  if (frankenphp_worker_request_startup(start.r2, start.r1, start.r3) ==
+      FAILURE) {
     /* The engine can't run userland code after a caught bailout, end the
      * script so the pending request gets closed */
     zend_bailout();
@@ -1112,7 +1221,7 @@ next_request:
 
   /* a request rejected while it started (body over the limit) is already
    * answered: returning would run the script's loop body for it */
-  if (UNEXPECTED(go_is_context_done(thread_index))) {
+  if (UNEXPECTED(request_rejected_during_startup)) {
     frankenphp_worker_request_shutdown();
     go_frankenphp_finish_worker_request(thread_index, NULL);
     zval_ptr_dtor(&handler_parameters);
@@ -1554,6 +1663,13 @@ static int frankenphp_startup(sapi_module_struct *sapi_module) {
   return result;
 }
 
+static int frankenphp_activate(void) {
+  if (request_has_no_body) {
+    SG(post_read) = true;
+  }
+  return SUCCESS;
+}
+
 static int frankenphp_deactivate(void) { return SUCCESS; }
 
 #ifdef ZTS
@@ -1645,6 +1761,8 @@ static size_t frankenphp_read_post(char *buffer, size_t count_bytes) {
     return result.r0;
   }
 
+  request_rejected_during_startup = true;
+
   /* PHP never asks again after a short read and serves php://input from its
    * buffer: drop it so a read retried after the exception doesn't get a
    * prefix of the body */
@@ -1673,48 +1791,81 @@ static size_t frankenphp_read_post(char *buffer, size_t count_bytes) {
 }
 
 static char *frankenphp_read_cookies(void) {
+  if (EXPECTED(has_cached_cookie_data)) {
+    return SG(request_info).cookie_data;
+  }
   return go_read_cookies(frankenphp_thread_index());
 }
 
 /* all variables with well defined keys can safely be registered like this */
-static inline void frankenphp_register_trusted_var(zend_string *z_key,
-                                                   char *value, size_t val_len,
-                                                   HashTable *ht) {
+static void frankenphp_register_trusted_var(zend_string *z_key, char *value,
+                                            size_t val_len, HashTable *ht) {
   if (value == NULL) {
     zval empty;
     ZVAL_EMPTY_STRING(&empty);
-    zend_hash_update_ind(ht, z_key, &empty);
+    zend_hash_update(ht, z_key, &empty);
     return;
   }
   size_t new_val_len = val_len;
 
-  if (!should_filter_var ||
+  if (EXPECTED(!should_filter_var) ||
       sapi_module.input_filter(PARSE_SERVER, ZSTR_VAL(z_key), &value,
                                new_val_len, &new_val_len)) {
     zval z_value;
     ZVAL_STRINGL_FAST(&z_value, value, new_val_len);
-    zend_hash_update_ind(ht, z_key, &z_value);
+    zend_hash_update(ht, z_key, &z_value);
   }
 }
 
 /* Register known $_SERVER variables in bulk to avoid cgo overhead */
 void frankenphp_register_server_vars(zval *track_vars_array,
-                                     frankenphp_server_vars vars) {
+                                     const frankenphp_server_vars *vars) {
   HashTable *ht = Z_ARRVAL_P(track_vars_array);
-  zend_hash_extend(ht, vars.total_num_vars, 0);
-  zend_hash_copy(ht, main_thread_env, NULL);
+  /* Account for REQUEST_TIME / REQUEST_TIME_FLOAT, optional PHP_AUTH_* entries
+   * added by PHP after register_server_variables(), and prepared/worker env
+   * without double-counting scoped worker keys shared with prepared_env. */
+  size_t total_vars = vars->total_num_vars + 2;
+  if (UNEXPECTED(SG(request_info).auth_user != NULL)) {
+    total_vars++;
+  }
+  if (UNEXPECTED(SG(request_info).auth_password != NULL)) {
+    total_vars++;
+  }
+  if (UNEXPECTED(SG(request_info).auth_digest != NULL)) {
+    total_vars++;
+  }
+  size_t extra_env =
+      prepared_env != NULL ? zend_hash_num_elements(prepared_env) : 0;
+  if (worker_env != NULL && zend_hash_num_elements(worker_env) > extra_env) {
+    extra_env = zend_hash_num_elements(worker_env);
+  }
+  total_vars += extra_env;
+  uint32_t base_size = main_thread_server_base->nTableSize;
+  if (EXPECTED(zend_hash_num_elements(ht) == 0 && total_vars <= base_size &&
+               total_vars > (base_size >> 1))) {
+    /* main_thread_server_base is IS_ARRAY_IMMUTABLE and matches this request's
+     * HashTable size class, so zend_array_dup() copies the OS env + static CGI
+     * entries in one memcpy without overallocating or rehashing. */
+    HashTable *dup = zend_array_dup(main_thread_server_base);
+    zend_array_destroy(ht);
+    ZVAL_ARR(track_vars_array, dup);
+    ht = dup;
+  } else {
+    zend_hash_extend(ht, total_vars, 0);
+    zend_hash_copy(ht, main_thread_server_base, NULL);
+  }
 
   // update values with variable strings
 #define FRANKENPHP_REGISTER_VAR(name)                                          \
-  frankenphp_register_trusted_var(frankenphp_strings.name, vars.name,          \
-                                  vars.name##_len, ht)
+  frankenphp_register_trusted_var(frankenphp_strings.name, vars->name,         \
+                                  vars->name##_len, ht)
 
   FRANKENPHP_REGISTER_VAR(remote_addr);
   FRANKENPHP_REGISTER_VAR(remote_host);
   FRANKENPHP_REGISTER_VAR(remote_port);
   FRANKENPHP_REGISTER_VAR(document_root);
   FRANKENPHP_REGISTER_VAR(path_info);
-  if (vars.path_translated_len != 0) {
+  if (vars->path_translated_len != 0) {
     FRANKENPHP_REGISTER_VAR(path_translated);
   }
   FRANKENPHP_REGISTER_VAR(php_self);
@@ -1723,12 +1874,24 @@ void frankenphp_register_server_vars(zval *track_vars_array,
   FRANKENPHP_REGISTER_VAR(script_name);
   FRANKENPHP_REGISTER_VAR(ssl_cipher);
   FRANKENPHP_REGISTER_VAR(server_name);
-  FRANKENPHP_REGISTER_VAR(server_port);
-  if (vars.server_addr_len != 0) {
+  if (EXPECTED(!should_filter_var) && vars->server_port_interned != NULL) {
+    zval zv_port;
+    ZVAL_STR(&zv_port, vars->server_port_interned);
+    zend_hash_update(ht, frankenphp_strings.server_port, &zv_port);
+  } else {
+    FRANKENPHP_REGISTER_VAR(server_port);
+  }
+  if (vars->server_addr_len != 0) {
     FRANKENPHP_REGISTER_VAR(server_addr);
   }
   FRANKENPHP_REGISTER_VAR(content_length);
-  FRANKENPHP_REGISTER_VAR(server_protocol);
+  if (EXPECTED(!should_filter_var) && vars->server_protocol_interned != NULL) {
+    zval zv_proto;
+    ZVAL_STR(&zv_proto, vars->server_protocol_interned);
+    zend_hash_update(ht, frankenphp_strings.server_protocol, &zv_proto);
+  } else {
+    FRANKENPHP_REGISTER_VAR(server_protocol);
+  }
   FRANKENPHP_REGISTER_VAR(http_host);
   FRANKENPHP_REGISTER_VAR(request_uri);
 
@@ -1736,21 +1899,29 @@ void frankenphp_register_server_vars(zval *track_vars_array,
 
   /* update values with hard-coded zend_strings */
   zval zv;
-  ZVAL_STR(&zv, frankenphp_strings.cgi11);
-  zend_hash_update_ind(ht, frankenphp_strings.gateway_interface, &zv);
-  ZVAL_STR(&zv, frankenphp_strings.frankenphp);
-  zend_hash_update_ind(ht, frankenphp_strings.server_software, &zv);
-  ZVAL_STR(&zv, vars.request_scheme);
-  zend_hash_update_ind(ht, frankenphp_strings.request_scheme, &zv);
-  ZVAL_STR(&zv, vars.ssl_protocol);
-  zend_hash_update_ind(ht, frankenphp_strings.ssl_protocol, &zv);
-  ZVAL_STR(&zv, vars.https);
-  zend_hash_update_ind(ht, frankenphp_strings.https, &zv);
+  ZVAL_STR(&zv, vars->request_scheme);
+  zend_hash_update(ht, frankenphp_strings.request_scheme, &zv);
+  ZVAL_STR(&zv, vars->ssl_protocol);
+  zend_hash_update(ht, frankenphp_strings.ssl_protocol, &zv);
+  ZVAL_STR(&zv, vars->https);
+  zend_hash_update(ht, frankenphp_strings.https, &zv);
 
-  /* update values with always empty strings */
-  ZVAL_EMPTY_STRING(&zv);
-  zend_hash_update_ind(ht, frankenphp_strings.auth_type, &zv);
-  zend_hash_update_ind(ht, frankenphp_strings.remote_ident, &zv);
+  for (size_t i = 0; i < vars->known_headers_len; i++) {
+    frankenphp_known_header *kh = &vars->known_headers[i];
+    frankenphp_register_trusted_var(kh->key, kh->val, kh->val_len, ht);
+  }
+
+  for (size_t i = 0; i < vars->uncommon_headers_len; i++) {
+    frankenphp_uncommon_header *uh = &vars->uncommon_headers[i];
+    frankenphp_register_variable_safe_ex(uh->key, uh->key_len, uh->direct,
+                                         uh->val, uh->val_len,
+                                         track_vars_array);
+  }
+}
+
+void frankenphp_register_server_vars_by_value(zval *track_vars_array,
+                                              frankenphp_server_vars vars) {
+  frankenphp_register_server_vars(track_vars_array, &vars);
 }
 
 /** Create an immutable zend_string that lasts for the whole process **/
@@ -1793,6 +1964,48 @@ frankenphp_register_variable_from_request_info(zend_string *zKey, char *value,
   }
 }
 
+static inline zend_string *frankenphp_interned_method(const char *method) {
+  switch (method[0]) {
+  case 'G':
+    if (strcmp(method, "GET") == 0) {
+      return frankenphp_strings.methodGet;
+    }
+    break;
+  case 'P':
+    if (strcmp(method, "POST") == 0) {
+      return frankenphp_strings.methodPost;
+    }
+    if (strcmp(method, "PUT") == 0) {
+      return frankenphp_strings.methodPut;
+    }
+    if (strcmp(method, "PATCH") == 0) {
+      return frankenphp_strings.methodPatch;
+    }
+    break;
+  case 'D':
+    if (strcmp(method, "DELETE") == 0) {
+      return frankenphp_strings.methodDelete;
+    }
+    break;
+  case 'H':
+    if (strcmp(method, "HEAD") == 0) {
+      return frankenphp_strings.methodHead;
+    }
+    break;
+  case 'O':
+    if (strcmp(method, "OPTIONS") == 0) {
+      return frankenphp_strings.methodOptions;
+    }
+    break;
+  case 'Q':
+    if (strcmp(method, "QUERY") == 0) {
+      return frankenphp_strings.methodQuery;
+    }
+    break;
+  }
+  return NULL;
+}
+
 static void
 frankenphp_register_variables_from_request_info(zval *track_vars_array) {
   frankenphp_register_variable_from_request_info(
@@ -1804,9 +2017,22 @@ frankenphp_register_variables_from_request_info(zval *track_vars_array) {
   frankenphp_register_variable_from_request_info(frankenphp_strings.remote_user,
                                                  SG(request_info).auth_user,
                                                  false, track_vars_array);
-  frankenphp_register_variable_from_request_info(
-      frankenphp_strings.request_method,
-      (char *)SG(request_info).request_method, false, track_vars_array);
+  const char *method = SG(request_info).request_method;
+  if (method != NULL) {
+    zend_string *interned = EXPECTED(!should_filter_var)
+                                ? frankenphp_interned_method(method)
+                                : NULL;
+    if (EXPECTED(interned != NULL)) {
+      zval zv;
+      ZVAL_STR(&zv, interned);
+      zend_hash_update(Z_ARRVAL_P(track_vars_array),
+                       frankenphp_strings.request_method, &zv);
+    } else {
+      frankenphp_register_trusted_var(frankenphp_strings.request_method,
+                                      (char *)method, strlen(method),
+                                      Z_ARRVAL_P(track_vars_array));
+    }
+  }
 }
 
 /* Only hard-coded keys may be registered this way */
@@ -1818,10 +2044,24 @@ void frankenphp_register_known_variable(zend_string *z_key, char *value,
 }
 
 /* variables with user-defined keys must be registered safely
- * see: php_variables.c -> php_register_variable_ex (#1106) */
-void frankenphp_register_variable_safe(char *key, char *val, size_t val_len,
-                                       zval *track_vars_array) {
+ * see: php_variables.c -> php_register_variable_ex (#1106).
+ * When direct is true (caller verified nonempty ASCII [A-Za-z0-9_]+ key
+ * prefixed with HTTP_) and input filtering is disabled, insert directly. */
+void frankenphp_register_variable_safe_ex(char *key, size_t key_len,
+                                          bool direct, char *val,
+                                          size_t val_len,
+                                          zval *track_vars_array) {
   if (key == NULL) {
+    return;
+  }
+  if (EXPECTED(direct && key_len > 0 && !should_filter_var)) {
+    zval z_value;
+    if (val == NULL || val_len == 0) {
+      ZVAL_EMPTY_STRING(&z_value);
+    } else {
+      ZVAL_STRINGL_FAST(&z_value, val, val_len);
+    }
+    zend_hash_str_update(Z_ARRVAL_P(track_vars_array), key, key_len, &z_value);
     return;
   }
   if (val == NULL) {
@@ -1835,6 +2075,12 @@ void frankenphp_register_variable_safe(char *key, char *val, size_t val_len,
   }
 }
 
+void frankenphp_register_variable_safe(char *key, char *val, size_t val_len,
+                                       zval *track_vars_array) {
+  frankenphp_register_variable_safe_ex(key, 0, false, val, val_len,
+                                       track_vars_array);
+}
+
 static void frankenphp_register_variables(zval *track_vars_array) {
   /* https://www.php.net/manual/en/reserved.variables.server.php */
 
@@ -1843,14 +2089,17 @@ static void frankenphp_register_variables(zval *track_vars_array) {
    * environment, not values added though putenv
    */
   /* import environment and CGI variables from the request context in go */
-  bool has_prepared_env =
+  struct go_register_server_variables_return res =
       go_register_server_variables(frankenphp_thread_index(), track_vars_array);
+  if (EXPECTED(res.r0 != NULL)) {
+    frankenphp_register_server_vars(track_vars_array, res.r0);
+  }
 
   /* Some variables are already present in SG(request_info) */
   frankenphp_register_variables_from_request_info(track_vars_array);
 
   /* The prepared environment is registered last and can overwrite any value */
-  if (has_prepared_env) {
+  if (res.r1) {
     frankenphp_copy_prepared_env(Z_ARRVAL_P(track_vars_array));
   }
 }
@@ -1904,7 +2153,7 @@ sapi_module_struct frankenphp_sapi_module = {
     frankenphp_startup,          /* startup */
     php_module_shutdown_wrapper, /* shutdown */
 
-    NULL,                  /* activate */
+    frankenphp_activate,   /* activate */
     frankenphp_deactivate, /* deactivate */
 
     frankenphp_ub_write,   /* unbuffered write */
@@ -2032,6 +2281,7 @@ static void frankenphp_destroy_thread_persistent_list(void) {
 
 static void *php_thread(void *arg) {
   thread_index = (uintptr_t)arg;
+  is_frankenphp_thread = true;
   char thread_name[16] = {0};
   snprintf(thread_name, 16, "php-%" PRIxPTR, thread_index);
   set_thread_name(thread_name);
@@ -2080,6 +2330,7 @@ static void *php_thread(void *arg) {
       has_attempted_shutdown = false;
 
       frankenphp_update_request_context();
+      request_rejected_during_startup = false;
 
       if (UNEXPECTED(php_request_startup() == FAILURE)) {
         /* only the request failed, the thread can serve the next one */
@@ -2110,7 +2361,7 @@ static void *php_thread(void *arg) {
 
       /* Execute the PHP script, potential bailout to zend_catch. A body over
        * the limit was rejected while parsing the request. */
-      if (EXPECTED(!go_is_context_done(thread_index)) &&
+      if (EXPECTED(!request_rejected_during_startup) &&
           EXPECTED(open_primary_script(&file_handle))) {
         php_execute_script(&file_handle);
       }
@@ -2292,6 +2543,34 @@ static void *php_main(void *arg) {
     main_thread_env = pemalloc(sizeof(HashTable), 1);
     zend_hash_init(main_thread_env, 8, NULL, NULL, 1);
     go_init_os_env(main_thread_env);
+    GC_SET_REFCOUNT(main_thread_env, 2);
+    GC_ADD_FLAGS(main_thread_env, IS_ARRAY_IMMUTABLE);
+
+    /* Pre-build an immutable $_SERVER base containing main_thread_env plus the
+     * constant CGI entries, sized for typical CGI vars and headers so
+     * zend_array_dup() initializes $_SERVER in a single memcpy without
+     * rehashing. */
+    uint32_t base_cap = zend_hash_num_elements(main_thread_env) + 40;
+    main_thread_server_base = pemalloc(sizeof(HashTable), 1);
+    zend_hash_init(main_thread_server_base, base_cap, NULL, NULL, 1);
+    zend_hash_extend(main_thread_server_base, base_cap, 0);
+    zend_hash_copy(main_thread_server_base, main_thread_env, NULL);
+
+    zval zv;
+    ZVAL_STR(&zv, frankenphp_strings.cgi11);
+    zend_hash_update(main_thread_server_base,
+                     frankenphp_strings.gateway_interface, &zv);
+    ZVAL_STR(&zv, frankenphp_strings.frankenphp);
+    zend_hash_update(main_thread_server_base,
+                     frankenphp_strings.server_software, &zv);
+    ZVAL_STR(&zv, frankenphp_strings.empty);
+    zend_hash_update(main_thread_server_base, frankenphp_strings.auth_type,
+                     &zv);
+    zend_hash_update(main_thread_server_base, frankenphp_strings.remote_ident,
+                     &zv);
+
+    GC_SET_REFCOUNT(main_thread_server_base, 2);
+    GC_ADD_FLAGS(main_thread_server_base, IS_ARRAY_IMMUTABLE);
   }
 
   frankenphp_sapi_module.startup(&frankenphp_sapi_module);
