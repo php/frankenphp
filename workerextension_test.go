@@ -262,6 +262,35 @@ func TestWorkerExtensionSendMessageDuringReload(t *testing.T) {
 	wg.Wait()
 }
 
+func TestFallbackServerReloadDoesNotRaceWithContextCreation(t *testing.T) {
+	t.Cleanup(func() { registerServers(nil) })
+
+	w := &worker{fileName: "testdata/message-worker.php"}
+	ctx := t.Context()
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range 1000 {
+			registerServers(nil)
+		}
+	})
+	wg.Go(func() {
+		for range 1000 {
+			fc := newContextFromMessage("Hello Workers", nil, ctx, w)
+			assert.NotNil(t, fc.logger)
+		}
+	})
+	wg.Go(func() {
+		for range 1000 {
+			req := httptest.NewRequest("GET", "http://example.com/index.php", nil)
+			fc, err := newContextFromRequest(req, httptest.NewRecorder(), fallbackServer.Load())
+			assert.NoError(t, err)
+			assert.NotNil(t, fc.logger)
+		}
+	})
+	wg.Wait()
+}
+
 func TestWorkerExtensionRemovedWorkerIsNotScaled(t *testing.T) {
 	externalWorkers, o := WithExtensionWorkers("extensionWorkers", "testdata/message-worker.php", 1)
 

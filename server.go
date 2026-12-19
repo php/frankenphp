@@ -32,8 +32,12 @@ type Server struct {
 
 var (
 	servers        []*Server
-	fallbackServer = newFallbackServer()
+	fallbackServer atomic.Pointer[Server]
 )
+
+func init() {
+	fallbackServer.Store(newFallbackServer())
+}
 
 func newFallbackServer() *Server {
 	s := &Server{
@@ -51,8 +55,9 @@ func newFallbackServer() *Server {
 // servers do not accept requests yet at this point, see activateServers()
 func registerServers(newServers []*Server) {
 	servers = newServers
-	fallbackServer.logger = globalLogger
-	fallbackServer.resetWorkers()
+	// Publish a fresh fallback server so concurrent readers that captured the
+	// previous instance before a reload cannot race with Init().
+	fallbackServer.Store(newFallbackServer())
 
 	for i, s := range servers {
 		s.idx = i
@@ -67,14 +72,14 @@ func registerServers(newServers []*Server) {
 // activateServers lets registered servers accept requests
 // it runs once workers and threads are up, so a request cannot reach a server before them
 func activateServers() {
-	fallbackServer.isRegistered.Store(true)
+	fallbackServer.Load().isRegistered.Store(true)
 	for _, s := range servers {
 		s.isRegistered.Store(true)
 	}
 }
 
 func unregisterServers() {
-	fallbackServer.isRegistered.Store(false)
+	fallbackServer.Load().isRegistered.Store(false)
 	for _, server := range servers {
 		server.isRegistered.Store(false)
 	}

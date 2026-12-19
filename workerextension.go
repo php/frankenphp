@@ -41,7 +41,7 @@ func (w *extensionWorkers) running() (*worker, *Server) {
 	case worker.server != nil:
 		return worker, worker.server
 	default:
-		return worker, fallbackServer
+		return worker, fallbackServer.Load()
 	}
 }
 
