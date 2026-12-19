@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"log"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,7 +17,6 @@ import (
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp/encode"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp/fileserver"
-	"github.com/caddyserver/caddy/v2/modules/caddyhttp/rewrite"
 	"github.com/caddyserver/certmagic"
 	"github.com/dunglas/frankenphp"
 	"go.uber.org/zap/exp/zapslog"
@@ -143,29 +141,6 @@ func cmdPHPServer(fs caddycmd.Flags) (int, error) {
 		ResolveRootSymlink: &rrs,
 	}
 
-	// route to redirect to canonical path if index PHP file
-	redirMatcherSet := caddy.ModuleMap{
-		"file": caddyconfig.JSON(fileserver.MatchFile{
-			Root:     root,
-			TryFiles: []string{"{http.request.uri.path}/" + indexFile},
-		}, nil),
-		"not": caddyconfig.JSON(caddyhttp.MatchNot{
-			MatcherSetsRaw: []caddy.ModuleMap{
-				{
-					"path": caddyconfig.JSON(caddyhttp.MatchPath{"*/"}, nil),
-				},
-			},
-		}, nil),
-	}
-	redirHandler := caddyhttp.StaticResponse{
-		StatusCode: caddyhttp.WeakString(strconv.Itoa(http.StatusPermanentRedirect)),
-		Headers:    http.Header{"Location": []string{canonicalPathLocation}},
-	}
-	redirRoute := caddyhttp.Route{
-		MatcherSetsRaw: []caddy.ModuleMap{redirMatcherSet},
-		HandlersRaw:    []json.RawMessage{caddyconfig.JSONModuleObject(redirHandler, "handler", "static_response", nil)},
-	}
-
 	// route to rewrite to PHP index file
 	rewriteMatcherSet := caddy.ModuleMap{
 		"file": caddyconfig.JSON(fileserver.MatchFile{
@@ -174,12 +149,9 @@ func cmdPHPServer(fs caddycmd.Flags) (int, error) {
 			SplitPath: extensions,
 		}, nil),
 	}
-	rewriteHandler := rewrite.Rewrite{
-		URI: "{http.matchers.file.relative}{http.matchers.file.remainder}",
-	}
 	rewriteRoute := caddyhttp.Route{
 		MatcherSetsRaw: []caddy.ModuleMap{rewriteMatcherSet},
-		HandlersRaw:    []json.RawMessage{caddyconfig.JSONModuleObject(rewriteHandler, "handler", "rewrite", nil)},
+		HandlersRaw:    []json.RawMessage{tryFilesRewrite(indexFile)},
 	}
 
 	// route to actually pass requests to PHP files;
@@ -211,7 +183,7 @@ func cmdPHPServer(fs caddycmd.Flags) (int, error) {
 	}
 
 	subroute := caddyhttp.Subroute{
-		Routes: caddyhttp.RouteList{redirRoute, rewriteRoute, phpRoute, fileRoute},
+		Routes: caddyhttp.RouteList{rewriteRoute, phpRoute, fileRoute},
 	}
 
 	if compress {
