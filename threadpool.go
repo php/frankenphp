@@ -58,7 +58,7 @@ func (p *threadPool) detach(thread *phpThread) {
 	p.mu.Lock()
 	for i, t := range p.items {
 		if t == thread {
-			p.items = append(p.items[:i], p.items[i+1:]...)
+			p.items = slices.Delete(p.items, i, i+1)
 			p.publishLocked()
 			break
 		}
