@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,8 +28,7 @@ type worker struct {
 	maxThreads             int
 	requestOptions         []RequestOption
 	requestChan            chan *frankenPHPContext
-	threads                []*phpThread
-	threadMutex            sync.RWMutex
+	threads                threadPool
 	maxConsecutiveFailures int
 	onThreadReady          func(int)
 	onThreadShutdown       func(int)
@@ -211,13 +209,13 @@ func newWorker(o workerOpt) (*worker, error) {
 		num:                    o.num,
 		maxThreads:             o.maxThreads,
 		requestChan:            make(chan *frankenPHPContext),
-		threads:                make([]*phpThread, 0, o.num),
 		maxConsecutiveFailures: o.maxConsecutiveFailures,
 		onThreadReady:          o.onThreadReady,
 		onThreadShutdown:       o.onThreadShutdown,
 		server:                 o.server,
 	}
 
+	w.threads.reset(o.num)
 	w.configureMercure(&o)
 
 	w.requestOptions = append(
@@ -277,36 +275,8 @@ func unlockStartup() {
 	}
 }
 
-func (worker *worker) attachThread(thread *phpThread) {
-	worker.threadMutex.Lock()
-	worker.threads = append(worker.threads, thread)
-	worker.threadMutex.Unlock()
-}
-
-func (worker *worker) detachThread(thread *phpThread) {
-	worker.threadMutex.Lock()
-	for i, t := range worker.threads {
-		if t == thread {
-			worker.threads = append(worker.threads[:i], worker.threads[i+1:]...)
-			break
-		}
-	}
-	worker.threadMutex.Unlock()
-}
-
-func (worker *worker) threadsSnapshot() []*phpThread {
-	worker.threadMutex.RLock()
-	defer worker.threadMutex.RUnlock()
-
-	return slices.Clone(worker.threads)
-}
-
 func (worker *worker) countThreads() int {
-	worker.threadMutex.RLock()
-	l := len(worker.threads)
-	worker.threadMutex.RUnlock()
-
-	return l
+	return len(worker.threads.channels())
 }
 
 // check if max_threads has been reached
@@ -315,11 +285,7 @@ func (worker *worker) isAtThreadLimit() bool {
 		return false
 	}
 
-	worker.threadMutex.RLock()
-	atMaxThreads := len(worker.threads) >= worker.maxThreads
-	worker.threadMutex.RUnlock()
-
-	return atMaxThreads
+	return worker.countThreads() >= worker.maxThreads
 }
 
 func (worker *worker) handleRequest(fc *frankenPHPContext) error {
@@ -327,22 +293,11 @@ func (worker *worker) handleRequest(fc *frankenPHPContext) error {
 
 	runtime.Gosched()
 
-	if worker.queuedRequests.Load() == 0 {
-		// dispatch requests to all worker threads in order
-		worker.threadMutex.RLock()
-		for _, thread := range worker.threads {
-			select {
-			case thread.requestChan <- fc:
-				worker.threadMutex.RUnlock()
-				<-fc.done
-				metrics.StopWorkerRequest(worker.name, time.Since(fc.startedAt))
+	if worker.queuedRequests.Load() == 0 && worker.threads.tryDispatch(fc) {
+		<-fc.done
+		metrics.StopWorkerRequest(worker.name, time.Since(fc.startedAt))
 
-				return nil
-			default:
-				// thread is busy, continue
-			}
-		}
-		worker.threadMutex.RUnlock()
+		return nil
 	}
 
 	// if no thread was available, mark the request as queued and apply the scaling strategy

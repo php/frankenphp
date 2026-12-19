@@ -71,8 +71,9 @@ func (s State) String() string {
 }
 
 type ThreadState struct {
-	currentState State
-	mu           sync.RWMutex
+	// currentState is written under mu and read lock-free via atomic loads.
+	currentState atomic.Int32
+	mu           sync.Mutex
 	subscribers  []stateSubscriber
 	// how long threads have been waiting in stable states (unix ms, 0 = not waiting)
 	waitingSince atomic.Int64
@@ -84,26 +85,23 @@ type stateSubscriber struct {
 }
 
 func NewThreadState() *ThreadState {
-	return &ThreadState{
-		currentState: Reserved,
-		subscribers:  []stateSubscriber{},
-		mu:           sync.RWMutex{},
+	ts := &ThreadState{
+		subscribers: []stateSubscriber{},
+		mu:          sync.Mutex{},
 	}
+	ts.currentState.Store(int32(Reserved))
+	return ts
 }
 
 func (ts *ThreadState) Is(state State) bool {
-	ts.mu.RLock()
-	ok := ts.currentState == state
-	ts.mu.RUnlock()
-
-	return ok
+	return State(ts.currentState.Load()) == state
 }
 
 func (ts *ThreadState) CompareAndSwap(compareTo State, swapTo State) bool {
 	ts.mu.Lock()
-	ok := ts.currentState == compareTo
+	ok := State(ts.currentState.Load()) == compareTo
 	if ok {
-		ts.currentState = swapTo
+		ts.currentState.Store(int32(swapTo))
 		ts.notifySubscribers(swapTo)
 	}
 	ts.mu.Unlock()
@@ -116,16 +114,12 @@ func (ts *ThreadState) Name() string {
 }
 
 func (ts *ThreadState) Get() State {
-	ts.mu.RLock()
-	id := ts.currentState
-	ts.mu.RUnlock()
-
-	return id
+	return State(ts.currentState.Load())
 }
 
 func (ts *ThreadState) Set(nextState State) {
 	ts.mu.Lock()
-	ts.currentState = nextState
+	ts.currentState.Store(int32(nextState))
 	ts.notifySubscribers(nextState)
 	ts.mu.Unlock()
 }
@@ -151,7 +145,7 @@ func (ts *ThreadState) notifySubscribers(nextState State) {
 // WaitFor blocks until the thread reaches a certain state
 func (ts *ThreadState) WaitFor(states ...State) {
 	ts.mu.Lock()
-	if slices.Contains(states, ts.currentState) {
+	if slices.Contains(states, State(ts.currentState.Load())) {
 		ts.mu.Unlock()
 
 		return
@@ -168,7 +162,7 @@ func (ts *ThreadState) WaitFor(states ...State) {
 
 func (ts *ThreadState) WaitForStateWithTimeout(timeout time.Duration, states ...State) bool {
 	ts.mu.Lock()
-	if slices.Contains(states, ts.currentState) {
+	if slices.Contains(states, State(ts.currentState.Load())) {
 		ts.mu.Unlock()
 
 		return true
@@ -199,7 +193,7 @@ func (ts *ThreadState) WaitForStateWithTimeout(timeout time.Duration, states ...
 // returns false if the thread is already reserved, shutting down, or done
 func (ts *ThreadState) RequestSafeStateChange(nextState State) bool {
 	ts.mu.Lock()
-	switch ts.currentState {
+	switch State(ts.currentState.Load()) {
 	// disallow state changes when already shutting down or done
 	case Reserved, ShuttingDown, Done:
 		ts.mu.Unlock()
@@ -207,7 +201,7 @@ func (ts *ThreadState) RequestSafeStateChange(nextState State) bool {
 		return false
 	// ready and inactive are stable states to transition from
 	case Ready, Inactive:
-		ts.currentState = nextState
+		ts.currentState.Store(int32(nextState))
 		ts.notifySubscribers(nextState)
 		ts.mu.Unlock()
 

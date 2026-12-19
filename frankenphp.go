@@ -446,7 +446,7 @@ func Init(options ...Option) error {
 	}
 
 	numRegularThreads = opt.numThreads - workerThreadCount
-	regularThreads = make([]*phpThread, 0, numRegularThreads)
+	regularThreads.reset(numRegularThreads)
 	for range numRegularThreads {
 		convertToRegularThread(getInactivePHPThread())
 	}
