@@ -32,8 +32,7 @@ func convertToRegularThread(thread *phpThread) {
 	thread.setHandler(&regularThread{
 		thread: thread,
 		state:  thread.state,
-	})
-	regularThreads.attach(thread)
+	}, &regularThreads)
 }
 
 // beforeScriptExecution returns the name of the script or an empty string on shutdown

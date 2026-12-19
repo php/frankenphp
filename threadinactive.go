@@ -13,7 +13,7 @@ type inactiveThread struct {
 }
 
 func convertToInactiveThread(thread *phpThread) {
-	thread.setHandler(&inactiveThread{thread: thread})
+	thread.setHandler(&inactiveThread{thread: thread}, nil)
 }
 
 func (handler *inactiveThread) beforeScriptExecution() string {

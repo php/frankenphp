@@ -30,8 +30,7 @@ func convertToWorkerThread(thread *phpThread, worker *worker) {
 		state:  thread.state,
 		thread: thread,
 		worker: worker,
-	})
-	worker.threads.attach(thread)
+	}, &worker.threads)
 }
 
 // beforeScriptExecution returns the name of the script or an empty string on shutdown

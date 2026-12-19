@@ -265,7 +265,7 @@ func (thread *phpThread) waitForExit(exitStates ...state.State) {
 
 // setHandler changes the thread handler safely
 // must be called from outside the PHP thread
-func (thread *phpThread) setHandler(handler threadHandler) {
+func (thread *phpThread) setHandler(handler threadHandler, pool *threadPool) {
 	thread.handlerMu.Lock()
 	defer thread.handlerMu.Unlock()
 
@@ -278,8 +278,13 @@ func (thread *phpThread) setHandler(handler threadHandler) {
 
 	thread.state.WaitFor(state.TransitionInProgress)
 	thread.handler = handler
-	// Stale pool snapshots must never reach the new handler.
-	thread.requestChan = make(chan *frankenPHPContext)
+	// Change requestChan only after detach and before attach. publishLocked reads
+	// it while attached, and stale snapshots must never reach the new handler.
+	thread.requestChan = nil
+	if pool != nil {
+		thread.requestChan = make(chan *frankenPHPContext)
+		pool.attach(thread)
+	}
 	thread.drainChan = make(chan struct{})
 	thread.state.Set(state.TransitionComplete)
 }
