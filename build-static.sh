@@ -160,6 +160,8 @@ while IFS= read -r line || [ -n "${line}" ]; do
 	case "${line}" in
 	"php-version:"*)
 		[ -n "${PHP_VERSION}" ] && line="php-version: \"${PHP_VERSION}\""
+		php_version="${line#*\"}"
+		php_version="${php_version%%\"*}"
 		;;
 	"extensions:"*)
 		if [ -n "${PHP_EXTENSIONS}" ]; then
@@ -202,6 +204,13 @@ while IFS= read -r line || [ -n "${line}" ]; do
 		;;
 	*"with-frankenphp-app:"*)
 		line="  with-frankenphp-app: \"${EMBED}\""
+		;;
+	*'- "ext-'*:*:*://*)
+		# Only PHP 8.6 needs the custom-git overrides (ext-name:ref:url).
+		case "${php_version}" in
+		8.6 | 8.6.*) ;;
+		*) continue ;;
+		esac
 		;;
 	*"custom-local:"*)
 		line="  custom-local: [\"frankenphp:${CURRENT_DIR}\"]"
