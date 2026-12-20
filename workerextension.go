@@ -24,10 +24,6 @@ type Workers interface {
 }
 
 type extensionWorkers struct {
-	name           string
-	fileName       string
-	num            int
-	options        []WorkerOption
 	internalWorker atomic.Pointer[worker]
 }
 

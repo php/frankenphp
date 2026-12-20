@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -264,32 +265,33 @@ func TestWorkerExtensionSendMessageDuringReload(t *testing.T) {
 }
 
 func TestFallbackServerReloadDoesNotRaceWithContextCreation(t *testing.T) {
-	t.Cleanup(func() { registerServers(nil) })
-
-	w := &worker{fileName: "testdata/message-worker.php", server: fallbackServer.Load()}
-	ctx := t.Context()
+	t.Cleanup(unregisterServers)
+	path := filepath.Join(testDataPath, "message-worker.php")
+	reload := func() {
+		s := registerServers(nil)
+		s.root = testDataPath
+		s.workersByPath[path] = &worker{fileName: path, server: s}
+		activateServers(s)
+	}
+	reload()
+	w := fallbackServer.Load().workersByPath[path]
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for range 1000 {
-			registerServers(nil)
+			reload()
 		}
 	})
-	wg.Go(func() {
-		for range 1000 {
-			fc := newContextFromMessage("Hello Workers", nil, ctx, w)
-			assert.NotNil(t, fc.logger)
-		}
-	})
-	wg.Go(func() {
-		for range 1000 {
-			req := httptest.NewRequest("GET", "http://example.com/index.php", nil)
-			fc, err := newContextFromRequest(req, httptest.NewRecorder(), fallbackServer.Load())
-			assert.NoError(t, err)
-			assert.NotNil(t, fc.logger)
-		}
-	})
-	wg.Wait()
+	defer wg.Wait()
+	req := httptest.NewRequest("GET", "/message-worker.php", nil)
+	for range 1000 {
+		assert.NotNil(t, newContextFromMessage("Hello Workers", nil, t.Context(), w).logger)
+		fc, err := newContextFromRequest(req, nil, fallbackServer.Load())
+		require.NoError(t, err)
+		assert.NotNil(t, fc.logger)
+		require.NotNil(t, fc.worker)
+		assert.Same(t, fc.server, fc.worker.server)
+	}
 }
 
 func TestWorkerExtensionRemovedWorkerIsNotScaled(t *testing.T) {

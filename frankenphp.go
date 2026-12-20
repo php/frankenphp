@@ -334,15 +334,13 @@ func Validate(options ...Option) error {
 
 	takenNames := make(map[string]bool, len(opt.workers))
 	takenPaths := make(map[*Server]map[string]bool, 1)
-	nameTaken := func(name string) bool { return takenNames[name] }
-	pathTaken := func(server *Server, path string) bool { return takenPaths[server][path] }
 	for _, w := range opt.workers {
 		w, err := resolveWorkerFile(w)
 		if err != nil {
 			return err
 		}
 
-		if err := checkWorkerDeclaration(w, nameTaken, pathTaken); err != nil {
+		if err := checkWorkerDeclaration(w, takenNames[w.name], takenPaths[w.server][w.fileName]); err != nil {
 			return err
 		}
 
@@ -402,7 +400,7 @@ func Init(options ...Option) error {
 		maxIdleTime = opt.maxIdleTime
 	}
 
-	registerServers(opt.servers)
+	fallback := registerServers(opt.servers)
 
 	workerThreadCount, err := calculateMaxThreads(opt)
 	if err != nil {
@@ -451,7 +449,7 @@ func Init(options ...Option) error {
 		convertToRegularThread(getInactivePHPThread())
 	}
 
-	if err := initWorkers(opt.workers); err != nil {
+	if err := initWorkers(opt.workers, fallback); err != nil {
 		shutdown()
 
 		return err
@@ -465,7 +463,7 @@ func Init(options ...Option) error {
 	initAutoScaling(mainThread)
 
 	// only now that the workers and threads are up may requests reach a server
-	activateServers()
+	activateServers(fallback)
 
 	if globalLogger.Enabled(globalCtx, slog.LevelInfo) {
 		globalLogger.LogAttrs(globalCtx, slog.LevelInfo, "FrankenPHP started 🐘", slog.String("php_version", Version().Version), slog.Int("total_threads", mainThread.numThreads), slog.Int("worker_threads", workerThreadCount), slog.Int("max_threads", mainThread.maxThreads), slog.Int("max_requests", maxRequestsPerThread))
@@ -1000,7 +998,6 @@ func resetGlobals() {
 	globalLogger = slog.Default()
 	workers = nil
 	workersByName = nil
-	globalWorkersByPath = nil
 	servers = nil
 	watcherIsEnabled = false
 	hotReloadEnabled = false

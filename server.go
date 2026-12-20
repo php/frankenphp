@@ -1,7 +1,6 @@
 package frankenphp
 
 import (
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -13,14 +12,12 @@ import (
 // Server represents a preconfigured server block
 // requests and workers can be scoped to a Server
 type Server struct {
-	idx int
 	// name passed to NewServer(), kept so re-registering resolves the default anew
 	configuredName            string
 	name                      string
 	root                      string
 	splitPath                 []string
 	env                       PreparedEnv
-	workers                   []*worker
 	workersByPath             map[string]*worker
 	workersWithRequestMatcher []*worker
 
@@ -35,62 +32,36 @@ var (
 	fallbackServer atomic.Pointer[Server]
 )
 
-func init() {
-	fallbackServer.Store(newFallbackServer())
-}
-
-func newFallbackServer() *Server {
-	s := &Server{
-		idx:           -1,
-		workersByPath: make(map[string]*worker),
-		env:           make(map[string]string),
-		logger:        globalLogger,
-	}
-
-	return s
-}
-
-// registerServers assigns the identity of every server and clears the workers of a previous run,
-// so the same *Server can be passed to Init() again after a Shutdown()
-// servers do not accept requests yet at this point, see activateServers()
-func registerServers(newServers []*Server) {
-	servers = newServers
-	// Publish a fresh fallback server so concurrent readers that captured the
-	// previous instance before a reload cannot race with Init().
-	fallbackServer.Store(newFallbackServer())
-
-	for i, s := range servers {
-		s.idx = i
+// Re-registering a server starts with fresh worker routes. The fallback
+// server stays private to this run until all its workers are ready.
+func registerServers(newServers []*Server) *Server {
+	fallback := &Server{logger: globalLogger, workersByPath: make(map[string]*worker)}
+	servers = append(newServers, fallback)
+	for i, s := range newServers {
 		s.name = s.configuredName
 		if s.name == "" {
 			s.name = "server_" + strconv.Itoa(i)
 		}
-		s.resetWorkers()
+		s.workersByPath = make(map[string]*worker)
+		s.workersWithRequestMatcher = nil
 	}
+
+	return fallback
 }
 
-// activateServers lets registered servers accept requests
-// it runs once workers and threads are up, so a request cannot reach a server before them
-func activateServers() {
-	fallbackServer.Load().isRegistered.Store(true)
+func activateServers(fallback *Server) {
+	fallbackServer.Store(fallback)
 	for _, s := range servers {
 		s.isRegistered.Store(true)
 	}
 }
 
 func unregisterServers() {
-	fallbackServer.Load().isRegistered.Store(false)
-	for _, server := range servers {
-		server.isRegistered.Store(false)
+	for _, s := range servers {
+		s.isRegistered.Store(false)
 	}
+	fallbackServer.Store(nil)
 	servers = nil
-}
-
-// resetWorkers drops the workers of a previous run; initWorkers() adds them back
-func (s *Server) resetWorkers() {
-	s.workers = nil
-	s.workersByPath = make(map[string]*worker)
-	s.workersWithRequestMatcher = nil
 }
 
 // NewServer creates a Server that can be registered via WithServer().
@@ -135,28 +106,11 @@ func (s *Server) Name() string {
 	return s.name
 }
 
-func (s *Server) addWorker(w *worker) error {
-	s.workers = append(s.workers, w)
-	if w.matchRequest != nil {
-		s.workersWithRequestMatcher = append(s.workersWithRequestMatcher, w)
-		return nil
-	}
-
-	if _, exists := s.workersByPath[w.fileName]; exists {
-		return fmt.Errorf("two workers in a server cannot have the same filename: %q", w.fileName)
-	}
-	s.workersByPath[w.fileName] = w
-	// a document root whose symlinks are kept yields the declared path, not the resolved one
-	s.workersByPath[w.declaredFileName] = w
-
-	return nil
-}
-
 // ServeHTTP executes a PHP script on the registered server.
 // The request will be scoped to the server instance that was registered via WithServer().
 // Otherwise, it is equivalent to calling ServeHTTP.
 func (s *Server) ServeHTTP(responseWriter http.ResponseWriter, request *http.Request, opts ...RequestOption) error {
-	if !s.isRegistered.Load() {
+	if s == nil || !s.isRegistered.Load() {
 		return ErrNotRunning
 	}
 
