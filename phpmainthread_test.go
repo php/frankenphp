@@ -410,16 +410,17 @@ func TestContextAndLoggerMustNotBeNil(t *testing.T) {
 	assert.NotNil(t, log, "logger is defined if all threads are inactive")
 	assert.NotNil(t, ctx, "context is defined if all threads are inactive")
 
-	fc := newContextFromMessage(nil, nil, nil, &worker{})
+	w := &worker{server: fallbackServer.Load()}
+	fc := newContextFromMessage(nil, nil, nil, w)
 	assert.NotNil(t, fc.logger, "logger is defined for message context")
 	assert.NotNil(t, fc.ctx, "context is defined for message context")
 
 	r := httptest.NewRequest("GET", "http://localhost/index.php", nil)
-	fc, _ = newContextFromRequest(r, nil, fallbackServer.Load())
+	fc, _ = newContextFromRequest(r, nil, w.server)
 	assert.NotNil(t, fc.logger, "logger is defined for request context")
 	assert.NotNil(t, fc.ctx, "context is defined for request context")
 
-	fc, _ = newWorkerDummyContext(&worker{})
+	fc, _ = newWorkerDummyContext(w)
 	assert.NotNil(t, fc.logger, "logger is defined for worker dummy context")
 	assert.NotNil(t, fc.ctx, "context is defined for worker dummy context")
 }

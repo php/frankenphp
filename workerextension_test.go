@@ -3,6 +3,7 @@ package frankenphp
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http/httptest"
 	"sync"
 	"testing"
@@ -265,7 +266,7 @@ func TestWorkerExtensionSendMessageDuringReload(t *testing.T) {
 func TestFallbackServerReloadDoesNotRaceWithContextCreation(t *testing.T) {
 	t.Cleanup(func() { registerServers(nil) })
 
-	w := &worker{fileName: "testdata/message-worker.php"}
+	w := &worker{fileName: "testdata/message-worker.php", server: fallbackServer.Load()}
 	ctx := t.Context()
 
 	var wg sync.WaitGroup
@@ -294,8 +295,10 @@ func TestFallbackServerReloadDoesNotRaceWithContextCreation(t *testing.T) {
 func TestWorkerExtensionRemovedWorkerIsNotScaled(t *testing.T) {
 	externalWorkers, o := WithExtensionWorkers("extensionWorkers", "testdata/message-worker.php", 1)
 
-	require.NoError(t, Init(o))
-	removed := externalWorkers.(*extensionWorkers).internalWorker.Load()
+	logger := slog.New(slog.DiscardHandler)
+	require.NoError(t, Init(o, WithLogger(logger)))
+	removed := externalWorkers.(*extensionWorkers).running()
+	server := fallbackServer.Load()
 	Shutdown()
 
 	require.NoError(t, Init(WithNumThreads(1), WithMaxThreads(2)))
@@ -305,6 +308,10 @@ func TestWorkerExtensionRemovedWorkerIsNotScaled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	fc := newContextFromMessage("Hello Workers", nil, ctx, removed)
+	assert.NotSame(t, server, fallbackServer.Load())
+	assert.Same(t, server, fc.server)
+	assert.Same(t, logger, fc.logger)
+
 	fc.startedAt = time.Now().Add(-time.Second)
 	numThreads := removed.countThreads()
 

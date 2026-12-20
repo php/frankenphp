@@ -70,7 +70,7 @@ func initWorkers(opts []workerOpt) error {
 		totalThreadsToStart += w.num
 		workers = append(workers, w)
 		workersByName[w.name] = w
-		if w.server == nil {
+		if o.server == nil {
 			globalWorkersByPath[w.fileName] = w
 			globalWorkersByPath[w.declaredFileName] = w
 		} else if err := w.server.addWorker(w); err != nil {
@@ -216,6 +216,11 @@ func newWorker(o workerOpt) (*worker, error) {
 		onThreadReady:          o.onThreadReady,
 		onThreadShutdown:       o.onThreadShutdown,
 		server:                 o.server,
+	}
+
+	// Keep global workers bound to the fallback server of this run across reloads.
+	if w.server == nil {
+		w.server = fallbackServer.Load()
 	}
 
 	w.configureMercure(&o)
