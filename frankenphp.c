@@ -140,6 +140,7 @@ static THREAD_LOCAL bool is_worker_thread = false;
 /* putenv() overrides layered over the other env tables, an IS_NULL entry
  * unsets the variable */
 static THREAD_LOCAL HashTable *sandboxed_env = NULL;
+static THREAD_LOCAL HashTable *kept_request_bodies = NULL;
 /* prepared_env holds entries from php(_server)'s `env KEY VAL`, exposed to
  * getenv() and merged into $_ENV when 'E' is in variables_order. Separate from
  * putenv() so those don't leak into $_ENV. Released after each worker request
@@ -425,7 +426,9 @@ static void frankenphp_update_request_context() {
       go_update_request_info(thread_index, &SG(request_info));
 
   /* let PHP handle basic auth */
-  php_handle_auth_data(authorization_header);
+  if (UNEXPECTED(authorization_header != NULL)) {
+    php_handle_auth_data(authorization_header);
+  }
 }
 
 static void frankenphp_free_request_context() {
@@ -443,8 +446,8 @@ static void frankenphp_free_request_context() {
 }
 
 static bool frankenphp_release_super_globals_once() {
-  bool released = zend_hash_str_del(&EG(symbol_table), "_SESSION",
-                                    sizeof("_SESSION") - 1) == SUCCESS;
+  bool released =
+      zend_hash_del(&EG(symbol_table), frankenphp_strings.session) == SUCCESS;
 
   zend_auto_global *auto_global;
   zend_string *_env = ZSTR_KNOWN(ZEND_STR_AUTOGLOBAL_ENV);
@@ -533,10 +536,27 @@ typedef struct {
   zend_off_t position;
 } frankenphp_stream_input;
 
-/* Matches the body by address: userland may already have closed and freed it.
- * A php://input stream kept by the application reads it through a raw
- * pointer, the body then lives as long as the worker script. */
-static void frankenphp_release_request_body(php_stream *request_body) {
+/* Persistent: a shutdown function may keep a body after the request heap is
+ * gone, the script's end frees the bodies themselves */
+static void frankenphp_forget_kept_request_bodies(void) {
+  if (kept_request_bodies != NULL) {
+    zend_hash_destroy(kept_request_bodies);
+    pefree(kept_request_bodies, 1);
+    kept_request_bodies = NULL;
+  }
+}
+
+/* Frees the request body unless a php://input stream kept by the application
+ * still reads it through a raw pointer. Kept bodies are tracked by resource
+ * handle, never reused within a script, and retried at each request end since
+ * the application may close the stream later. One scan of the resource list. */
+static void frankenphp_release_request_bodies(php_stream *request_body) {
+  if (request_body == NULL && kept_request_bodies == NULL) {
+    return;
+  }
+
+  HashTable referenced;
+  zend_hash_init(&referenced, 8, NULL, NULL, 0);
   zend_resource *body_res = NULL;
   zend_resource *res;
   ZEND_HASH_FOREACH_PTR(&EG(regular_list), res) {
@@ -544,20 +564,55 @@ static void frankenphp_release_request_body(php_stream *request_body) {
       continue;
     }
     php_stream *stream = (php_stream *)res->ptr;
-    if (stream == request_body) {
+    if (request_body != NULL && stream == request_body) {
       body_res = res;
     } else if (stream->wrapper == &php_stream_php_wrapper &&
-               strcmp(stream->ops->label, "Input") == 0 &&
-               ((frankenphp_stream_input *)stream->abstract)->body ==
-                   request_body) {
-      return;
+               strcmp(stream->ops->label, "Input") == 0) {
+      zend_hash_index_add_empty_element(
+          &referenced,
+          (zend_ulong)(uintptr_t)((frankenphp_stream_input *)stream->abstract)
+              ->body);
     }
   }
   ZEND_HASH_FOREACH_END();
 
-  if (body_res != NULL) {
-    zend_list_delete(body_res);
+  if (kept_request_bodies != NULL) {
+    zend_ulong handle;
+    php_stream *kept;
+    ZEND_HASH_FOREACH_NUM_KEY_PTR(kept_request_bodies, handle, kept) {
+      zend_resource *kept_res =
+          zend_hash_index_find_ptr(&EG(regular_list), handle);
+      if (kept_res != NULL && kept_res->ptr == kept &&
+          zend_hash_index_exists(&referenced, (zend_ulong)(uintptr_t)kept)) {
+        continue;
+      }
+      if (kept_res != NULL && kept_res->ptr == kept) {
+        zend_list_delete(kept_res);
+      }
+      zend_hash_index_del(kept_request_bodies, handle);
+    }
+    ZEND_HASH_FOREACH_END();
+
+    if (zend_hash_num_elements(kept_request_bodies) == 0) {
+      frankenphp_forget_kept_request_bodies();
+    }
   }
+
+  if (body_res != NULL) {
+    if (zend_hash_index_exists(&referenced,
+                               (zend_ulong)(uintptr_t)request_body)) {
+      if (kept_request_bodies == NULL) {
+        kept_request_bodies = pemalloc(sizeof(HashTable), 1);
+        zend_hash_init(kept_request_bodies, 8, NULL, NULL, 1);
+      }
+      zend_hash_index_add_ptr(kept_request_bodies, body_res->handle,
+                              request_body);
+    } else {
+      zend_list_delete(body_res);
+    }
+  }
+
+  zend_hash_destroy(&referenced);
 }
 
 #ifdef HAVE_PHP_SESSION
@@ -649,6 +704,16 @@ static void frankenphp_worker_request_shutdown() {
   }
 
 #ifdef HAVE_PHP_SESSION
+  /* A session writes its ID to SID, whoever defined it: emptied rather than
+   * deleted, runtime caches may still point to it */
+  if (PS(id) != NULL) {
+    zval *sid = zend_get_constant_str(ZEND_STRL("SID"));
+    if (sid != NULL) {
+      zval_ptr_dtor(sid);
+      ZVAL_EMPTY_STRING(sid);
+    }
+  }
+
   frankenphp_reset_session_state();
 #endif
 
@@ -672,9 +737,7 @@ static void frankenphp_worker_request_shutdown() {
   SG(request_info).current_user = NULL;
   SG(request_info).current_user_length = 0;
 #endif
-  if (request_body != NULL) {
-    frankenphp_release_request_body(request_body);
-  }
+  frankenphp_release_request_bodies(request_body);
   frankenphp_free_request_context();
 
   if (prepared_env != NULL) {
@@ -743,10 +806,12 @@ static int frankenphp_worker_request_startup() {
     sapi_activate();
 
 #ifdef ZEND_MAX_EXECUTION_TIMERS
+    /* the worker script's php_request_startup() already installed the timeout
+     * handler */
     if (PG(max_input_time) == -1) {
-      zend_set_timeout(EG(timeout_seconds), 1);
+      zend_set_timeout(EG(timeout_seconds), 0);
     } else {
-      zend_set_timeout(PG(max_input_time), 1);
+      zend_set_timeout(PG(max_input_time), 0);
     }
 #endif
 
@@ -1015,6 +1080,7 @@ PHP_FUNCTION(frankenphp_handle_request) {
     RETURN_THROWS();
   }
 
+next_request:
   frankenphp_release_super_globals();
   if (EG(exception)) {
     RETURN_THROWS();
@@ -1041,6 +1107,15 @@ PHP_FUNCTION(frankenphp_handle_request) {
     RETURN_FALSE;
   }
 
+  /* a request rejected while it started (body over the limit) is already
+   * answered: returning would run the script's loop body for it */
+  if (UNEXPECTED(go_is_context_done(thread_index))) {
+    frankenphp_worker_request_shutdown();
+    go_frankenphp_finish_worker_request(thread_index, NULL);
+    zval_ptr_dtor(&handler_parameters);
+    goto next_request;
+  }
+
 #ifdef ZEND_MAX_EXECUTION_TIMERS
   /*
    * Reset default timeout
@@ -1063,9 +1138,7 @@ PHP_FUNCTION(frankenphp_handle_request) {
   fci.params = Z_ISUNDEF(handler_parameters) ? NULL : &handler_parameters;
   fci.param_count = Z_ISUNDEF(handler_parameters) ? 0 : 1;
 
-  /* a body over the limit was rejected while parsing the request */
-  if (EXPECTED(!go_is_context_done(thread_index)) &&
-      zend_call_function(&fci, &fcc) == SUCCESS && Z_TYPE(retval) != IS_UNDEF) {
+  if (zend_call_function(&fci, &fcc) == SUCCESS && Z_TYPE(retval) != IS_UNDEF) {
     callback_ret = &retval;
 
     /* pass NULL instead of the NULL zval as return value */
@@ -1081,7 +1154,10 @@ PHP_FUNCTION(frankenphp_handle_request) {
   if (EG(exception)) {
     if (!zend_is_unwind_exit(EG(exception)) &&
         !zend_is_graceful_exit(EG(exception))) {
+      /* the worker survives the exception: it must not exit with 255 later */
+      int exit_status = EG(exit_status);
       zend_exception_error(EG(exception), E_ERROR);
+      EG(exit_status) = exit_status;
     } else {
       /* exit() will jump directly to after php_execute_script */
       zend_bailout();
@@ -1277,11 +1353,18 @@ static const zend_function_entry frankenphp_test_hook_functions[] = {
 #endif
 
 static zend_class_entry *frankenphp_ce_request_body_too_large_exception;
+static zend_class_entry *frankenphp_ce_request_body_incomplete_exception;
 
 PHP_MINIT_FUNCTION(frankenphp) {
   register_frankenphp_symbols(module_number);
+  zend_class_entry *request_body_exception =
+      register_class_FrankenPHP_RequestBodyException(zend_ce_exception);
   frankenphp_ce_request_body_too_large_exception =
-      register_class_FrankenPHP_RequestBodyTooLargeException(zend_ce_exception);
+      register_class_FrankenPHP_RequestBodyTooLargeException(
+          request_body_exception);
+  frankenphp_ce_request_body_incomplete_exception =
+      register_class_FrankenPHP_RequestBodyIncompleteException(
+          request_body_exception);
 #ifndef PHP_WIN32
   /* MINIT runs once per ZTS thread — guard the atfork registration */
   static pthread_once_t atfork_once = PTHREAD_ONCE_INIT;
@@ -1418,10 +1501,33 @@ static zend_module_entry frankenphp_cli_module = {
     TOSTRING(FRANKENPHP_VERSION),
     STANDARD_MODULE_PROPERTIES};
 
+static zend_string_init_interned_func_t frankenphp_default_init_interned;
+
+/* Like OPcache: a worker never empties CG(interned_strings), so names sent by
+ * clients (request variables...) must not be added to it. Other requests empty
+ * it when they end and keep deduplicating */
+static zend_string *ZEND_FASTCALL frankenphp_init_interned(const char *str,
+                                                           size_t size,
+                                                           bool permanent) {
+  if (permanent || !is_worker_thread) {
+    return frankenphp_default_init_interned(str, size, permanent);
+  }
+
+  return zend_string_init_existing_interned(str, size, permanent);
+}
+
 static int frankenphp_startup(sapi_module_struct *sapi_module) {
   php_import_environment_variables = get_full_env;
 
   int result = php_module_startup(sapi_module, &frankenphp_module);
+  if (result == SUCCESS &&
+      zend_string_init_interned != frankenphp_init_interned) {
+    frankenphp_default_init_interned = zend_string_init_interned;
+    zend_interned_strings_set_request_storage_handlers(
+        zend_new_interned_string, frankenphp_init_interned,
+        zend_string_init_existing_interned);
+    zend_interned_strings_switch_storage(1);
+  }
 #ifndef PHP_WIN32
   if (result == SUCCESS) {
     for (int sig = 1; sig < NSIG; sig++) {
@@ -1532,19 +1638,35 @@ static size_t frankenphp_read_post(char *buffer, size_t count_bytes) {
   struct go_read_post_return result =
       go_read_post(frankenphp_thread_index(), buffer, count_bytes);
 
+  if (result.r1 == FRANKENPHP_READ_POST_OK) {
+    return result.r0;
+  }
+
+  /* PHP never asks again after a short read and serves php://input from its
+   * buffer: drop it so a read retried after the exception doesn't get a
+   * prefix of the body */
+  if (SG(request_info).request_body != NULL) {
+    php_stream_truncate_set_size(SG(request_info).request_body, 0);
+  }
+
   /* php://input can't report read errors, throw so user code doesn't take
    * the truncated body for a complete one. Worker request startup and
    * shutdown run in frankenphp_handle_request()'s frame, not in user code. */
   zend_execute_data *ex = EG(current_execute_data);
-  if (result.r1 && ex != NULL &&
+  if (ex != NULL &&
       !(ex->func != NULL && ex->func->type == ZEND_INTERNAL_FUNCTION &&
         ex->func->internal_function.handler ==
             ZEND_FN(frankenphp_handle_request))) {
-    zend_throw_exception(frankenphp_ce_request_body_too_large_exception,
-                         "Request body too large", 0);
+    if (result.r1 == FRANKENPHP_READ_POST_TOO_LARGE) {
+      zend_throw_exception(frankenphp_ce_request_body_too_large_exception,
+                           "Request body too large", 0);
+    } else {
+      zend_throw_exception(frankenphp_ce_request_body_incomplete_exception,
+                           "Request body incomplete", 0);
+    }
   }
 
-  return result.r0;
+  return 0;
 }
 
 static char *frankenphp_read_cookies(void) {
@@ -1973,6 +2095,7 @@ static void *php_thread(void *arg) {
         reset_sandboxed_environment();
         php_request_shutdown((void *)0);
         sandboxed_env = NULL;
+        frankenphp_forget_kept_request_bodies();
         frankenphp_free_request_context();
         go_frankenphp_after_script_execution(thread_index, EG(exit_status));
         continue;
@@ -2028,6 +2151,7 @@ static void *php_thread(void *arg) {
       /* a putenv() from a shutdown function or destructor created a new
        * sandbox on the request heap, which php_request_shutdown() just freed */
       sandboxed_env = NULL;
+      frankenphp_forget_kept_request_bodies();
       frankenphp_free_request_context();
       go_frankenphp_after_script_execution(thread_index, EG(exit_status));
     }
@@ -2050,6 +2174,7 @@ static void *php_thread(void *arg) {
       zend_end_try();
       sandboxed_env = NULL;
     }
+    frankenphp_forget_kept_request_bodies();
 
     /* Log the last error message, it must be cleared to prevent a crash when
      * freeing execution globals */

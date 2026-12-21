@@ -1,6 +1,6 @@
 ---
 title: FrankenPHP performance tuning guide
-description: Tune FrankenPHP for higher throughput and lower latency: thread count, worker mode, glibc vs musl, Go runtime, OPcache, and Caddyfile options.
+description: Tune FrankenPHP for higher throughput and lower latency: thread count, worker mode, glibc vs musl, Go runtime, OPcache, JIT, and Caddyfile options.
 ---
 
 # Performance
@@ -99,7 +99,7 @@ php_server {
 }
 ```
 
-This can significantly reduce the number of unnecessary file operations.
+This can significantly reduce the number of unnecessary file operations (about 6% less CPU time per request for a Symfony app in worker mode).
 A worker equivalent of the previous configuration would be:
 
 ```caddyfile
@@ -179,6 +179,71 @@ In particular:
 
 For more details, read [the Symfony performance tuning documentation](https://symfony.com/doc/current/performance.html)
 (most tips are useful even if you don't use Symfony).
+
+### OPcache
+
+The default OPcache limits are sized for small applications.
+For a framework-based application in production, raise them:
+
+```caddyfile
+{
+	frankenphp {
+		php_ini {
+			opcache.memory_consumption 256
+			opcache.interned_strings_buffer 64
+			opcache.max_accelerated_files 32531
+			opcache.validate_timestamps 0
+		}
+	}
+}
+```
+
+With `opcache.validate_timestamps` set to `0`, PHP never checks whether scripts changed:
+restart the FrankenPHP process after each deployment, since reloading the configuration or restarting the workers keeps the cached scripts.
+
+### JIT
+
+PHP ships with its [JIT compiler](https://www.php.net/manual/opcache.configuration.php#ini.opcache.jit) disabled.
+Enabling the tracing JIT speeds up most applications, especially in worker mode:
+
+```caddyfile
+{
+	frankenphp {
+		php_ini {
+			opcache.jit tracing
+		}
+	}
+}
+```
+
+Measured on Linux with PHP 8.6, in CPU time per request:
+
+| Application | Classic mode | Worker mode          |
+| ----------- | ------------ | -------------------- |
+| Symfony     | -5%          | -10% to -15%         |
+| Laravel     | -6%          | -7% to -13% (Octane) |
+
+The JIT stores compiled code in a 64 MB buffer by default (`opcache.jit_buffer_size`).
+If `opcache_get_status()['jit']['buffer_free']` drops to `0`, the JIT stops compiling new code: raise the buffer size.
+
+If you hit crashes with the JIT, disable it with `opcache.jit disable` and [report the bug](https://github.com/php/php-src/issues).
+
+## Use canonical HTTP header names
+
+FrankenPHP stores response headers in Go's canonical form:
+the first letter and every letter following a hyphen are uppercase, the others are lowercase (`Content-Type`, `X-Request-Id`).
+When a header name set with `header()`, or through a framework such as Symfony's `$response->headers->set()`, is lowercase,
+Go allocates a canonical copy of it for every response.
+
+```php
+header('x-request-id: '.$id); // copied to "X-Request-Id" on every response
+header('X-Request-Id: '.$id); // used as is
+```
+
+Each lowercase name costs about 15 ns and one small allocation per response.
+The gain is small but free: header names are case-insensitive, and Apache and NGINX with PHP-FPM handle both spellings the same way.
+
+Keep the usual spelling of names containing acronyms, such as `ETag` and `WWW-Authenticate`.
 
 ## Splitting the FrankenPHP thread pool for slow endpoints
 

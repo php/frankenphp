@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -198,9 +199,15 @@ func cmdPHPServer(fs caddycmd.Flags) (int, error) {
 		HandlersRaw:    []json.RawMessage{caddyconfig.JSONModuleObject(phpHandler, "handler", "php", nil)},
 	}
 
+	// PHP loads php.ini from the working directory, set to the embedded app after Caddy cached it
+	wd, err := os.Getwd()
+	if err != nil {
+		return caddy.ExitCodeFailedStartup, err
+	}
+
 	fileRoute := caddyhttp.Route{
 		MatcherSetsRaw: []caddy.ModuleMap{},
-		HandlersRaw:    []json.RawMessage{caddyconfig.JSONModuleObject(fileserver.FileServer{Root: root}, "handler", "file_server", nil)},
+		HandlersRaw:    []json.RawMessage{caddyconfig.JSONModuleObject(fileserver.FileServer{Root: root, Hide: []string{filepath.Join(wd, "php.ini")}}, "handler", "file_server", nil)},
 	}
 
 	subroute := caddyhttp.Subroute{

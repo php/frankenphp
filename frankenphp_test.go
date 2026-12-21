@@ -5,6 +5,7 @@
 package frankenphp_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -216,7 +217,7 @@ func TestServerVariable_module(t *testing.T) {
 	testServerVariable(t, nil)
 }
 func TestServerVariable_worker(t *testing.T) {
-	testServerVariable(t, &testOptions{workerScript: "server-variable.php"})
+	testServerVariable(t, &testOptions{workerScript: "server-variable.php", nbWorkers: 1})
 }
 func testServerVariable(t *testing.T, opts *testOptions) {
 	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, i int) {
@@ -252,6 +253,13 @@ func testServerVariable(t *testing.T, opts *testOptions) {
 		assert.Contains(t, body, "[REQUEST_TIME_FLOAT]")
 		assert.Contains(t, body, "[REQUEST_TIME]")
 		assert.Contains(t, body, "[SERVER_PORT] => 80")
+
+		req = httptest.NewRequest("QUERY", "http://example.com/server-variable.php", nil)
+		body, _ = testRequest(req, handler, t)
+		assert.Contains(t, body, "[REQUEST_METHOD] => QUERY")
+		assert.NotContains(t, body, "[REMOTE_USER] => kevin")
+		assert.NotContains(t, body, "[PHP_AUTH_USER]")
+		assert.NotContains(t, body, "[PHP_AUTH_PW]")
 	}, opts)
 }
 
@@ -350,6 +358,32 @@ func TestDotSegmentsResolvedBeforeSplit(t *testing.T) {
 		body, _ = testGet(fmt.Sprintf("http://example.com/hello.php/a%%2fb?i=%d", i), handler, t)
 		assert.Equal(t, "Hello from PHP", body)
 	}, nil)
+}
+
+func TestOpaqueRequestTargetRejected(t *testing.T) {
+	runTest(t, func(_ func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		r, err := http.ReadRequest(bufio.NewReader(strings.NewReader("GET x:admin HTTP/1.1\r\nHost: example.com\r\n\r\n")))
+		require.NoError(t, err)
+		require.Equal(t, "admin", r.URL.Opaque)
+
+		// front controller: every path is served by the same script
+		original := r.Clone(r.Context())
+		r.URL.Path = "/server-variable.php"
+
+		req, err := frankenphp.NewRequestWithContext(r,
+			frankenphp.WithRequestDocumentRoot(testDataDir, false),
+			frankenphp.WithOriginalRequest(original),
+		)
+		require.NoError(t, err)
+
+		w := httptest.NewRecorder()
+		_ = frankenphp.ServeHTTP(w, req)
+		body := w.Body.String()
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.Contains(t, body, "invalid request path")
+		assert.NotContains(t, body, "[REQUEST_URI] => admin")
+	}, &testOptions{nbParallelRequests: 1})
 }
 
 func TestHeaders_module(t *testing.T) { testHeaders(t, nil) }
@@ -1686,6 +1720,42 @@ func TestSessionNoLeakBetweenRequests_worker(t *testing.T) {
 		nbWorkers:          1,
 		nbParallelRequests: 1,
 		realServer:         true,
+	})
+}
+
+func TestSessionSIDNoLeakBetweenRequests_worker(t *testing.T) {
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		body, _ := testGet("http://example.com/session-leak.php?action=sid&start=1", handler, t)
+		id, _, _ := strings.Cut(strings.TrimPrefix(body, "session_id="), "\n")
+		require.NotEmpty(t, id, body)
+		assert.Contains(t, body, "SID='PHPSESSID="+id+"'")
+
+		body, _ = testGet("http://example.com/session-leak.php?action=sid", handler, t)
+		assert.NotContains(t, body, id)
+		assert.Contains(t, body, "SID=''")
+	}, &testOptions{
+		workerScript:       "session-leak.php",
+		nbWorkers:          1,
+		nbParallelRequests: 1,
+	})
+}
+
+func TestUserDefinedSID_worker(t *testing.T) {
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		for range 2 {
+			body, _ := testGet("http://example.com/worker-user-sid.php", handler, t)
+			assert.Equal(t, "site-A", body)
+		}
+
+		body, _ := testGet("http://example.com/worker-user-sid.php?start=1", handler, t)
+		require.True(t, strings.HasPrefix(body, "PHPSESSID="), body)
+
+		next, _ := testGet("http://example.com/worker-user-sid.php", handler, t)
+		assert.Empty(t, next)
+	}, &testOptions{
+		workerScript:       "worker-user-sid.php",
+		nbWorkers:          1,
+		nbParallelRequests: 1,
 	})
 }
 

@@ -9,6 +9,7 @@ package frankenphp
 // const char *frankenphp_method_options = "OPTIONS";
 // const char *frankenphp_method_trace = "TRACE";
 // const char *frankenphp_method_patch = "PATCH";
+// const char *frankenphp_method_query = "QUERY";
 import "C"
 
 // cStringHTTPMethods maps common HTTP methods to static C strings, avoiding a
@@ -24,4 +25,5 @@ var cStringHTTPMethods = map[string]*C.char{
 	"OPTIONS": C.frankenphp_method_options,
 	"TRACE":   C.frankenphp_method_trace,
 	"PATCH":   C.frankenphp_method_patch,
+	"QUERY":   C.frankenphp_method_query,
 }

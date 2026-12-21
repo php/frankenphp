@@ -57,10 +57,13 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 		}
 	}
 
-	reqHost, reqPort, _ := net.SplitHostPort(request.Host)
+	var reqHost, reqPort string
+	// Avoid allocating a net.AddrError for hosts without a port.
+	if strings.Contains(request.Host, ":") {
+		reqHost, reqPort, _ = net.SplitHostPort(request.Host)
+	}
 
 	if reqHost == "" {
-		// whatever, just assume there was no port
 		reqHost = request.Host
 	}
 
@@ -81,7 +84,7 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 
 	// IP of the interface that accepted the connection, absent for Unix sockets
 	var serverAddr string
-	switch addr := request.Context().Value(http.LocalAddrContextKey).(type) {
+	switch addr := fc.ctx.Value(http.LocalAddrContextKey).(type) {
 	case *net.TCPAddr:
 		serverAddr = addr.IP.String()
 	case *net.UDPAddr:
@@ -90,11 +93,12 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 
 	contentLength := request.Header.Get("Content-Length")
 
-	phpSelf := fc.scriptName + fc.pathInfo
+	phpSelf := fc.scriptName
 
 	// PATH_TRANSLATED is only defined if PATH_INFO is, see http://www.oreilly.com/openbook/cgi/ch02_04.html
 	var pathTranslated string
 	if fc.pathInfo != "" {
+		phpSelf += fc.pathInfo
 		pathTranslated = sanitizedPathJoin(fc.documentRoot, fc.pathInfo)
 	}
 
@@ -228,8 +232,7 @@ func splitCgiPath(fc *frankenPHPContext) error {
 		return ErrInvalidScriptPath
 	}
 
-	// an 8.3 alias or an alternate data stream can name a non-PHP file with a PHP-looking path
-	if runtime.GOOS == "windows" && (strings.ContainsRune(path[:pos], ':') || hasWindowsShortName(path[:pos])) {
+	if runtime.GOOS == "windows" && invalidWindowsScriptPath(path[:pos]) {
 		return ErrInvalidScriptPath
 	}
 
@@ -249,6 +252,19 @@ func splitCgiPath(fc *frankenPHPContext) error {
 	}
 
 	return nil
+}
+
+// invalidWindowsScriptPath reports whether p can name another file than the one matched, through reserved characters (wildcards, alternate data streams) or an 8.3 alias.
+func invalidWindowsScriptPath(p string) bool {
+	// bytes suffice: reserved characters are ASCII, and UTF-8 continuation bytes are >= 0x80
+	for i := 0; i < len(p); i++ {
+		switch c := p[i]; {
+		case c < 0x20, c == '<', c == '>', c == ':', c == '"', c == '|', c == '?', c == '*':
+			return true
+		}
+	}
+
+	return hasWindowsShortName(p)
 }
 
 const windowsShortNamePunctuation = "$%'-_@~`!(){}^#&"
@@ -335,13 +351,17 @@ func cleanRequestPath(reqPath string, windows bool) string {
 
 // escapedPathSelectsAnotherScript reports whether cleaning the escaped path, as Caddy's path matchers do for patterns containing "%", leads to another script than cleaning the decoded one.
 func escapedPathSelectsAnotherScript(u *url.URL, splitPath []string, windows bool) bool {
+	if windows && windowsTrimmedSegment(u) {
+		return true
+	}
+
 	// on Windows, those matchers read a backslash, escaped even without RawPath, as an escaped separator
 	backslash := windows && strings.Contains(u.Path, `\`)
 	if u.RawPath == "" && !backslash {
 		return false
 	}
 
-	escaped, err := url.PathUnescape(cleanRequestPath(u.EscapedPath(), windows))
+	escaped, err := url.PathUnescape(mergeSlashes(cleanRequestPath(u.EscapedPath(), windows)))
 	if err != nil {
 		return true
 	}
@@ -354,7 +374,77 @@ func escapedPathSelectsAnotherScript(u *url.URL, splitPath []string, windows boo
 		splitPath = []string{".php"}
 	}
 
-	return scriptPart(cleanRequestPath(u.Path, windows), splitPath) != scriptPart(escaped, splitPath)
+	return scriptPart(mergeSlashes(cleanRequestPath(u.Path, windows)), splitPath) != scriptPart(escaped, splitPath)
+}
+
+// mergeSlashes mirrors path matchers and sanitizedPathJoin, unlike cleanRequestPath which keeps PATH_INFO intact.
+func mergeSlashes(p string) string {
+	idx := strings.Index(p, "//")
+	if idx == -1 {
+		return p
+	}
+
+	var b strings.Builder
+	b.Grow(len(p))
+	b.WriteString(p[:idx+1])
+
+	prevSlash := true
+	for i := idx + 2; i < len(p); i++ {
+		c := p[i]
+		if c == '/' {
+			if prevSlash {
+				continue
+			}
+			prevSlash = true
+		} else {
+			prevSlash = false
+		}
+		b.WriteByte(c)
+	}
+
+	return b.String()
+}
+
+// windowsTrimmedSegment reports whether a path segment ends with an encoded dot or space, or holds only dots and spaces:
+// Windows ignores trailing dots and spaces, and Caddy's "%" matchers and FrankenPHP do not trim them the same way.
+func windowsTrimmedSegment(u *url.URL) bool {
+	p := u.RawPath
+	if p == "" {
+		if !strings.Contains(u.Path, " ") && !strings.Contains(u.Path, "...") {
+			return false
+		}
+
+		p = u.EscapedPath()
+	} else if !strings.Contains(p, "%2e") && !strings.Contains(p, "%2E") && !strings.Contains(p, "%20") && !strings.Contains(p, "...") {
+		return false
+	}
+
+	start := 0
+	for i := 0; i <= len(p); i++ {
+		sep := 0
+		switch {
+		case i == len(p), p[i] == '/', p[i] == '\\':
+			sep = 1
+		case p[i] == '%' && i+2 < len(p) && (strings.EqualFold(p[i+1:i+3], "2f") || strings.EqualFold(p[i+1:i+3], "5c")):
+			sep = 3
+		}
+
+		if sep == 0 {
+			continue
+		}
+
+		if segment := p[start:i]; segment != "." && segment != ".." {
+			trimmed := strings.TrimRight(segment, ". ")
+			if (trimmed == "" && segment != "") || (len(trimmed) >= 3 && (strings.EqualFold(trimmed[len(trimmed)-3:], "%2e") || trimmed[len(trimmed)-3:] == "%20")) {
+				return true
+			}
+		}
+
+		i += sep - 1
+		start = i + 1
+	}
+
+	return false
 }
 
 func scriptPart(path string, splitPath []string) string {
@@ -455,20 +545,20 @@ func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) 
 	info.query_string = thread.pinCString(request.URL.RawQuery)
 	info.content_length = C.zend_long(request.ContentLength)
 
-	if contentType := request.Header.Get("Content-Type"); contentType != "" {
-		info.content_type = thread.pinCString(contentType)
+	if contentType := request.Header["Content-Type"]; len(contentType) > 0 && contentType[0] != "" {
+		info.content_type = thread.pinCString(contentType[0])
 	}
 
-	info.request_uri = thread.pinCString(fc.requestURI)
+	// without the query string, which Phar::webPhar() would read as part of the entry; validate() rejects "?" in the path
+	info.request_uri = thread.pinCString(fc.scriptName + fc.pathInfo)
 
 	info.proto_num = C.int(request.ProtoMajor*1000 + request.ProtoMinor)
 
-	authorizationHeader := request.Header.Get("Authorization")
-	if authorizationHeader == "" {
-		return nil
+	if authorizationHeader := request.Header["Authorization"]; len(authorizationHeader) > 0 && authorizationHeader[0] != "" {
+		return thread.pinCString(authorizationHeader[0])
 	}
 
-	return thread.pinCString(authorizationHeader)
+	return nil
 }
 
 // SanitizedPathJoin performs filepath.Join(root, reqPath) that
@@ -512,10 +602,6 @@ func sanitizedPathJoin(root, reqPath string) string {
 // A malformed value such as "[" must not panic, as that would unwind out of
 // the go_register_server_variables cgo callback and crash the whole process.
 func splitRemoteAddr(remoteAddr string) (ip, port string) {
-	if host, p, err := net.SplitHostPort(remoteAddr); err == nil {
-		return host, p
-	}
-
 	// CutLast yields (remoteAddr, "") when there is no colon, i.e. no port.
 	ip, port, _ = strings.CutLast(remoteAddr, ":")
 

@@ -193,6 +193,64 @@ func TestHasWindowsShortName(t *testing.T) {
 	}
 }
 
+func TestInvalidWindowsScriptPath(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		path     string
+		expected bool
+	}{
+		{"/index.php", false},
+		{"/admin/tool.php", false},
+		{"/a b/c.d-e_f~g.php", false},
+		{"/ünïcode/日本.php", false},
+		{"/index.php::$DATA", true},
+		{"/UPLOAD~1.PHP", true},
+		{"/admi>/tool.php", true},
+		{"/admi</tool.php", true},
+		{`/admi"/tool.php`, true},
+		{"/uploads/a<.php", true},
+		{"/admi|/tool.php", true},
+		{"/admi?/tool.php", true},
+		{"/admi*/tool.php", true},
+		{"/admi\x1f/tool.php", true},
+		{"/admi\x00/tool.php", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.expected, invalidWindowsScriptPath(tt.path))
+		})
+	}
+}
+
+func TestMergeSlashes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{"", ""},
+		{"/", "/"},
+		{"//", "/"},
+		{"/a/b", "/a/b"},
+		{"//a", "/a"},
+		{"/a//b///c/", "/a/b/c/"},
+		{"a////", "a/"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.expected, mergeSlashes(tt.input))
+		})
+	}
+}
+
 func TestCleanRequestPath(t *testing.T) {
 	t.Parallel()
 
@@ -267,6 +325,10 @@ func TestEscapedPathSelectsAnotherScript(t *testing.T) {
 		{"/public/tool.php/..%2f..%2fadmin/tool.php", true},
 		{"/public/%2e%2e/admin/tool.php", true},
 		{"/public%2f..%2fadmin/tool.php", true},
+		{"/%2Fadm%20panel/tool.php", true},
+		{"/adm%20panel%2f/tool.php", true},
+		{"//hello%2Ephp", false},
+		{"/index.php/a%2f%2fb", false},
 	}
 
 	for _, tt := range tests {
@@ -296,6 +358,25 @@ func TestEscapedPathSelectsAnotherScriptWindows(t *testing.T) {
 		{`/public/tool.php\..\..\admin\tool.php`, true},
 		{"/public/tool.php%5C..%5C..%5Cadmin%5Ctool.php", true},
 		{"/public/tool.php%2f..%2f..%2fadmin%2ftool.php", true},
+		{"/%5Cadm%20panel/tool.php", true},
+		{"/dir%2e/index.php", true},
+		{"/dir%2e/./index.php", true},
+		{"/dir%2E%2fx/./index.php", true},
+		{"/admin%2Ftool.php%2Fx/%20/../public/y.php", true},
+		{"/admin%2Ftool.php%2Fx/%2e/../public/y.php", true},
+		{"/admin%2Ftool.php%2Fx/%2E%20./../public/y.php", true},
+		{"/admin%5Ctool.php%5Cx/%20/../public/y.php", true},
+		{"/x/%2e%20/../admin/tool.php", true},
+		{"/public//%2e%20/../admin/tool.php", true},
+		{"/public/.../../admin/tool.php", true},
+		{"/index.php/releases/v1./current/../notes", false},
+		{"/x/%2e%20/a/../../admin/tool.php", true},
+		{"/admin%2Ftool.php%2Fx%2Fy/%2e%2e/../public/y.php", true},
+		{"/admin%2Ftool.php%2Fx%2Fy/.%2e/../public/y.php", true},
+		{"/admin%2Ftool.php%2Fx/%20/a%2Fb/../../public/y.php", true},
+		{"/admin%5Ctool.php%5Cx/%2e/a%5Cb/../../public/y.php", true},
+		{"/my%20folder/index.php", false},
+		{"/articles/caf%C3%A9/index.php", false},
 	}
 
 	for _, tt := range tests {
@@ -307,6 +388,19 @@ func TestEscapedPathSelectsAnotherScriptWindows(t *testing.T) {
 				return
 			}
 			assert.Equal(t, tt.expected, escapedPathSelectsAnotherScript(u, nil, true))
+		})
+	}
+}
+
+func BenchmarkEscapedPathSelectsAnotherScriptWindows(b *testing.B) {
+	for _, target := range []string{"/index.php", "/articles/caf%C3%A9/index.php", "/my%20folder/index.php"} {
+		u, _ := url.ParseRequestURI(target)
+
+		b.Run(target, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				escapedPathSelectsAnotherScript(u, nil, true)
+			}
 		})
 	}
 }
@@ -759,4 +853,14 @@ func FuzzSplitRawHeader(f *testing.F) {
 			t.Fatalf("splitRawHeader(%q) = (%q, %q), want (%q, %q)", raw, key, value, wantKey, wantValue)
 		}
 	})
+}
+
+func BenchmarkInvalidWindowsScriptPath(b *testing.B) {
+	for _, p := range []string{"/index.php", "/very/long/path/to/some/deeply/nested/application/entrypoint/index.php", "/ünïcode/日本/パス/index.php"} {
+		b.Run(p, func(b *testing.B) {
+			for b.Loop() {
+				invalidWindowsScriptPath(p)
+			}
+		})
+	}
 }

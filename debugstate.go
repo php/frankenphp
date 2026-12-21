@@ -29,6 +29,9 @@ type FrankenPHPDebugState struct {
 
 // EXPERIMENTAL: DebugState prints the state of all PHP threads - debugging purposes only
 func DebugState() FrankenPHPDebugState {
+	phpThreadsMu.RLock()
+	defer phpThreadsMu.RUnlock()
+
 	fullState := FrankenPHPDebugState{
 		ThreadDebugStates:   make([]ThreadDebugState, 0, len(phpThreads)),
 		ReservedThreadCount: 0,

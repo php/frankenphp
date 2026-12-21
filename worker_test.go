@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -92,6 +93,23 @@ func TestWorkerDie(t *testing.T) {
 		w := httptest.NewRecorder()
 		handler(w, req)
 	}, &testOptions{workerScript: "die.php", nbWorkers: 1, nbParallelRequests: 10})
+}
+
+func TestWorkerExecutionTimeout(t *testing.T) {
+	if !frankenphp.Config().ZendMaxExecutionTimers {
+		t.Skip("timeouts require ZEND_MAX_EXECUTION_TIMERS")
+	}
+
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		// the timeouts fire in requests started after the first one, which reuse the worker's signal setup
+		for range 2 {
+			body, _ := testGet("http://example.com/worker-timeout.php", handler, t)
+			assert.Equal(t, "ok", body)
+
+			body, _ = testGet("http://example.com/worker-timeout.php?timeout=1", handler, t)
+			assert.Contains(t, body, "Maximum execution time of 1 second exceeded")
+		}
+	}, &testOptions{workerScript: "worker-timeout.php", nbWorkers: 1, nbParallelRequests: 1, phpIni: map[string]string{"display_errors": "1"}})
 }
 
 func TestNonWorkerModeAlwaysWorks(t *testing.T) {
@@ -281,6 +299,37 @@ func TestWorkerClosedRequestBody(t *testing.T) {
 	}, &testOptions{workerScript: "worker-input-stream.php", nbWorkers: 1, nbParallelRequests: 1})
 }
 
+// A php://input handle closed in a later request must not keep its body alive.
+func TestWorkerInputStreamClosedLate(t *testing.T) {
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		for i := range 5 {
+			req := httptest.NewRequest("POST", "http://example.com/worker-input-late-close.php", strings.NewReader(fmt.Sprintf("body%d", i)))
+			req.Header.Set("Content-Type", "text/plain")
+			w := httptest.NewRecorder()
+			handler(w, req)
+
+			body, _ := io.ReadAll(w.Result().Body)
+			assert.Contains(t, []string{"1", "2"}, string(body), "request %d: bodies of previous requests are still open", i)
+		}
+	}, &testOptions{workerScript: "worker-input-late-close.php", nbWorkers: 1, nbParallelRequests: 1})
+}
+
+// A stream reusing the address of a kept body closed by the application must stay open.
+func TestWorkerInputStreamReusedAddress(t *testing.T) {
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		req := httptest.NewRequest("POST", "http://example.com/worker-input-reused-address.php?step=keep", strings.NewReader("body"))
+		req.Header.Set("Content-Type", "text/plain")
+		handler(httptest.NewRecorder(), req)
+
+		handler(httptest.NewRecorder(), httptest.NewRequest("GET", "http://example.com/worker-input-reused-address.php?step=close", nil))
+
+		w := httptest.NewRecorder()
+		handler(w, httptest.NewRequest("GET", "http://example.com/worker-input-reused-address.php?step=check", nil))
+		body, _ := io.ReadAll(w.Result().Body)
+		assert.Equal(t, "open", string(body))
+	}, &testOptions{workerScript: "worker-input-reused-address.php", nbWorkers: 1, nbParallelRequests: 1})
+}
+
 func TestWorkerHasOSEnvironmentVariableInSERVER(t *testing.T) {
 	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, i int) {
 		req := httptest.NewRequest("GET", "http://example.com/worker.php", nil)
@@ -433,5 +482,59 @@ func TestWorkerMaxRequestsHighConcurrency(t *testing.T) {
 		nbWorkers:          4,
 		nbParallelRequests: 1,
 		initOpts:           []frankenphp.Option{frankenphp.WithNumThreads(5), frankenphp.WithMaxRequests(maxRequests)},
+	})
+}
+
+// An uncaught exception is reported to the client and the worker keeps running: its next clean stop isn't a crash.
+func TestWorkerUncaughtExceptionIsNotACrash(t *testing.T) {
+	logger, buf := newTestLogger(t)
+
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, i int) {
+		body, _ := testGet("http://example.com/worker-uncaught-exception.php", handler, t)
+		assert.Contains(t, body, "Uncaught Exception: uncaught")
+	}, &testOptions{logger: logger, workerScript: "worker-uncaught-exception.php", nbWorkers: 1, nbParallelRequests: 1, phpIni: map[string]string{"display_errors": "1"}})
+
+	assert.NotRegexp(t, "exit_status=[1-9]", buf.String())
+}
+
+func TestWorkerDoesNotInternRequestVariableNames(t *testing.T) {
+	if os.Getenv("USE_ZEND_ALLOC") == "0" {
+		t.Skip("memory_get_usage() is not tracked without the Zend allocator")
+	}
+
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		memoryUsage := func(i int) int {
+			q := url.Values{}
+			for j := range 50 {
+				q.Set(fmt.Sprintf("query_%d_%d", i, j), "1")
+			}
+			req := httptest.NewRequest("GET", "http://example.com/worker-memory-usage.php?"+q.Encode(), nil)
+			for j := range 20 {
+				req.Header.Set(fmt.Sprintf("X-Header-%d-%d", i, j), "1")
+			}
+			w := httptest.NewRecorder()
+			handler(w, req)
+
+			body, _ := io.ReadAll(w.Result().Body)
+			usage, err := strconv.Atoi(string(body))
+			require.NoError(t, err, string(body))
+
+			return usage
+		}
+
+		for i := range 20 {
+			memoryUsage(i)
+		}
+		before := memoryUsage(20)
+		for i := 21; i < 300; i++ {
+			memoryUsage(i)
+		}
+
+		assert.Less(t, memoryUsage(300)-before, 100_000, "request variable names accumulate in the interned strings table")
+	}, &testOptions{
+		workerScript:       "worker-memory-usage.php",
+		nbWorkers:          1,
+		nbParallelRequests: 1,
+		phpIni:             map[string]string{"opcache.enable": "0", "variables_order": "EGPCS"},
 	})
 }

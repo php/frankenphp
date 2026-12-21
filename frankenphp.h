@@ -156,6 +156,7 @@ typedef struct frankenphp_server_vars {
   X(tls11, "TLSv1.1")                                                          \
   X(tls12, "TLSv1.2")                                                          \
   X(tls13, "TLSv1.3")                                                          \
+  X(session, "_SESSION")                                                       \
   X(on, "on")                                                                  \
   X(empty, "")
 
@@ -234,6 +235,12 @@ typedef enum {
   FRANKENPHP_MERCURE_PUBLISH_FAILED = 3,
   FRANKENPHP_MERCURE_UNSUPPORTED = 4,
 } frankenphp_mercure_status;
+
+typedef enum {
+  FRANKENPHP_READ_POST_OK = 0,
+  FRANKENPHP_READ_POST_TOO_LARGE = 1,
+  FRANKENPHP_READ_POST_INCOMPLETE = 2,
+} frankenphp_read_post_error;
 
 void register_extensions(zend_module_entry **m, int len);
 
