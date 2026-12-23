@@ -9,6 +9,7 @@ const SLEEP_SECONDS_BETWEEN_REQUESTS = 10;
 const RETRY_DELAYS_IN_SECONDS = [15, 30, 60, 120];
 const LANGUAGES = [
     'cn' => 'Chinese',
+    'es' => 'Spanish',
     'fr' => 'French',
     'it' => 'Italian',
     'ja' => 'Japanese',
