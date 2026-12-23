@@ -21,7 +21,7 @@ E aproveite!
 
 Como alternativa, você pode executar seus projetos Yii com FrankenPHP a partir da sua máquina local:
 
-1. [Baixe o binário correspondente ao seu sistema](../#binario-autonomo)
+1. [Baixe o binário correspondente ao seu sistema](../#binário-independente)
 2. Adicione a seguinte configuração a um arquivo chamado `Caddyfile` no diretório raiz do seu projeto Yii:
 
    ```caddyfile
@@ -29,11 +29,11 @@ Como alternativa, você pode executar seus projetos Yii com FrankenPHP a partir 
    	frankenphp
    }
 
-   # The domain name of your server
+   # O nome de domínio do seu servidor
    localhost {
-   	# Enable compression (optional)
+   	# Habilita a compressão (opcional)
    	encode zstd br gzip
-   	# Execute PHP files from the public/ directory and serve assets
+   	# Executa os arquivos PHP a partir do diretório public/ e serve os assets
    	php_server {
    		root public/
    		try_files {path} index.php
@@ -90,4 +90,4 @@ Se sua aplicação é baseada no [template oficial de app do Yii](https://github
 
 Para limitar o número de requisições que um worker processa antes de ser reiniciado (útil para mitigar vazamentos de memória), defina a variável de ambiente `MAX_REQUESTS`. Por padrão, os workers processam requisições indefinidamente.
 
-Ao usar o modo worker, certifique-se de que os serviços com estado sejam reiniciados após cada requisição. Consulte a [documentação do modo worker](worker.md) e a [documentação do StateResetter do Yii DI](https://github.com/yiisoft/di#resetting-services-state) para detalhes.
+Ao usar o modo worker, certifique-se de que os serviços com estado sejam reiniciados após cada requisição. Consulte a [documentação do modo worker](worker.md) e a [documentação do `StateResetter` do Yii DI](https://github.com/yiisoft/di#resetting-services-state) para detalhes.

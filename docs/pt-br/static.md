@@ -1,5 +1,5 @@
 ---
-title: Compilação estática do FrankenPHP: servidor de aplicações PHP de binário único
+title: "Compilação estática do FrankenPHP: servidor de aplicações PHP de binário único"
 description: Crie binários FrankenPHP estáticos ou principalmente estáticos com PHP e Caddy incorporados no Linux e macOS, personalize extensões e carregue módulos dinâmicos com glibc.
 ---
 
@@ -24,12 +24,14 @@ O FrankenPHP também suporta [a incorporação da aplicação PHP no binário es
 
 Fornecemos imagens Docker para compilar binários estáticos para Linux:
 
+Os comandos abaixo selecionam uma única plataforma Linux correspondente à arquitetura da sua máquina, para que a imagem do builder possa ser carregada no armazenamento local de imagens do Docker.
+
 ### Compilação totalmente estática baseada na musl
 
 Para um binário totalmente estático que roda em qualquer distribuição Linux sem dependências, mas não suporta carregamento dinâmico de extensões:
 
 ```console
-docker buildx bake --load static-builder-musl
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-musl
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-musl
 cp "output/frankenphp-linux-$(uname -m)" frankenphp
 ```
@@ -45,7 +47,7 @@ docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/
 Para um binário que suporta o carregamento dinâmico de extensões PHP, mantendo as extensões selecionadas compiladas estaticamente:
 
 ```console
-docker buildx bake --load static-builder-gnu
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-gnu
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-gnu
 cp "output/frankenphp-linux-$(uname -m)" frankenphp
 ```
@@ -65,7 +67,7 @@ Os padrões estão em [`craft.yml`](https://github.com/php/frankenphp/blob/main/
 
 Para reduzir o tamanho do binário e a superfície de ataque, você pode escolher a lista de extensões a serem compiladas usando a variável `PHP_EXTENSIONS`.
 
-Por exemplo, execute o seguinte comando para compilar apenas a extensão `opcache`:
+Por exemplo, execute o seguinte comando para compilar apenas as extensões `opcache` e `pdo_sqlite`:
 
 ```console
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log -e PHP_EXTENSIONS=opcache,pdo_sqlite dunglas/frankenphp:static-builder-musl
@@ -150,7 +152,7 @@ Para isso, você pode executar o contêiner Docker `static-builder-gnu`, acessar
 Passos de exemplo para [a extensão Xdebug](https://xdebug.org):
 
 ```console
-docker buildx bake --load static-builder-gnu
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-gnu
 docker run --rm -v "$PWD/dist:/go/src/app/dist" -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-gnu
 docker run --rm -it -v "$PWD/dist:/go/src/app/dist" dunglas/frankenphp:static-builder-gnu /bin/bash
 cd /go/src/app/dist/buildroot/bin

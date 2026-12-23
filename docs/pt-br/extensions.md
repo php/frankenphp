@@ -1,3 +1,8 @@
+---
+title: Escrevendo extensões PHP em Go com FrankenPHP
+description: Crie extensões PHP em Go usando o FrankenPHP, com um gerador de extensões para o código boilerplate, uma API de tipos para conversão entre PHP e Go e suporte a goroutines.
+---
+
 # Escrevendo extensões PHP em Go
 
 Com o FrankenPHP, você pode **escrever extensões PHP em Go**, o que permite
@@ -62,7 +67,7 @@ O primeiro passo para escrever uma extensão PHP em Go é criar um novo módulo 
 Você pode usar o seguinte comando para isso:
 
 ```console
-go mod init github.com/<minha-conta>/<meu-modulo>
+go mod init github.com/my-account/my-module
 ```
 
 O segundo passo é
@@ -78,17 +83,23 @@ tar xf php-*
 ### Escrevendo a extensão
 
 Agora tudo está configurado para escrever sua função nativa em Go.
-Crie um novo arquivo chamado `stringext.go`.
+Crie um novo arquivo chamado `my_extension.go`.
 Nossa primeira função receberá uma string como argumento, o número de vezes que
 ela será repetida, um booleano para indicar se a string deve ser invertida e
 retornará a string resultante.
 Deve ficar assim:
 
 ```go
+// my_extension.go
+package example
+
+// #include <Zend/zend_types.h>
+import "C"
 import (
-    "C"
-    "github.com/dunglas/frankenphp"
     "strings"
+	"unsafe"
+
+	"github.com/dunglas/frankenphp"
 )
 
 //export_php:function repeat_this(string $str, int $count, bool $reverse): string
@@ -120,7 +131,81 @@ Há duas coisas importantes a serem observadas aqui:
 
 Embora o primeiro ponto fale por si, o segundo pode ser mais difícil de
 entender.
-Vamos nos aprofundar no malabarismo de tipos na próxima seção.
+Vamos nos aprofundar no malabarismo de tipos mais adiante neste guia.
+
+### Gerando a extensão
+
+É aqui que a mágica acontece e sua extensão agora pode ser gerada.
+Você pode executar o gerador com o seguinte comando:
+
+```console
+GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extension.go
+```
+
+> [!NOTE]
+> Não se esqueça de definir a variável de ambiente `GEN_STUB_SCRIPT` para o
+> caminho do arquivo `gen_stub.php` no código-fonte PHP que você baixou
+> anteriormente.
+> Este é o mesmo script `gen_stub.php` mencionado na seção de implementação
+> manual.
+
+Se tudo correu bem, o diretório do seu projeto deve conter os seguintes arquivos
+para sua extensão:
+
+- **`my_extension.go`** - Seu arquivo-fonte original (permanece inalterado)
+- **`my_extension_generated.go`** - Arquivo gerado com wrappers CGO que chamam
+  suas funções
+- **`my_extension.stub.php`** - Arquivo stub do PHP para autocompletar em IDEs
+- **`my_extension_arginfo.h`** - Informações sobre os argumentos PHP
+- **`my_extension.h`** - Arquivo de cabeçalho C
+- **`my_extension.c`** - Arquivo de implementação C
+- **`README.md`** - Documentação
+
+> [!IMPORTANT]
+> **Seu arquivo-fonte (`my_extension.go`) nunca é modificado.**
+> O gerador cria um arquivo `_generated.go` separado contendo wrappers CGO que
+> chamam suas funções originais.
+> Isso significa que você pode versionar seu arquivo-fonte com segurança, sem se
+> preocupar com código gerado poluindo-o.
+
+### Integrando a extensão gerada ao FrankenPHP
+
+Nossa extensão agora está pronta para ser compilada e integrada ao FrankenPHP.
+Para fazer isso, consulte a [documentação de compilação](compile.md) do
+FrankenPHP para aprender como compilar o FrankenPHP.
+Adicione o módulo usando a flag `--with`, apontando para o caminho do seu
+módulo:
+
+```console
+CGO_ENABLED=1 \
+XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
+CGO_CFLAGS=$(php-config --includes) \
+CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
+xcaddy build \
+    --output frankenphp \
+    --with github.com/my-account/my-module
+```
+
+### Testando sua extensão gerada
+
+Você pode criar um arquivo PHP para testar as funções e classes que criou.
+Por exemplo, crie um arquivo `index.php` com o seguinte conteúdo:
+
+```php
+<?php
+
+// Usando constantes globais
+var_dump(repeat_this('Hello World', 5, STR_REVERSE));
+
+// Usando constantes de classe
+$processor = new StringProcessor();
+echo $processor->process('Hello World', StringProcessor::MODE_LOWERCASE);  // "hello world"
+echo $processor->process('Hello World', StringProcessor::MODE_UPPERCASE);  // "HELLO WORLD"
+```
+
+Depois de integrar sua extensão ao FrankenPHP, como demonstrado na seção
+anterior, você pode executar este arquivo de teste usando
+`./frankenphp php-server` e deverá ver sua extensão funcionando.
 
 ### Malabarismo de tipos
 
@@ -144,7 +229,7 @@ Esta tabela resume o que você precisa saber:
 | `array`            | `map[string]any`              | ❌               | `frankenphp.GoMap()`              | `frankenphp.PHPMap()`              | ✅                          |
 | `array`            | `[]any`                       | ❌               | `frankenphp.GoPackedArray()`      | `frankenphp.PHPPackedArray()`      | ✅                          |
 | `mixed`            | `*C.zval`                     | ❌               | `frankenphp.GoValue()`            | `frankenphp.PHPValue()`            | ✅                          |
-| `callable`         | `*C.zval`                     | ❌               | -                                 | frankenphp.CallPHPCallable()       | ✅                          |
+| `callable`         | `*C.zval`                     | ❌               | -                                 | `frankenphp.CallPHPCallable()`     | ✅                          |
 | `object`           | `struct`                      | ❌               | _Ainda não implementado_          | _Ainda não implementado_           | ❌                          |
 
 > [!NOTE]
@@ -178,59 +263,78 @@ diretamente para um slice `[]any` ou um mapa não ordenado `map[string]any`.
 **Criando e manipulando arrays em Go:**
 
 ```go
-//export_php:function process_data_ordered(array $input): array
-func process_data_ordered_map(arr *C.zval) unsafe.Pointer {
-    // Converte um array associativo PHP para Go, mantendo a ordem
-    associativeArray := frankenphp.GoAssociativeArray(unsafe.Pointer(arr))
+// Convertendo entre arrays PHP e mapas/slices Go
+package example
 
-    // percorre as entradas em ordem
-    for _, key := range associativeArray.Order {
-        value, _ = associativeArray.Map[key]
-        // faz algo com a chave e o valor
+// #include <Zend/zend_types.h>
+import "C"
+import (
+    "unsafe"
+
+    "github.com/dunglas/frankenphp"
+)
+
+// export_php:function process_data_ordered(array $input): array
+func process_data_ordered_map(arr *C.zend_array) unsafe.Pointer {
+	// Converte um array associativo PHP para Go, mantendo a ordem
+	associativeArray, err := frankenphp.GoAssociativeArray[any](unsafe.Pointer(arr))
+    if err != nil {
+        // trata o erro
     }
 
-    // retorna um array ordenado
-    // se 'Order' não estiver vazio, apenas os pares chave-valor em 'Order'
-    // serão respeitados
-    return frankenphp.PHPAssociativeArray(AssociativeArray{
-        Map: map[string]any{
-            "chave1": "valor1",
-            "chave2": "valor2",
-        },
-        Order: []string{"chave1", "chave2"},
-    })
+	// percorre as entradas em ordem
+	for _, key := range associativeArray.Order {
+		value, _ := associativeArray.Map[key]
+		// faz algo com a chave e o valor
+	}
+
+	// retorna um array ordenado
+	// se 'Order' não estiver vazio, apenas os pares chave-valor em 'Order' serão respeitados
+	return frankenphp.PHPAssociativeArray[string](frankenphp.AssociativeArray[string]{
+		Map: map[string]string{
+			"key1": "value1",
+			"key2": "value2",
+		},
+		Order: []string{"key1", "key2"},
+	})
 }
 
-//export_php:function process_data_unordered(array $input): array
-func process_data_unordered_map(arr *C.zval) unsafe.Pointer {
-    // Converte um array associativo PHP em um mapa Go sem manter a ordem
-    // Ignorar a ordem terá melhor desempenho
-    goMap := frankenphp.GoMap(unsafe.Pointer(arr))
-
-    // percorre as entradas sem nenhuma ordem específica
-    for key, value := range goMap {
-        // faz algo com a chave e o valor
+// export_php:function process_data_unordered(array $input): array
+func process_data_unordered_map(arr *C.zend_array) unsafe.Pointer {
+	// Converte um array associativo PHP em um mapa Go sem manter a ordem
+	// ignorar a ordem terá melhor desempenho
+	goMap, err := frankenphp.GoMap[any](unsafe.Pointer(arr))
+    if err != nil {
+        // trata o erro
     }
 
-    // retorna um array não ordenado
-    return frankenphp.PHPMap(map[string]any{
-        "chave1": "valor1",
-        "chave2": "valor2",
-    })
+	// percorre as entradas sem nenhuma ordem específica
+	for key, value := range goMap {
+		// faz algo com a chave e o valor
+	}
+
+	// retorna um array não ordenado
+	return frankenphp.PHPMap(map[string]string {
+		"key1": "value1",
+		"key2": "value2",
+	})
 }
 
-//export_php:function process_data_packed(array $input): array
-func process_data_packed(arr *C.zval) unsafe.Pointer {
-    // Converte um array compactado PHP para Go
-    goSlice := frankenphp.GoPackedArray(unsafe.Pointer(arr), false)
-
-    // percorre o slice em ordem
-    for index, value := range goSlice {
-        // faz algo com a chave e o valor
+// export_php:function process_data_packed(array $input): array
+func process_data_packed(arr *C.zend_array) unsafe.Pointer {
+	// Converte um array compactado PHP para Go
+	goSlice, err := frankenphp.GoPackedArray[any](unsafe.Pointer(arr))
+    if err != nil {
+        // trata o erro
     }
 
-    // retorna um array compactado
-    return frankenphp.PHPackedArray([]any{"valor1", "valor2", "value3"})
+	// percorre o slice em ordem
+	for index, value := range goSlice {
+		// faz algo com o índice e o valor
+	}
+
+	// retorna um array compactado
+	return frankenphp.PHPPackedArray([]string{"value1", "value2", "value3"})
 }
 ```
 
@@ -251,18 +355,65 @@ func process_data_packed(arr *C.zval) unsafe.Pointer {
 
 ##### Métodos disponíveis: empacotado e associativo
 
-- `frankenphp.PHPAssociativeArray(arr frankenphp.AssociativeArray) unsafe.Pointer`
+- `frankenphp.PHPAssociativeArray[T any](arr frankenphp.AssociativeArray[T]) unsafe.Pointer`
   \- Converte para um array PHP ordenado com pares chave-valor;
-- `frankenphp.PHPMap(arr map[string]any) unsafe.Pointer` - Converte um mapa em
+- `frankenphp.PHPMap[T any](arr map[string]T) unsafe.Pointer` - Converte um mapa em
   um array PHP não ordenado com pares chave-valor;
-- `frankenphp.PHPPackedArray(slice []any) unsafe.Pointer` - Converte um slice
+- `frankenphp.PHPPackedArray[T any](slice []T) unsafe.Pointer` - Converte um slice
   em um array PHP compactado apenas com valores indexados;
-- `frankenphp.GoAssociativeArray(arr unsafe.Pointer, ordered bool) frankenphp.AssociativeArray`
+- `frankenphp.GoAssociativeArray[T any](arr unsafe.Pointer) (frankenphp.AssociativeArray[T], error)`
   \- Converte um array PHP em um `AssociativeArray` Go ordenado (mapa com ordem);
-- `frankenphp.GoMap(arr unsafe.Pointer) map[string]any` - Converte um array PHP
+- `frankenphp.GoMap[T any](arr unsafe.Pointer) (map[string]T, error)` - Converte um array PHP
   em um mapa Go não ordenado;
-- `frankenphp.GoPackedArray(arr unsafe.Pointer) []any` - Converte um array PHP
-  em um slice Go.
+- `frankenphp.GoPackedArray[T any](arr unsafe.Pointer) ([]T, error)` - Converte um array PHP
+  em um slice Go;
+- `frankenphp.IsPacked(arr unsafe.Pointer) bool` - Verifica se um array PHP é
+  compactado (apenas indexado) ou associativo (pares chave-valor).
+
+### Trabalhando com callables
+
+O FrankenPHP oferece uma maneira de trabalhar com callables PHP usando o
+auxiliar `frankenphp.CallPHPCallable`.
+Isso permite chamar funções ou métodos PHP a partir de código Go.
+
+Para demonstrar isso, vamos criar nossa própria função `array_map()`, que recebe
+um callable e um array, aplica o callable a cada elemento do array e retorna um
+novo array com os resultados:
+
+```go
+// Chamando um callable PHP a partir de uma função de extensão definida em Go
+// export_php:function my_array_map(array $data, callable $callback): array
+func my_array_map(arr *C.zend_array, callback *C.zval) unsafe.Pointer {
+	goSlice, err := frankenphp.GoPackedArray[any](unsafe.Pointer(arr))
+	if err != nil {
+		panic(err)
+	}
+
+	result := make([]any, len(goSlice))
+
+	for index, value := range goSlice {
+		result[index] = frankenphp.CallPHPCallable(unsafe.Pointer(callback), []interface{}{value})
+	}
+
+	return frankenphp.PHPPackedArray(result)
+}
+```
+
+Observe como usamos `frankenphp.CallPHPCallable()` para chamar o callable PHP
+passado como parâmetro.
+Essa função recebe um ponteiro para o callable e um array de argumentos, e
+retorna o resultado da execução do callable.
+Você pode usar a sintaxe de callable com a qual está acostumado:
+
+```php
+<?php
+
+$result = my_array_map([1, 2, 3], function($x) { return $x * 2; });
+// $result será [2, 4, 6]
+
+$result = my_array_map(['hello', 'world'], 'strtoupper');
+// $result será ['HELLO', 'WORLD']
+```
 
 ### Declarando uma classe PHP nativa
 
@@ -273,10 +424,14 @@ classe PHP.
 Por exemplo:
 
 ```go
+// Declarando uma classe PHP baseada em uma struct Go
+package example
+
 //export_php:class User
 type UserStruct struct {
-    Name string
-    Age  int
+    Name   string
+    Age    int
+    Active bool
 }
 ```
 
@@ -288,7 +443,7 @@ Isso significa:
 
 - **Sem acesso direto às propriedades**: Você não pode ler ou escrever
   propriedades diretamente do PHP (`$user->name` não funcionará);
-- **Interface somente para métodos** - Todas as interações devem passar pelos
+- **Interface somente por métodos** - Todas as interações devem passar pelos
   métodos que você definir;
 - **Melhor encapsulamento** - A estrutura interna de dados é completamente
   controlada pelo código Go;
@@ -308,10 +463,22 @@ métodos** para interagir com suas classes opacas.
 Use a diretiva `//export_php:method` para definir o comportamento:
 
 ```go
+// Definindo métodos em uma classe PHP baseada em Go
+package example
+
+// #include <Zend/zend_types.h>
+import "C"
+import (
+    "unsafe"
+
+    "github.com/dunglas/frankenphp"
+)
+
 //export_php:class User
 type UserStruct struct {
-    Name string
-    Age  int
+    Name   string
+    Age    int
+    Active bool
 }
 
 //export_php:method User::getName(): string
@@ -342,6 +509,17 @@ Quando um parâmetro é anulável, ele se torna um ponteiro na sua função Go,
 permitindo que você verifique se o valor era `null` no PHP:
 
 ```go
+// Lidando com parâmetros PHP anuláveis em um método Go
+package example
+
+// #include <Zend/zend_types.h>
+import "C"
+import (
+	"unsafe"
+
+	"github.com/dunglas/frankenphp"
+)
+
 //export_php:method User::updateInfo(?string $name, ?int $age, ?bool $active): void
 func (us *UserStruct) UpdateInfo(name *C.zend_string, age *int64, active *bool) {
     // Verifica se o parâmetro name foi fornecido (não nulo)
@@ -354,7 +532,7 @@ func (us *UserStruct) UpdateInfo(name *C.zend_string, age *int64, active *bool) 
         us.Age = int(*age)
     }
 
-    // Verifique se o parâmetro active foi fornecido (não nulo)
+    // Verifica se o parâmetro active foi fornecido (não nulo)
     if active != nil {
         us.Active = *active
     }
@@ -366,7 +544,7 @@ func (us *UserStruct) UpdateInfo(name *C.zend_string, age *int64, active *bool) 
 - **Tipos primitivos anuláveis** (`?int`, `?float`, `?bool`) tornam-se ponteiros
   (`*int64`, `*float64`, `*bool`) em Go;
 - **Strings anuláveis** (`?string`) permanecem como `*C.zend_string`, mas podem
-  ser `*nil`;
+  ser `nil`;
 - **Verifique `nil`** antes de dereferenciar valores de ponteiro;
 - **`null` do PHP torna-se `nil` do Go** - quando o PHP passa `null`, sua função
   em Go recebe um ponteiro `nil`.
@@ -393,11 +571,11 @@ $user = new User();
 $user->setAge(25);
 echo $user->getName();           // Saída: (vazio, valor padrão)
 echo $user->getAge();            // Saída: 25
-$user->setNamePrefix("Funcionária");
+$user->setNamePrefix("Employee");
 
 // ✅ Isso também funciona - parâmetros anuláveis
-$user->updateInfo("João", 30, true);        // Todos os parâmetros fornecidos
-$user->updateInfo("Joana", null, false);     // Age é nulo
+$user->updateInfo("John", 30, true);        // Todos os parâmetros fornecidos
+$user->updateInfo("Jane", null, false);     // Age é nulo
 $user->updateInfo(null, 25, null);          // Name e active são nulos
 
 // ❌ Isso NÃO funcionará - acesso direto à propriedade
@@ -422,6 +600,9 @@ outras constantes entre código Go e PHP.
 Use a diretiva `//export_php:const` para criar constantes PHP globais:
 
 ```go
+// Exportando constantes PHP globais a partir do Go
+package example
+
 //export_php:const
 const MAX_CONNECTIONS = 100
 
@@ -429,11 +610,16 @@ const MAX_CONNECTIONS = 100
 const API_VERSION = "1.2.3"
 
 //export_php:const
-const STATUS_OK = iota
-
-//export_php:const
-const STATUS_ERROR = iota
+const (
+	STATUS_OK = iota
+	STATUS_ERROR
+)
 ```
+
+> [!NOTE]
+>
+> As constantes PHP recebem o nome da constante Go, portanto recomenda-se usar
+> letras maiúsculas.
 
 #### Constantes de classe
 
@@ -441,6 +627,9 @@ Use a diretiva `//export_php:classconst ClassName` para criar constantes que
 pertencem a uma classe PHP específica:
 
 ```go
+// Exportando constantes de classe PHP a partir do Go
+package example
+
 //export_php:classconst User
 const STATUS_ACTIVE = 1
 
@@ -451,14 +640,17 @@ const STATUS_INACTIVE = 0
 const ROLE_ADMIN = "admin"
 
 //export_php:classconst Order
-const STATE_PENDING = iota
-
-//export_php:classconst Order
-const STATE_PROCESSING = iota
-
-//export_php:classconst Order
-const STATE_COMPLETED = iota
+const (
+	STATE_PENDING = iota
+	STATE_PROCESSING
+	STATE_COMPLETED
+)
 ```
+
+> [!NOTE]
+>
+> Assim como as constantes globais, as constantes de classe recebem o nome da
+> constante Go.
 
 Constantes de classe são acessíveis usando o escopo do nome da classe no PHP:
 
@@ -490,10 +682,16 @@ Por exemplo, vamos pegar a função `repeat_this()` que declaramos anteriormente
 alterar o último argumento para um inteiro:
 
 ```go
+// Combinando funções, classes, métodos e constantes em uma única extensão
+package example
+
+// #include <Zend/zend_types.h>
+import "C"
 import (
-    "C"
-    "github.com/dunglas/frankenphp"
-    "strings"
+	"strings"
+	"unsafe"
+
+	"github.com/dunglas/frankenphp"
 )
 
 //export_php:const
@@ -510,37 +708,37 @@ const MODE_UPPERCASE = 2
 
 //export_php:function repeat_this(string $str, int $count, int $mode): string
 func repeat_this(s *C.zend_string, count int64, mode int) unsafe.Pointer {
-    str := frankenphp.GoString(unsafe.Pointer(s))
+	str := frankenphp.GoString(unsafe.Pointer(s))
 
-    result := strings.Repeat(str, int(count))
-    if mode == STR_REVERSE {
-        // inverte a string
-    }
+	result := strings.Repeat(str, int(count))
+	if mode == STR_REVERSE {
+		// inverte a string
+	}
 
-    if mode == STR_NORMAL {
-        // sem operação, apenas para mostrar a constante
-    }
+	if mode == STR_NORMAL {
+		// sem operação, apenas para mostrar a constante
+	}
 
-    return frankenphp.PHPString(result, false)
+	return frankenphp.PHPString(result, false)
 }
 
 //export_php:class StringProcessor
 type StringProcessorStruct struct {
-    // campos internos
+	// campos internos
 }
 
 //export_php:method StringProcessor::process(string $input, int $mode): string
 func (sp *StringProcessorStruct) Process(input *C.zend_string, mode int64) unsafe.Pointer {
-    str := frankenphp.GoString(unsafe.Pointer(input))
+	str := frankenphp.GoString(unsafe.Pointer(input))
 
-    switch mode {
-    case MODE_LOWERCASE:
-        str = strings.ToLower(str)
-    case MODE_UPPERCASE:
-        str = strings.ToUpper(str)
-    }
+	switch mode {
+	case MODE_LOWERCASE:
+		str = strings.ToLower(str)
+	case MODE_UPPERCASE:
+		str = strings.ToUpper(str)
+	}
 
-    return frankenphp.PHPString(str, false)
+	return frankenphp.PHPString(str, false)
 }
 ```
 
@@ -557,14 +755,19 @@ Use a diretiva `//export_php:namespace` no topo do seu arquivo Go para colocar
 todos os símbolos exportados em um namespace específico:
 
 ```go
+// Colocando os símbolos exportados em um namespace PHP
 //export_php:namespace My\Extension
-package main
+package example
 
-import "C"
+import (
+    "unsafe"
+
+    "github.com/dunglas/frankenphp"
+)
 
 //export_php:function hello(): string
 func hello() string {
-    return "Olá do namespace My\\Extension!"
+    return "Hello from My\\Extension namespace!"
 }
 
 //export_php:class User
@@ -574,7 +777,7 @@ type UserStruct struct {
 
 //export_php:method User::getName(): string
 func (u *UserStruct) GetName() unsafe.Pointer {
-    return frankenphp.PHPString("João Ninguém", false)
+    return frankenphp.PHPString("John Doe", false)
 }
 
 //export_php:const
@@ -589,10 +792,10 @@ colocadas sob esse namespace no PHP:
 ```php
 <?php
 
-echo My\Extension\hello(); // "Olá do namespace My\Extension!"
+echo My\Extension\hello(); // "Hello from My\Extension namespace!"
 
 $user = new My\Extension\User();
-echo $user->getName(); // "João Ninguém"
+echo $user->getName(); // "John Doe"
 
 echo My\Extension\STATUS_ACTIVE; // 1
 ```
@@ -608,70 +811,6 @@ echo My\Extension\STATUS_ACTIVE; // 1
   invertidas (`\`) como separadores;
 - Se nenhum namespace for declarado, os símbolos serão exportados para o
   namespace global como de costume.
-
-### Gerando a extensão
-
-É aqui que a mágica acontece e sua extensão agora pode ser gerada.
-Você pode executar o gerador com o seguinte comando:
-
-```console
-GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extension.go
-```
-
-> [!NOTE]
-> Não se esqueça de definir a variável de ambiente `GEN_STUB_SCRIPT` para o
-> caminho do arquivo `gen_stub.php` no código-fonte PHP que você baixou
-> anteriormente.
-> Este é o mesmo script `gen_stub.php` mencionado na seção de implementação
-> manual.
-
-Se tudo correu bem, um novo diretório chamado `build` deve ter sido criado.
-Este diretório contém os arquivos gerados para sua extensão, incluindo o arquivo
-`my_extension.go` com os stubs de funções PHP gerados.
-
-### Integrando a extensão gerada ao FrankenPHP
-
-Nossa extensão agora está pronta para ser compilada e integrada ao FrankenPHP.
-Para fazer isso, consulte a [documentação de compilação](compile.md) do
-FrankenPHP para aprender como compilar o FrankenPHP.
-Adicione o módulo usando a flag `--with`, apontando para o caminho do seu
-módulo:
-
-```console
-CGO_ENABLED=1 \
-XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
-CGO_CFLAGS=$(php-config --includes) \
-CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
-xcaddy build \
-    --output frankenphp \
-    --with github.com/<minha-conta>/<meu-modulo>/build
-```
-
-Observe que você aponta para o subdiretório `/build` que foi criado durante a
-etapa de geração.
-Entretanto, isso não é obrigatório: você também pode copiar os arquivos gerados
-para o diretório do seu módulo e apontar diretamente para ele.
-
-### Testando sua extensão gerada
-
-Você pode criar um arquivo PHP para testar as funções e classes que criou.
-Por exemplo, crie um arquivo `index.php` com o seguinte conteúdo:
-
-```php
-<?php
-
-// Usando constantes globais
-var_dump(repeat_this('Olá mundo', 5, STR_REVERSE));
-
-// Usando constantes de classe
-$processor = new StringProcessor();
-echo $processor->process('Olá mundo', StringProcessor::MODE_LOWERCASE);  // "olá mundo"
-echo $processor->process('Olá mundo', StringProcessor::MODE_UPPERCASE);  // "OLÁ MUNDO"
-```
-
-Depois de integrar sua extensão ao FrankenPHP, como demonstrado na seção
-anterior, você pode executar este arquivo de teste usando
-`./frankenphp php-server` e deverá ver sua extensão funcionando.
 
 ## Implementação manual
 
@@ -695,25 +834,28 @@ Para fazer isso, crie um arquivo com o nome desejado, por exemplo,
 `extension.go`, e adicione o seguinte código:
 
 ```go
-package ext_go
+// extension.go
+package example
 
-//#include "extension.h"
+// #cgo linux CFLAGS: -D_GNU_SOURCE
+// #include "extension.h"
 import "C"
 import (
-    "unsafe"
-    "github.com/caddyserver/caddy/v2"
-    "github.com/dunglas/frankenphp"
+	"log/slog"
+	"unsafe"
+
+	"github.com/dunglas/frankenphp"
 )
 
 func init() {
-    frankenphp.RegisterExtension(unsafe.Pointer(&C.ext_module_entry))
+	frankenphp.RegisterExtension(unsafe.Pointer(&C.ext_module_entry))
 }
 
 //export go_print_something
 func go_print_something() {
-    go func() {
-        caddy.Log().Info("Olá de uma goroutine!")
-    }()
+	go func() {
+		slog.Info("Hello from a goroutine!")
+	}()
 }
 ```
 
@@ -734,6 +876,7 @@ conterá o seguinte código:
 
 ```php
 <?php
+// extension.stub.php
 
 /** @generate-class-entries */
 
@@ -763,6 +906,7 @@ Crie um arquivo chamado `extension.h` no diretório do seu módulo com o seguint
 conteúdo:
 
 ```c
+// extension.h
 #ifndef _EXTENSION_H
 #define _EXTENSION_H
 
@@ -783,6 +927,7 @@ etapas:
 Vamos começar incluindo os cabeçalhos necessários:
 
 ```c
+// extension.c
 #include <php.h>
 #include "extension.h"
 #include "extension_arginfo.h"
@@ -844,6 +989,7 @@ para incluir a nova assinatura da função:
 
 ```php
 <?php
+// extension.stub.php
 
 /** @generate-class-entries */
 
@@ -866,6 +1012,7 @@ Ao gerar novamente o arquivo stub com o script `gen_stub.php`, o arquivo
 `extension_arginfo.h` deverá ficar assim:
 
 ```c
+// extension_arginfo.h (gerado)
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_go_upper, 0, 1, IS_STRING, 0)
     ZEND_ARG_TYPE_INFO(0, string, IS_STRING, 0)
 ZEND_END_ARG_INFO()
@@ -891,6 +1038,7 @@ entre strings PHP e strings Go, semelhante ao que vimos na abordagem do gerador.
 O arquivo de cabeçalho permanece simples:
 
 ```c
+// extension.h
 #ifndef _EXTENSION_H
 #define _EXTENSION_H
 
@@ -937,7 +1085,17 @@ As funções auxiliares cuidam de todo o gerenciamento de memória e da
 complexidade da conversão para nós.
 
 ```go
-import "strings"
+// extension.go
+package example
+
+// #include <Zend/zend_types.h>
+import "C"
+import (
+    "unsafe"
+    "strings"
+
+    "github.com/dunglas/frankenphp"
+)
 
 //export go_upper
 func go_upper(s *C.zend_string) *C.zend_string {
@@ -971,12 +1129,12 @@ módulo:
 
 ```console
 CGO_ENABLED=1 \
-XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
+XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
 CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/<minha-conta>/<meu-modulo>
+    --with github.com/my-account/my-module
 ```
 
 Pronto!
@@ -995,7 +1153,7 @@ com exemplos para as funções que você implementou:
 go_print();
 
 // Testa a função avançada
-echo go_upper("olá mundo") . "\n";
+echo go_upper("hello world") . "\n";
 ```
 
 Agora você pode executar o FrankenPHP com este arquivo usando

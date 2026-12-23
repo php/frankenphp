@@ -9,21 +9,20 @@ description: Referência das limitações do FrankenPHP, incluindo extensões PH
 
 As seguintes extensões são conhecidas por não serem compatíveis com o FrankenPHP:
 
-| Nome                                                                                                        | Motivo          | Alternativas                                                                                                                                                                    |
-| :---------------------------------------------------------------------------------------------------------- | :-------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [imap](https://www.php.net/manual/imap.installation.php)                                                    | Não é thread-safe | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
-| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/introduction-new-relic-php/) | Não é thread-safe | -                                                                                                                                                                               |
-| [pcov](https://github.com/krakjoe/pcov)                                                                     | Não é thread-safe ([SIGSEGV no modo clássico](https://github.com/krakjoe/pcov/issues/132)) | Coletar cobertura com a SAPI CLI (execute PHPUnit/Pest fora do FrankenPHP) |
+| Nome | Motivo | Alternativas |
+| :--- | :----- | :----------- |
+| [imap](https://www.php.net/manual/imap.installation.php) | Não é thread-safe | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
+| [pcov](https://github.com/krakjoe/pcov) | Não é thread-safe ([SIGSEGV no modo clássico](https://github.com/krakjoe/pcov/issues/132)) | Coletar cobertura com a SAPI CLI (execute PHPUnit/Pest fora do FrankenPHP) |
 
 ## Extensões PHP com falhas
 
 As seguintes extensões apresentam falhas conhecidas e comportamentos inesperados quando usadas com o FrankenPHP:
 
-| Nome                                          | Problema                                                                                                                                         |
-| :-------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
-| [datadog](https://github.com/DataDog)         | Apresenta instabilidade ao perfilar o FrankenPHP. Este bug está [sendo rastreado pela DataDog](https://github.com/DataDog/dd-trace-php/issues/3729). |
-| [blackfire](https://blackfire.io/)            | [O suporte ao FrankenPHP está em fase beta e ainda não está completo em recursos](https://docs.blackfire.io/php/integrations/frankenphp).                            |
+| Nome | Problema |
+| :--- | :------- |
+| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support) | O monitoramento de arquivos do worker (`watch`) e o recarregamento instantâneo (`hot_reload`) não são suportados. |
 | [imagick](https://github.com/Imagick/imagick) | Os threads OpenMP do ImageMagick entram em conflito com os threads do FrankenPHP, causando instabilidade e travamentos. Mitigue desativando o threading do ImageMagick via `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` ou compilando o ImageMagick com `--disable-openmp`. O OpenMP já está desativado nos binários estáticos e nos pacotes oficiais `apt`/`apk`/`rpm`, então apenas as imagens Docker e instalações Homebrew são afetadas. |
+| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Requer a versão beta para FrankenPHP. A [versão beta para FrankenPHP](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) suporta ZTS nos modos clássico e worker. [Solicite acesso à versão beta](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302). |
 
 ## Exceder o limite de memória "hard" do PHP paralisa o servidor inteiro
 
@@ -39,7 +38,7 @@ Execute o FrankenPHP sob um supervisor que o reinicie, como uma política de rei
 
 ## get_browser
 
-A função [`get_browser()`](https://www.php.net/manual/function.get-browser.php) parece apresentar mau desempenho após algum tempo.
+A função [get_browser()](https://www.php.net/manual/function.get-browser.php) parece apresentar mau desempenho após algum tempo.
 Uma solução alternativa é armazenar em cache (por exemplo, com [APCu](https://www.php.net/manual/book.apcu.php)) os resultados por Agente de Usuário, pois são estáticos.
 
 ## Binário standalone e imagens Docker baseadas em Alpine
@@ -124,7 +123,7 @@ do
     index=$((index+1))
 done
 
-/usr/local/bin/frankenphp php-cli ${args[@]}
+/usr/local/bin/frankenphp php-cli "${args[@]}"
 ```
 
 Em seguida, defina a variável de ambiente `PHP_BINARY` para o caminho do nosso script `php` e execute o Composer:
@@ -165,3 +164,4 @@ Também é possível usar `SSL_CERT_FILE` e `SSL_CERT_DIR` para indicar à OpenS
 # Define variáveis de ambiente para certificados TLS
 export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 export SSL_CERT_DIR=/etc/ssl/certs
+```
