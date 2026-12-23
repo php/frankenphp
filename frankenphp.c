@@ -2234,6 +2234,15 @@ static void *php_thread(void *arg) {
    * force-kill either ran before us or sees a zero slot. */
   go_frankenphp_clear_force_kill_slot(thread_index);
 
+#ifdef ZEND_MAX_EXECUTION_TIMERS
+  /* PHP creates the timer of a thread as it starts but only deletes it at the
+   * end of a request: one that never ran a script would leave it behind */
+  if (EG(pid) == getpid()) {
+    timer_delete(EG(max_execution_timer_timer));
+    EG(pid) = 0;
+  }
+#endif
+
   /* free all global PHP memory reserved for this thread */
 #ifdef ZTS
 #if PHP_VERSION_ID < 80700
