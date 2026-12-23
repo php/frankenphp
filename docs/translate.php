@@ -1,7 +1,7 @@
 <?php
 
 # update all translations to match the English docs
-# usage: php docs/translate.php [specific-file.md]
+# usage: php docs/translate.php [specific-file.md...]
 # needs: php with openssl and Gemini API key
 
 const MODEL = 'gemini-2.5-flash';
@@ -101,7 +101,8 @@ function sanitizeMarkdown(string $markdown): string
 
 $fileToTranslate = $argv;
 array_shift($fileToTranslate);
-$fileToTranslate = array_map(fn($filename) => trim($filename), $fileToTranslate);
+// the workflow passes all the filenames as a single argument
+$fileToTranslate = preg_split('/\s+/', implode(' ', $fileToTranslate), -1, PREG_SPLIT_NO_EMPTY);
 $apiKey = $_SERVER['GEMINI_API_KEY'] ?? $_ENV['GEMINI_API_KEY'] ?? '';
 if (!$apiKey) {
     echo 'Enter Gemini API key ($GEMINI_API_KEY): ';
