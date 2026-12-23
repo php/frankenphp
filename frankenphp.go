@@ -767,58 +767,90 @@ func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (r
 		return 0, C.FRANKENPHP_READ_POST_OK
 	}
 
-	var rc *http.ResponseController
-	if fc.requestBodyTimeout > 0 {
-		rc = http.NewResponseController(fc.responseWriter)
-	}
-
+	body := newBodyReader(fc)
 	p := unsafe.Slice((*byte)(unsafe.Pointer(cBuf)), countBytes)
 	var err error
 	for readBytes < countBytes && err == nil {
-		if rc != nil {
-			// reset before each read: bound a stall, not a steady upload
-			_ = rc.SetReadDeadline(time.Now().Add(fc.requestBodyTimeout))
-		}
-
 		var n int
-		n, err = fc.request.Body.Read(p[readBytes:])
+		n, err = body.Read(p[readBytes:])
 		readBytes += C.size_t(n)
 	}
 
-	fc.requestBodyRead += int64(readBytes)
+	return readBytes, body.close()
+}
+
+// bodyReader reads the request body for PHP, bounding stalls with request_body_timeout
+type bodyReader struct {
+	fc  *frankenPHPContext
+	rc  *http.ResponseController
+	err error
+}
+
+func newBodyReader(fc *frankenPHPContext) *bodyReader {
+	r := &bodyReader{fc: fc}
+	if fc.requestBodyTimeout > 0 {
+		r.rc = http.NewResponseController(fc.responseWriter)
+	}
+
+	return r
+}
+
+func (r *bodyReader) Read(p []byte) (n int, err error) {
+	if r.rc != nil {
+		// reset before each read: bound a stall, not a steady upload
+		_ = r.rc.SetReadDeadline(time.Now().Add(r.fc.requestBodyTimeout))
+	}
+
+	n, err = r.fc.request.Body.Read(p)
+	r.fc.requestBodyRead += int64(n)
 	// some transports (HTTP/3) end a body shorter than its Content-Length without an error
-	if errors.Is(err, io.EOF) && fc.requestBodyRead < fc.request.ContentLength {
+	if errors.Is(err, io.EOF) && r.fc.requestBodyRead < r.fc.request.ContentLength {
 		err = io.ErrUnexpectedEOF
 	}
+	if err != nil {
+		r.err = err
+	}
 
+	return n, err
+}
+
+// failed reports whether reading the body stopped on an error rather than at its end.
+// io.EOF is the only normal end; a body cut short (client gone, read deadline, malformed
+// chunked encoding, HTTP/2 stream reset) surfaces as any other error.
+func (r *bodyReader) failed() bool {
+	return r.err != nil && !errors.Is(r.err, io.EOF)
+}
+
+// close clears the read deadline and rejects the request if reading its body failed:
+// PHP can't see read errors, don't expose a truncated body
+func (r *bodyReader) close() C.frankenphp_read_post_error {
 	// an expired deadline must stay: net/http drains the unread body before writing the response
-	if rc != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
-		_ = rc.SetReadDeadline(time.Time{})
+	if r.rc != nil && !errors.Is(r.err, os.ErrDeadlineExceeded) {
+		_ = r.rc.SetReadDeadline(time.Time{})
 	}
 
-	// PHP can't see read errors: fail the request rather than expose a truncated body.
-	// io.EOF is the only normal end; a body cut short (client gone, read deadline, malformed
-	// chunked encoding, HTTP/2 stream reset) surfaces as any other error.
-	if err != nil && !errors.Is(err, io.EOF) {
-		rejection := ErrRequestBodyIncomplete
-		readError = C.FRANKENPHP_READ_POST_INCOMPLETE
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			rejection = ErrRequestBodyTooLarge
-			readError = C.FRANKENPHP_READ_POST_TOO_LARGE
-		} else if errors.Is(err, os.ErrDeadlineExceeded) {
-			rejection = ErrRequestBodyTimeout
-		}
-
-		if fc.logger.Enabled(fc.ctx, slog.LevelDebug) {
-			fc.logger.LogAttrs(fc.ctx, slog.LevelDebug, "request body read failed", slog.Any("error", err))
-		}
-
-		if !fc.headersWritten {
-			fc.reject(rejection)
-		}
+	if !r.failed() {
+		return C.FRANKENPHP_READ_POST_OK
 	}
 
-	return
+	rejection := ErrRequestBodyIncomplete
+	var readError C.frankenphp_read_post_error = C.FRANKENPHP_READ_POST_INCOMPLETE
+	if _, ok := errors.AsType[*http.MaxBytesError](r.err); ok {
+		rejection = ErrRequestBodyTooLarge
+		readError = C.FRANKENPHP_READ_POST_TOO_LARGE
+	} else if errors.Is(r.err, os.ErrDeadlineExceeded) {
+		rejection = ErrRequestBodyTimeout
+	}
+
+	if r.fc.logger.Enabled(r.fc.ctx, slog.LevelDebug) {
+		r.fc.logger.LogAttrs(r.fc.ctx, slog.LevelDebug, "request body read failed", slog.Any("error", r.err))
+	}
+
+	if !r.fc.headersWritten {
+		r.fc.reject(rejection)
+	}
+
+	return readError
 }
 
 //export go_read_cookies
