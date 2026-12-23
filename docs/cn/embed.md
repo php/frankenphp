@@ -11,7 +11,7 @@ FrankenPHP 能够将 PHP 应用程序的源代码和资源文件嵌入到静态�
 
 了解有关此功能的更多信息，请参阅 [Kévin 在 SymfonyCon 2023 上的演讲](https://dunglas.dev/2023/12/php-and-symfony-apps-as-standalone-binaries/)。
 
-有关嵌入 Laravel 应用程序，请[阅读此特定文档条目](laravel.md#laravel-应用程序作为独立的可执行文件)。
+有关嵌入 Laravel 应用程序，请[阅读此特定文档条目](laravel.md#laravel-apps-as-standalone-binaries)。
 
 ## 准备你的应用
 
@@ -56,12 +56,12 @@ composer dump-env prod
 
 创建 Linux 二进制文件的最简单方法是使用我们提供的基于 Docker 的构建器。
 
-1. 在你的应用的存储库中创建一个名为 `static-build.Dockerfile` 的文件。
+1. 在你的应用的存储库中创建一个名为 `static-build.Dockerfile` 的文件：
 
    ```dockerfile
    # static-build.Dockerfile
    FROM --platform=linux/amd64 dunglas/frankenphp:static-builder-gnu
-   # 如果你打算在 musl-libc 系统上运行该二进制文件，请使用 static-builder-musl
+   # 如果你打算在 musl-libc 系统上运行该二进制文件，请使用 static-builder-musl 代替
 
    # 复制应用代码
    WORKDIR /go/src/app/dist/app
@@ -77,13 +77,13 @@ composer dump-env prod
    > 某些 `.dockerignore` 文件（例如默认的 [Symfony Docker `.dockerignore`](https://github.com/dunglas/symfony-docker/blob/main/.dockerignore)）
    > 会忽略 `vendor/` 文件夹和 `.env` 文件。在构建之前，请务必调整或删除 `.dockerignore` 文件。
 
-2. 构建:
+2. 构建：
 
    ```console
    docker build -t static-app -f static-build.Dockerfile .
    ```
 
-3. 提取二进制文件
+3. 提取二进制文件：
 
    ```console
    docker cp $(docker create --name static-app-tmp static-app):/go/src/app/dist/frankenphp-linux-x86_64 my-app ; docker rm static-app-tmp
@@ -93,7 +93,7 @@ composer dump-env prod
 
 ## 为其他操作系统创建二进制文件
 
-如果你不想使用 Docker，或者想要构建 macOS 二进制文件，你可以使用我们提供的 shell 脚本：
+如果你不想使用 Docker，或者想要构建 macOS 二进制文件，请使用我们提供的 shell 脚本：
 
 ```console
 git clone https://github.com/php/frankenphp
@@ -101,13 +101,13 @@ cd frankenphp
 EMBED=/path/to/your/app ./build-static.sh
 ```
 
-在 `dist/` 目录中生成的二进制文件名称为 `frankenphp-<os>-<arch>`。
+生成的二进制文件是 `dist/` 目录中名为 `frankenphp-<os>-<arch>` 的文件。
 
 ## 使用二进制文件
 
 就是这样！`my-app` 文件（或其他操作系统上的 `dist/frankenphp-<os>-<arch>`）包含你的独立应用程序！
 
-若要启动 Web 应用，请执行：
+若要启动 Web 应用，请运行：
 
 ```console
 ./my-app php-server
@@ -134,17 +134,30 @@ EMBED=/path/to/your/app ./build-static.sh
 ## PHP 扩展
 
 默认情况下，脚本将构建您项目的 `composer.json` 文件中所需的扩展（如果有的话）。
-如果 `composer.json` 文件不存在，将构建默认扩展，如 [静态构建条目](static.md) 中所述。
+如果 `composer.json` 文件不存在，将构建默认扩展，如[静态构建条目](static.md)中所述。
 
 要自定义扩展，请使用 `PHP_EXTENSIONS` 环境变量。
 
 ## 自定义构建
 
-[阅读静态构建文档](static.md) 查看如何自定义二进制文件（扩展、PHP 版本等）。
+[阅读静态构建文档](static.md)以了解如何自定义二进制文件（扩展、PHP 版本等）。
 
 ## 分发二进制文件
 
-在 Linux 上，可以通过在构建时设置环境变量 `COMPRESS=1` 来使用 [UPX](https://upx.github.io) 压缩生成的二进制文件。
+在 Linux 上，可以通过在构建时设置 `COMPRESS=1` 环境变量，使用 [UPX](https://upx.github.io) 压缩创建的二进制文件。
 
 在 macOS 上，您可以在发送文件之前压缩它以减小文件大小。
 我们推荐使用 `xz`。
+
+## 保护源代码
+
+该二进制文件将应用程序存储为普通压缩包，并在启动时将其解压到目录中：
+任何拥有该二进制文件的人都可以读取 PHP 文件。
+
+要在不包含源代码的情况下分发应用程序，请在嵌入之前使用 PHP 编码器对其进行编码。
+编码后的文件只能通过编码器的加载程序运行，该加载程序必须编译为 PHP 扩展嵌入到二进制文件中，
+或者使用[基于 glibc 的构建（支持动态扩展）](static.md#glibc-based-mostly-static-build-with-dynamic-extension-support)作为动态扩展加载。
+
+[CaraPHPace](https://caraphpace.dev) 是由 FrankenPHP 的创建者 Kévin Dunglas 开发的商业编码器，
+它将加载程序编译到完全静态的构建中。
+请参阅[其文档](https://caraphpace.dev/docs/frankenphp#static-binaries-embedding-the-application)。

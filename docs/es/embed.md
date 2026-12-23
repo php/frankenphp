@@ -27,7 +27,7 @@ Por ejemplo, probablemente querrá:
 Por ejemplo, para una aplicación Symfony, puede usar los siguientes comandos:
 
 ```console
-# Exportar el proyecto para deshacerse de .git/, etc.
+# Exportar el proyecto para deshacerse de .git/, etc
 mkdir $TMPDIR/my-prepared-app
 git archive HEAD | tar -x -C $TMPDIR/my-prepared-app
 cd $TMPDIR/my-prepared-app
@@ -140,7 +140,7 @@ Para personalizar las extensiones, use la variable de entorno `PHP_EXTENSIONS`.
 
 ## Personalizar la compilación
 
-[Lea la documentación de compilación estática](static.md) para ver cómo personalizar el binario (extensiones, versión de PHP, etc.).
+[Lea la documentación de compilación estática](static.md) para ver cómo personalizar el binario (extensiones, versión de PHP...).
 
 ## Distribuir el binario
 
@@ -148,3 +148,16 @@ En Linux, el binario creado puede comprimirse usando [UPX](https://upx.github.io
 
 En macOS, para reducir el tamaño del archivo antes de enviarlo, puede comprimirlo.
 Recomendamos `xz`.
+
+## Proteger el código fuente
+
+El binario almacena la aplicación como un archivo plano y la extrae en un directorio al iniciarse:
+cualquiera que tenga el binario puede leer los archivos PHP.
+
+Para distribuir la aplicación sin su código fuente, codifíquela con un codificador PHP antes de incrustarla.
+Los archivos codificados solo se ejecutan con el cargador del codificador, el cual debe compilarse en el binario como una extensión PHP,
+o, con una [compilación basada en glibc](static.md#glibc-based-mostly-static-build-with-dynamic-extension-support), cargarse como una extensión dinámica.
+
+[CaraPHPace](https://caraphpace.dev), un codificador comercial creado por Kévin Dunglas, el creador de FrankenPHP,
+compila su cargador en compilaciones totalmente estáticas.
+Consulte [su documentación](https://caraphpace.dev/docs/frankenphp#static-binaries-embedding-the-application).

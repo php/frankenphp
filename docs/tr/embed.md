@@ -11,7 +11,7 @@ Bu özellik sayesinde PHP uygulamaları, uygulamanın kendisini, PHP yorumlayıc
 
 Bu özellik hakkında daha fazla bilgi almak için [Kévin tarafından SymfonyCon 2023'te yapılan sunuma](https://dunglas.dev/2023/12/php-and-symfony-apps-as-standalone-binaries/) göz atabilirsiniz.
 
-Laravel uygulamalarını gömmek için [bu özel belge bölümünü okuyun](laravel.md#laravel-uygulamalarını-bağımsız-çalıştırılabilir-dosyalar-olarak-dağıtma).
+Laravel uygulamalarını gömmek için [bu özel belge bölümünü okuyun](laravel.md#laravel-apps-as-standalone-binaries).
 
 ## Uygulamanızı hazırlama
 
@@ -148,3 +148,15 @@ Linux'ta, oluşturulan ikili dosya derleme sırasında `COMPRESS=1` ortam deği�
 
 macOS'te, göndermeden önce dosyanın boyutunu küçültmek için sıkıştırabilirsiniz.
 Biz `xz` öneririz.
+
+## Kaynak kodunu koruma
+
+Binary, uygulamayı düz bir arşiv olarak depolar ve başlangıçta bir dizine çıkarır:
+binary dosyasına sahip olan herkes PHP dosyalarını okuyabilir.
+
+Uygulamayı kaynak kodu olmadan dağıtmak için, gömmeden önce bir PHP kodlayıcı ile kodlayın.
+Kodlanmış dosyalar yalnızca, bir PHP eklentisi olarak binary dosyaya derlenmesi gereken veya bir [glibc tabanlı derleme](static.md#glibc-based-mostly-static-build-with-dynamic-extension-support) ile dinamik bir eklenti olarak yüklenen kodlayıcının yükleyicisi ile çalışır.
+
+FrankenPHP'nin yaratıcısı Kévin Dunglas tarafından yapılan ticari bir kodlayıcı olan [CaraPHPace](https://caraphpace.dev),
+yükleyicisini tamamen statik derlemelere dahil eder.
+[Belgelerine](https://caraphpace.dev/docs/frankenphp#static-binaries-embedding-the-application) göz atın.

@@ -148,5 +148,18 @@ Pour personnaliser les extensions, utilisez la variable d'environnement `PHP_EXT
 
 Sous Linux, le binaire peut être compressé à l'aide de [UPX](https://upx.github.io) en définissant la variable d'environnement `COMPRESS=1` au moment de la compilation.
 
-Sous Mac, pour réduire la taille du fichier avant de l'envoyer, vous pouvez le compresser.
+Sous macOS, pour réduire la taille du fichier avant de l'envoyer, vous pouvez le compresser.
 Nous recommandons `xz`.
+
+## Protéger le code source
+
+Le binaire stocke l'application sous forme d'archive simple et l'extrait dans un répertoire au démarrage :
+toute personne possédant le binaire peut lire les fichiers PHP.
+
+Pour distribuer l'application sans son code source, encodez-la avec un encodeur PHP avant de l'embarquer.
+Les fichiers encodés ne s'exécutent qu'avec le chargeur de l'encodeur, qui doit être compilé dans le binaire en tant qu'extension PHP,
+ou, avec [une compilation basée sur glibc](static.md#glibc-based-mostly-static-build-with-dynamic-extension-support), chargé en tant qu'extension dynamique.
+
+[CaraPHPace](https://caraphpace.dev), un encodeur commercial créé par Kévin Dunglas, le créateur de FrankenPHP,
+compile son chargeur dans des builds entièrement statiques.
+Consultez [sa documentation](https://caraphpace.dev/docs/frankenphp#static-binaries-embedding-the-application).

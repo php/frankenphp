@@ -54,7 +54,7 @@ nella cartella principale dell'app per l'embed (`$TMPDIR/my-prepared-app` nell'e
 
 ## Creazione di un binario Linux
 
-Il modo più semplice per creare un binario Linux è utilizzare il builder fornito, basato su Docker.
+ Il modo più semplice per creare un binario Linux è utilizzare il builder fornito, basato su Docker.
 
 1. Creare un file denominato `static-build.Dockerfile` nel repository dell'app:
 
@@ -148,3 +148,16 @@ Su Linux, il file binario creato può essere compresso con [UPX](https://upx.git
 
 Su macOS, per ridurre la dimensione del file prima di inviarlo, lo si può comprimere.
 Consigliamo di usare `xz`.
+
+## Protezione del codice sorgente
+
+Il binario memorizza l'applicazione come un archivio semplice e la estrae in una directory all'avvio:
+chiunque disponga del binario può leggere i file PHP.
+
+Per distribuire l'applicazione senza il suo codice sorgente, codificala con un encoder PHP prima di incorporarla.
+I file codificati vengono eseguiti solo con il loader dell'encoder, che deve essere compilato nel binario come estensione PHP
+o, con una [build basata su glibc](static.md#glibc-based-mostly-static-build-with-dynamic-extension-support), caricata come estensione dinamica.
+
+[CaraPHPace](https://caraphpace.dev), un encoder commerciale realizzato da Kévin Dunglas, il creatore di FrankenPHP,
+compila il suo loader in build completamente statiche.
+Vedi [la sua documentazione](https://caraphpace.dev/docs/frankenphp#static-binaries-embedding-the-application).
