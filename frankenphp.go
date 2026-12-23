@@ -352,13 +352,15 @@ func Validate(options ...Option) error {
 
 	takenNames := make(map[string]bool, len(opt.workers))
 	takenPaths := make(map[*Server]map[string]bool, 1)
+	takenVars := scopeSet{}
 	for _, w := range opt.workers {
 		w, err := resolveWorkerFile(w)
 		if err != nil {
 			return err
 		}
 
-		if err := checkWorkerDeclaration(w, takenNames[w.name], takenPaths[w.server][w.fileName]); err != nil {
+		varsOwner := func(ns string) string { return takenVars[w.server][ns] }
+		if err := checkWorkerDeclaration(w, takenNames[w.name], takenPaths[w.server][w.fileName], varsOwner); err != nil {
 			return err
 		}
 
@@ -368,6 +370,9 @@ func Validate(options ...Option) error {
 				takenPaths[w.server] = make(map[string]bool)
 			}
 			takenPaths[w.server][w.fileName] = true
+		}
+		for _, ns := range w.vars {
+			takenVars.add(w.server, ns, w.name)
 		}
 	}
 
@@ -1023,6 +1028,9 @@ func resetGlobals() {
 	globalLogger = slog.Default()
 	workers = nil
 	workersByName = nil
+	// the preload script of the next run may look namespaces up before its
+	// workers are there: the ones of this run are gone
+	varsOwners = namespaceOwners{}
 	servers = nil
 	watcherIsEnabled = false
 	hotReloadEnabled = false

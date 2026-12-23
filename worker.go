@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,6 +42,19 @@ type worker struct {
 	server             *Server
 	stopped            atomic.Bool
 	isBackgroundWorker bool
+	// readyOnce is closed the first time a thread of a background worker
+	// reaches its ready point; FrankenPHP\get_vars() readers wait on it
+	readyOnce  chan struct{}
+	readyClose sync.Once
+	// the vars namespaces the worker publishes, in declaration order, and
+	// the snapshot of each, see BackgroundWorker::setVars()
+	varsNamespaces []string
+	vars           map[string]*varsSlot
+}
+
+// markReady records that the background worker reached its ready point once
+func (worker *worker) markReady() {
+	worker.readyClose.Do(func() { close(worker.readyOnce) })
 }
 
 var (
@@ -53,7 +68,8 @@ var (
 	// see reportStartupFailure()
 	startupFailMu sync.Mutex
 	// closed by the first boot failure of the startup, so the boots still in
-	// progress end too, see waitForBoot()
+	// progress end too, see waitForBoot(), and the threads waiting on
+	// the ready point of another worker give up, see waitVarsReady()
 	startupFailed     chan struct{}
 	startupFailedOnce *sync.Once
 )
@@ -66,6 +82,7 @@ var (
 const defaultWorkerBootTimeout = 30 * time.Second
 
 func initWorkers(opts []workerOpt, fallback *Server) error {
+	varsOwners = newNamespaceOwners(fallback)
 	if len(opts) == 0 {
 		return nil
 	}
@@ -87,6 +104,7 @@ func initWorkers(opts []workerOpt, fallback *Server) error {
 		totalThreadsToStart += w.num
 		workers = append(workers, w)
 		workersByName[w.name] = w
+		varsOwners.add(w, w.varsNamespaces)
 		if w.isBackgroundWorker {
 			// background workers never serve requests, so they are not matched at all
 			continue
@@ -252,9 +270,96 @@ func resolveWorkerFile(o workerOpt) (workerOpt, error) {
 	return o, nil
 }
 
+// scopeSet records the namespaces declared per scope, with the name of the
+// worker that took each, a nil server standing for the global workers
+type scopeSet map[*Server]map[string]string
+
+func (s scopeSet) add(server *Server, ns, owner string) {
+	if s[server] == nil {
+		s[server] = make(map[string]string)
+	}
+	s[server][ns] = owner
+}
+
+// namespaceOwners maps the namespaces declared in a scope to the worker that
+// owns them, the global workers belonging to the fallback server
+type namespaceOwners struct {
+	fallback *Server
+	byServer map[*Server]map[string]*worker
+}
+
+func newNamespaceOwners(fallback *Server) namespaceOwners {
+	return namespaceOwners{fallback: fallback, byServer: make(map[*Server]map[string]*worker)}
+}
+
+func (o namespaceOwners) add(w *worker, namespaces []string) {
+	for _, ns := range namespaces {
+		if o.byServer[w.server] == nil {
+			o.byServer[w.server] = make(map[string]*worker)
+		}
+		o.byServer[w.server][ns] = w
+	}
+}
+
+// resolve finds the owner of a namespace within a server first, then among
+// the global workers
+func (o namespaceOwners) resolve(server *Server, ns string) *worker {
+	if w := o.byServer[server][ns]; w != nil {
+		return w
+	}
+
+	return o.byServer[o.fallback][ns]
+}
+
+// ownerIn names the owner of a namespace within a server only, see
+// checkWorkerDeclaration()
+func (o namespaceOwners) ownerIn(server *Server) func(ns string) string {
+	return func(ns string) string {
+		if w := o.byServer[server][ns]; w != nil {
+			return w.name
+		}
+
+		return ""
+	}
+}
+
+// quoteNamespace quotes a namespace nobody declares for an error message, cut
+// short: the name may come from a request, and the message is copied twice on
+// its way into the memory of that request
+func quoteNamespace(ns string) string {
+	const shown = 64
+	if len(ns) > shown {
+		return strconv.Quote(ns[:shown]) + "..."
+	}
+
+	return strconv.Quote(ns)
+}
+
+// namespaceScope is the server a thread resolves its namespaces in first: the
+// one of the request it serves. In a worker script, what runs between two
+// requests still belongs to the one before, like its superglobals: the work
+// a script does once the response is sent. What runs before the first
+// request belongs to the worker. The preload script of opcache runs on a thread
+// without a handler yet, and in no server.
+func namespaceScope(thread *phpThread) *Server {
+	if thread.handler == nil {
+		return nil
+	}
+	if handler, ok := thread.handler.(*workerThread); ok {
+		return handler.scope
+	}
+	if fc := thread.handler.frankenPHPContext(); fc != nil {
+		return fc.server
+	}
+
+	return nil
+}
+
 // checkWorkerDeclaration holds the rules a set of workers must follow, so
-// Validate() and newWorker() answer the same way.
-func checkWorkerDeclaration(o workerOpt, nameTaken, pathTaken bool) error {
+// Validate() and newWorker() answer the same way. varsOwner gives the name of
+// the worker that already publishes a vars namespace in the scope of this one,
+// its server or the global workers, empty when none does.
+func checkWorkerDeclaration(o workerOpt, nameTaken, pathTaken bool, varsOwner func(ns string) string) error {
 	if o.isBackgroundWorker {
 		// never matched against requests, so several may share a script
 		if o.matchRequest != nil {
@@ -290,6 +395,29 @@ func checkWorkerDeclaration(o workerOpt, nameTaken, pathTaken bool) error {
 		return fmt.Errorf("two workers cannot have the same name: %q", o.name)
 	}
 
+	scope := "two global workers"
+	if o.server != nil {
+		scope = "two workers in a server"
+	}
+
+	if len(o.vars) > 0 {
+		if !o.isBackgroundWorker {
+			return fmt.Errorf("worker %q declares vars, only background workers publish them", o.name)
+		}
+		// one thread, so a snapshot has a single writer
+		if o.num > 1 {
+			return fmt.Errorf("background worker %q publishes vars, so it runs a single thread, got num %d", o.name, o.num)
+		}
+	}
+	for i, ns := range o.vars {
+		if slices.Contains(o.vars[:i], ns) {
+			return fmt.Errorf("worker %q declares the vars namespace %q twice", o.name, ns)
+		}
+		if owner := varsOwner(ns); owner != "" {
+			return fmt.Errorf("%s cannot publish the same vars namespace: %q, declared by %q and %q", scope, ns, owner, o.name)
+		}
+	}
+
 	return nil
 }
 
@@ -300,7 +428,7 @@ func newWorker(o workerOpt, fallback *Server) (*worker, error) {
 	}
 
 	server := cmp.Or(o.server, fallback)
-	if err := checkWorkerDeclaration(o, workersByName[o.name] != nil, server.workersByPath[o.fileName] != nil); err != nil {
+	if err := checkWorkerDeclaration(o, workersByName[o.name] != nil, server.workersByPath[o.fileName] != nil, varsOwners.ownerIn(server)); err != nil {
 		return nil, err
 	}
 
@@ -354,6 +482,12 @@ func newWorker(o workerOpt, fallback *Server) (*worker, error) {
 		onThreadShutdown:       o.onThreadShutdown,
 		server:                 server,
 		isBackgroundWorker:     o.isBackgroundWorker,
+		readyOnce:              make(chan struct{}),
+		varsNamespaces:         o.vars,
+		vars:                   make(map[string]*varsSlot, len(o.vars)),
+	}
+	for _, ns := range o.vars {
+		w.vars[ns] = &varsSlot{}
 	}
 
 	w.threads.reset(o.num)
