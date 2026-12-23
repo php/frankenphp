@@ -107,8 +107,8 @@ func TestStaleDispatchSnapshotDoesNotReachReassignedThread(t *testing.T) {
 		WithWorkers("worker-2", worker2Path, 1, WithWorkerMaxFailures(0)),
 	))
 
-	worker1 := globalWorkersByPath[worker1Path]
-	worker2 := globalWorkersByPath[worker2Path]
+	worker1 := workersByName["worker-1"]
+	worker2 := workersByName["worker-2"]
 
 	// Keep a single active thread so each target pool must serve requests on the reassigned thread.
 	convertToInactiveThread(regularThreads.snapshot()[0])
@@ -123,7 +123,7 @@ func TestStaleDispatchSnapshotDoesNotReachReassignedThread(t *testing.T) {
 	assertStaleChannelCannotDispatch := func(stale chan<- *frankenPHPContext, script string) {
 		t.Helper()
 		r := httptest.NewRequest("GET", "http://localhost/"+script, nil)
-		fc, err := newContextFromRequest(r, httptest.NewRecorder(), fallbackServer, WithRequestDocumentRoot(testDataPath, false))
+		fc, err := newContextFromRequest(r, httptest.NewRecorder(), fallbackServer.Load(), WithRequestDocumentRoot(testDataPath, false))
 		require.NoError(t, err)
 
 		select {
