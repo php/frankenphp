@@ -865,3 +865,46 @@ const (
 	assert.Equal(t, "1", constants[3].Value)
 	assert.True(t, constants[3].IsIota)
 }
+
+func TestConstantParserIotaCountsEverySpecInBlock(t *testing.T) {
+	input := `package main
+
+// export_php:const
+const (
+	TEN = 10
+	ONE = iota
+)
+
+const (
+	ZERO = iota
+	// export_php:const
+	EXPORTED_ONE
+	SKIPPED
+	// export_php:const
+	EXPORTED_THREE = iota
+)`
+
+	tmpFile := filepath.Join(t.TempDir(), "iota.go")
+	require.NoError(t, os.WriteFile(tmpFile, []byte(input), 0644))
+
+	parser := &ConstantParser{}
+	constants, err := parser.parse(tmpFile)
+	require.NoError(t, err)
+	require.Len(t, constants, 4)
+
+	assert.Equal(t, "TEN", constants[0].Name)
+	assert.Equal(t, "10", constants[0].Value)
+
+	assert.Equal(t, "ONE", constants[1].Name)
+	assert.Equal(t, "1", constants[1].Value)
+	assert.True(t, constants[1].IsIota)
+
+	assert.Equal(t, "EXPORTED_ONE", constants[2].Name)
+	assert.Equal(t, "1", constants[2].Value)
+	assert.True(t, constants[2].IsIota)
+	assert.Equal(t, phpInt, constants[2].PhpType)
+
+	assert.Equal(t, "EXPORTED_THREE", constants[3].Name)
+	assert.Equal(t, "3", constants[3].Value)
+	assert.True(t, constants[3].IsIota)
+}
