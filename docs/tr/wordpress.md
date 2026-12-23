@@ -1,3 +1,8 @@
+---
+title: WordPress'i FrankenPHP ile çalıştırma (HTTPS, HTTP/3, sıcak yeniden yükleme)
+description: Minimal kurulum, üretim Caddyfile'ı ve Mercure ile sıcak yeniden yüklemenin etkinleştirilmesi dahil, WordPress'in FrankenPHP ile nasıl çalıştırılacağı.
+---
+
 # WordPress
 
 [WordPress](https://wordpress.org/)'i FrankenPHP ile çalıştırarak otomatik HTTPS, HTTP/3 ve Zstandard sıkıştırmalı modern, yüksek performanslı bir yığının tadını çıkarın.

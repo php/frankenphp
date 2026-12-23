@@ -21,7 +21,7 @@ Ve tadını çıkarın!
 
 Alternatif olarak, Yii projelerinizi FrankenPHP ile yerel makinenizden çalıştırabilirsiniz:
 
-1. [Sisteminize karşılık gelen ikili dosyayı indirin](../#standalone-binary)
+1. [Sisteminize karşılık gelen ikili dosyayı indirin](../#bağımsız-binary)
 2. Aşağıdaki yapılandırmayı Yii projenizin kök dizinindeki `Caddyfile` adlı bir dosyaya ekleyin:
 
    ```caddyfile

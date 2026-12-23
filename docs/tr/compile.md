@@ -12,7 +12,7 @@ Alternatif olarak, [tamamen ve çoğunlukla statik derlemeler](static.md) de olu
 
 > [!NOTE]
 >
-> FrankenPHP'yi Windows üzerinde derlemek için, [katkıda bulunma belgelerinin Windows Geliştirme bölümünü](https://frankenphp.dev/docs/contributing/#windows-development) takip edin.
+> FrankenPHP'yi Windows üzerinde derlemek için, [katkıda bulunma belgelerinin Windows Geliştirme bölümünü](https://frankenphp.dev/docs/contributing/#windowsta-geliştirme) takip edin.
 
 ## PHP'yi yükleyin
 
@@ -122,7 +122,7 @@ xcaddy build \
 ```
 
 Brotli olmadan derlemek için, `XCADDY_GO_BUILD_FLAGS` içine `nobrotli` ekleyin ve yukarıdaki komuttan `--with github.com/dunglas/caddy-cbrotli` ifadesini kaldırın.
-Derleme etiketi FrankenPHP'nin Brotli desteğini devre dışı bırakır, ancak açıkça dahil edilen Caddy modüllerini kaldırmez.
+Derleme etiketi FrankenPHP'nin Brotli desteğini devre dışı bırakır, ancak açıkça dahil edilen Caddy modüllerini kaldırmaz.
 `caddy-cbrotli` modülünü tutmak, `nobrotli` ile bile Brotli kütüphanesini gerektirir.
 
 > [!TIP]

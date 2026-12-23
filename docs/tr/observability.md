@@ -1,3 +1,8 @@
+---
+title: Metrikler, günlükler ve Ember TUI ile FrankenPHP gözlemlenebilirliği
+description: FrankenPHP'yi geliştirme ve üretimde Prometheus metrikleri, yapılandırılmış günlükler, Ember TUI panosu ve özel Grafana toplama kurulumlarıyla izleyin.
+---
+
 # Gözlemlenebilirlik
 
 FrankenPHP yerleşik gözlemlenebilirlik özellikleri sunar: [Prometheus uyumlu metrikler](metrics.md) ve [yapılandırılmış günlük kaydı](logging.md).

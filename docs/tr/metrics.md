@@ -1,3 +1,8 @@
+---
+title: İş parçacıkları ve worker'lar için FrankenPHP Prometheus metrikleri
+description: FrankenPHP'nin Caddy aracılığıyla yayınladığı; PHP iş parçacıklarını, worker'ları, istek sürelerini, kuyruk derinliğini, çökmeleri ve yeniden başlatmaları kapsayan Prometheus uyumlu metriklerin listesi.
+---
+
 # Metrikler
 
 > [!TIP]
@@ -18,8 +23,11 @@
 - `frankenphp_worker_crashes{worker="[worker_name]"}`: Bir worker'ın beklenmedik şekilde sonlandığı sayı.
 - `frankenphp_worker_restarts{worker="[worker_name]"}`: Bir worker'ın bilinçli olarak yeniden başlatıldığı sayı.
 - `frankenphp_worker_queue_depth{worker="[worker_name]"}`: Kuyruğa alınmış istek sayısı.
+- `frankenphp_opcache_restarts{reason="[reason]"}`: (deneysel) opcache'in paylaşılan belleği için zamanlanan yeniden başlatma sayısı, nedene göre (`oom`, `hash`, `manual`). PHP 8.4 ve üzeri.
 
 Worker metriklerinde `[worker_name]` yer tutucusu Caddyfile'daki worker adıyla değiştirilir; aksi halde worker dosyasının mutlak yolu kullanılır.
+
+opcache, önbelleği dolduğunda ve önbelleğin `opcache.max_wasted_percentage` değerinden fazlası geçersiz kılmalar nedeniyle boşa harcandığında bir yeniden başlatma zamanlar. Yeniden başlatma, bir sonraki isteğin başlangıcında gerçekleşir; o zamana kadar önbellekleme kapalıdır ve çalışan PHP iş parçacıkları hâlâ eski belleğe başvurabilir, bu da sürecin çökmesine neden olabilir. Sayaç sıfırda kalmalıdır: `opcache.memory_consumption`, `opcache.max_accelerated_files` veya `opcache.max_wasted_percentage` değerini artırın. `manual` hiçbir zaman görünmemelidir, çünkü FrankenPHP `opcache_reset()` işlevini geçersiz kılar. Her yeniden başlatma ayrıca günlüğe kaydedilir. opcache, ZTS altında yeniden başlatmaları güvenli biçimde ele aldığında bu metrik kaldırılacaktır.
 
 ## İş parçacığı durumu uç noktası
 

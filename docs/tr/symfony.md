@@ -1,3 +1,8 @@
+---
+title: Symfony'yi FrankenPHP ile çalıştırma (Docker, worker modu, sıcak yeniden yükleme)
+description: Bir Symfony uygulamasının Symfony Docker, yerel kurulum, worker modu, sıcak yeniden yükleme, AssetMapper ve X-Sendfile kullanılarak FrankenPHP ile nasıl çalıştırılacağı.
+---
+
 # Symfony
 
 ## Symfony'yi Symfony Docker ile çalıştırma
@@ -8,7 +13,7 @@
 
 Alternatif olarak Symfony projelerinizi FrankenPHP ile yerel makinenizden çalıştırabilirsiniz:
 
-1. [FrankenPHP'yi kurun](../#getting-started)
+1. [FrankenPHP'yi kurun](../#başlarken)
 2. Aşağıdaki yapılandırmayı Symfony projenizin kök dizinindeki `Caddyfile` adlı bir dosyaya ekleyin:
 
    ```caddyfile
@@ -18,6 +23,8 @@ Alternatif olarak Symfony projelerinizi FrankenPHP ile yerel makinenizden çalı
 
    root public/
    php_server {
+   	# Dizin indeksi aramalarını atlayın, Symfony her şeyi index.php üzerinden yönlendirir
+   	try_files {path} index.php
    	# İsteğe bağlı: daha iyi performans için worker modunu etkinleştirin
    	worker ./public/index.php
    }
@@ -128,7 +135,7 @@ Symfony'nin [AssetMapper bileşeni](https://symfony.com/doc/current/frontend/ass
 FrankenPHP, PHP kodunu çalıştırdıktan sonra [büyük statik dosyaları verimli sunmayı](x-sendfile.md) destekler (erişim denetimi, istatistikler vb. için).
 
 Symfony HttpFoundation [bu özelliği yerel olarak destekler](https://symfony.com/doc/current/components/http_foundation.html#serving-files).
-[`Caddyfile`'ınızı yapılandırdıktan](x-sendfile.md#configuring-x-accel-redirect-in-the-frankenphp-caddyfile) sonra `X-Accel-Redirect` başlığı için doğru değeri otomatik belirler ve yanıta ekler:
+[`Caddyfile`'ınızı yapılandırdıktan](x-sendfile.md#frankenphp-caddyfileında-x-accel-redirect-yapılandırma) sonra `X-Accel-Redirect` başlığı için doğru değeri otomatik belirler ve yanıta ekler:
 
 ```php
 use Symfony\Component\HttpFoundation\BinaryFileResponse;

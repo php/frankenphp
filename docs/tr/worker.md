@@ -1,5 +1,5 @@
 ---
-title: FrankenPHP worker modu: PHP uygulamanızı bellekte tutun
+title: "FrankenPHP worker modu: PHP uygulamanızı bellekte tutun"
 description: FrankenPHP'yi worker modunda çalıştırarak PHP uygulamanızı istekler arasında önyüklü tutun, önyükleme maliyetini azaltın ve yanıtları milisaniyeler içinde sunun.
 ---
 
@@ -33,7 +33,7 @@ frankenphp php-server --worker /path/to/your/worker/script.php
 PHP uygulamanız [ikili dosyaya gömülü](embed.md) ise, uygulamanın kök dizinine özel bir `Caddyfile` ekleyebilirsiniz.
 Otomatik olarak kullanılacaktır.
 
-Dosya değişikliklerinde worker'ı yeniden başlatmak ([dosya değişikliklerini izleme](config.md#watching-for-file-changes)) `--watch` seçeneğiyle de mümkündür.
+Dosya değişikliklerinde worker'ı yeniden başlatmak ([dosya değişikliklerini izleme](config.md#dosya-değişikliklerini-izleme)) `--watch` seçeneğiyle de mümkündür.
 Aşağıdaki komut, `/path/to/your/app/` dizininde veya alt dizinlerde `.php` ile biten herhangi bir dosya değiştirilirse yeniden başlatmayı tetikleyecektir:
 
 ```bash
@@ -44,7 +44,7 @@ Bu özellik genellikle [hot reloading](hot-reload.md) ile birlikte kullanılır.
 
 ## Symfony için Worker Modu
 
-Bkz. [FrankenPHP Symfony worker modu dokümantasyonu](symfony.md#symfony-worker-mode-with-frankenphp).
+Bkz. [FrankenPHP Symfony worker modu dokümantasyonu](symfony.md#frankenphp-ile-symfony-worker-modu).
 
 ## Laravel Octane için Worker Modu
 
@@ -132,7 +132,7 @@ require __DIR__.'/vendor/autoload.php';
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7Server\ServerRequestCreator;
 
-$myApp = new \App\Kernel(); // implements Psr\Http\Server\RequestHandlerInterface
+$myApp = new \App\Kernel(); // Psr\Http\Server\RequestHandlerInterface arayüzünü uygular
 $myApp->boot();
 
 $psr17Factory = new Psr17Factory();
@@ -172,9 +172,9 @@ Bu tür kodları worker modunda kullanmak için geçici bir çözüm, belirli sa
 
 ### Worker'ları manuel olarak yeniden başlatma
 
-Worker'ları [dosya değişikliklerinde](config.md#watching-for-file-changes) yeniden başlatmak mümkünken, tüm worker'ları
+Worker'ları [dosya değişikliklerinde](config.md#dosya-değişikliklerini-izleme) yeniden başlatmak mümkünken, tüm worker'ları
 [Caddy yönetici API'si](https://caddyserver.com/docs/api) aracılığıyla sorunsuz bir şekilde yeniden başlatmak da mümkündür. Yönetici
-[Caddyfile](config.md#caddyfile-config)'inizde etkinleştirilmişse, yeniden başlatma uç noktasına aşağıdaki gibi basit bir POST isteği gönderebilirsiniz:
+[Caddyfile](config.md#caddyfile-yapılandırması)'inizde etkinleştirilmişse, yeniden başlatma uç noktasına aşağıdaki gibi basit bir POST isteği gönderebilirsiniz:
 
 ```bash
 curl -X POST http://localhost:2019/frankenphp/workers/restart
@@ -188,7 +188,7 @@ worker betiğini cezalandırmayacak ve tekrar yeniden başlatacaktır.
 Ancak, worker betiği kısa bir süre içinde sıfır olmayan bir çıkış koduyla başarısız olmaya devam ederse
 (örneğin, bir betikte yazım hatası olması durumunda), FrankenPHP `too many consecutive failures` hatasıyla çökecektir.
 
-Ardışık hata sayısı, [Caddyfile](config.md#caddyfile-config)'inizde `max_consecutive_failures` seçeneği ile yapılandırılabilir:
+Ardışık hata sayısı, [Caddyfile](config.md#caddyfile-yapılandırması)'inizde `max_consecutive_failures` seçeneği ile yapılandırılabilir:
 
 ```caddyfile
 frankenphp {
@@ -203,7 +203,7 @@ frankenphp {
 
 Worker iş parçacıkları, hiçbir worker'ın hizmet vermediği istekler için kalan iş parçacıklarını sayan `num_threads` değerinin üzerine eklenir ve `max_threads` ise worker'lar dahil tüm süreci sınırlandırır.
 
-Ayarlandığında, `num_threads`, worker'lar kendi iş parçacıklarını aldıktan sonra mevcut CPU sayısının 2 katından arta kalan değere, en az bir tane olmak üzere varsayılan olarak atanır: varsayılan `num` değerine sahip bir worker, diğer istekler için bir iş parçacığı bırakır.
+Ayarlanmadığında, `num_threads`, worker'lar kendi iş parçacıklarını aldıktan sonra mevcut CPU sayısının 2 katından arta kalan değere, en az bir tane olmak üzere varsayılan olarak atanır: varsayılan `num` değerine sahip bir worker, diğer istekler için bir iş parçacığı bırakır.
 
 ## Süper küresel değişkenlerin davranışı
 
@@ -242,10 +242,10 @@ Bunun dışındaki her şey, uzun süren bir CLI betiğinde olduğu gibi, aynı 
 - **Sınıf statik özellikleri**: Sınıflardaki statik özellikler istekler arasında kalıcı olur.
 - **Küresel değişkenler**: Worker betiğinin küresel kapsamındaki değişkenler istekler arasında kalıcı olur.
 - **Bellek içi önbellekler**: İstek işleyicisi dışında bellekte depolanan herhangi bir veri (diziler, nesneler) kalıcı olur.
-- **Çalışma zamanı motoru ayarları**: `ini_set()`, `stream_context_set_default()`, `date_default_timezone_set()`, `chdir()`, `stream_wrapper_register()`, `set_error_handler()` veya `set_exception_handler()` ile yapılan değişiklikler sonraki istekler için geçerliliğini korur. Varsayılan akış bağlamında kimlik bilgileri gibi isteğe veya kullanıcıya özgü değerleri asla orada saklamayın: bunun yerine her çağrıya açık bir bağlam geçirin.
+- **Çalışma zamanı motoru ayarları**: `ini_set()`, `stream_context_set_default()`, `date_default_timezone_set()`, `chdir()`, `stream_wrapper_register()`, `set_error_handler()` veya `set_exception_handler()` ile yapılan değişiklikler sonraki istekler için geçerliliğini korur. Varsayılan akış bağlamındaki kimlik bilgileri gibi isteğe veya kullanıcıya özgü değerleri asla orada saklamayın: bunun yerine her çağrıya açık bir bağlam geçirin.
 - **Motor ve eklenti durumu**: `error_get_last()`, `libxml_get_errors()` ve `libxml_get_last_error()` önceki bir isteğin geride bıraktığı hataları döndürür. `http_get_last_response_headers()`, önceki bir istek tarafından bile olsa, iş parçacığında yapılan son HTTP çağrısının yanıt başlıklarını döndürür. `strtok()`, önceki bir isteğin kendisine verdiği dizeye kaldığı yerden devam eder. `mt_rand()`, `rand()`, `shuffle()`, `str_shuffle()` ve `array_rand()` ilk kullanımda veya `mt_srand()` ya da `srand()` tarafından tohumlanan ve istekler arasında yeniden tohumlanmayan tek bir üreteci paylaşır: sonraki istekler onun dizisini devam ettirir. `lcg_value()` da PHP kodunun yeniden tohumlayamayacağı, iş parçacığı başına bir kez tohumlanan bir üreteç kullanır. Hatalar, başlıklar ve dizeler başka bir istemcinin verilerini içerebilir ve bir istemcinin gördüğü rastgele değerler, aynı iş parçacığındaki diğer istemciler için daha sonra üretilecek olanları tahmin etmesine izin verebilir: bunları aşağıda gösterildiği gibi sıfırlayın.
-- **Referans döngülerindeki nesneler**: Çöp toplayıcı bunları PHP tetiklendiğinde yok eder; bu durum muhtemelen sonraki bir istek işlenirken gerçekleşir, bu nedenle yıkıcıları (destructor) o istek sırasında çalışır ve çıktıları o istemciye gider. Yukarıdaki örnekte olduğu gibi, `frankenphp_handle_request()` döndükten sonra `gc_collect_cycles()` çağırın.
-- **Kapatma fonksiyonları**: `register_shutdown_function()` ile kaydedilen geri çağırımlar, bunları kaydeden isteğin sonunda değil, worker betiği durduğunda çalışır ve o ana kadar bellekte kalır. Bir istek betiği durdurursa (`exit()`, kritik bir hata, bir zaman aşımı), bu istek içinde çalışırlar ve çıktıları ile başlıkları o istemciye gider. Bunları işleyicinin dışında bir kez kaydedin ve isteğe bağlı işlemleri işleyicinin sonunda veya `frankenphp_handle_request()` döndükten sonra çalıştırın.
+- **Referans döngülerindeki nesneler**: Çöp toplayıcı bunları PHP onu tetiklediğinde yok eder; bu durum muhtemelen sonraki bir istek işlenirken gerçekleşir, bu nedenle yıkıcıları (destructor) o istek sırasında çalışır ve çıktıları o istemciye gider. Yukarıdaki örnekte olduğu gibi, `frankenphp_handle_request()` döndükten sonra `gc_collect_cycles()` çağırın.
+- **Kapatma fonksiyonları**: `register_shutdown_function()` ile kaydedilen geri çağırımlar, bunları kaydeden isteğin sonunda değil, worker betiği durduğunda çalışır ve o ana kadar bellekte kalır. Bir istek betiği durdurursa (`exit()`, kritik bir hata, bir zaman aşımı), bu istek içinde çalışırlar ve çıktıları ile başlıkları o istemciye gider. Bunları işleyicinin dışında bir kez kaydedin ve istek başına yapılacak işlemleri işleyicinin sonunda veya `frankenphp_handle_request()` döndükten sonra çalıştırın.
 - **Süreç genelindeki ayarlar**: `umask()` ve `setlocale()` yalnızca mevcut iş parçacığını değil, tüm FrankenPHP sürecini değiştirir. Worker modu bunları istekler arasında geri yüklemez ve her modda aynı anda çalışan istekleri de etkiler. Bunları başlangıçta bir kez ayarlayın veya umask'ı değiştirmek yerine oluşturulan dosyalarda `chmod()` çağırın.
 
 Bu durum tasarım gereğidir ve worker modunu hızlı yapan şeydir. Ancak istenmeyen yan etkilerden kaçınmak için dikkat gerektirir:
@@ -266,7 +266,7 @@ while (\frankenphp_handle_request($handler)) {
 }
 ```
 
-Worker betikleri yazarken, istekler arasında isteğe özgü tüm durumları sıfıraladığınızdan emin olun.
+Worker betikleri yazarken, istekler arasında isteğe özgü tüm durumları sıfırladığınızdan emin olun.
 PHP, yukarıda listelenen motor ve eklenti durumunu sıfırlamak için fonksiyonlar sağlar:
 
 ```php

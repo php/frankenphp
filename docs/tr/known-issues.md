@@ -12,7 +12,6 @@ Aşağıdaki eklentilerin FrankenPHP ile uyumlu olmadığı bilinmektedir:
 | Adı | Nedeni | Alternatifler |
 |---|---|---|
 | [imap](https://www.php.net/manual/imap.installation.php) | İş parçacığı güvenli değil | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
-| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/introduction-new-relic-php/) | İş parçacığı güvenli değil | - |
 | [pcov](https://github.com/krakjoe/pcov) | İş parçacığı güvenli değil ([klasik modda SIGSEGV](https://github.com/krakjoe/pcov/issues/132)) | Kapsamı CLI SAPI ile toplayın (PHPUnit/Pest'i FrankenPHP dışında çalıştırın) |
 
 ## Sorunlu PHP eklentileri
@@ -21,21 +20,21 @@ Aşağıdaki eklentiler FrankenPHP ile kullanıldığında bilinen hatalara ve b
 
 | Adı | Sorun |
 |---|---|
-| [datadog](https://github.com/DataDog) | FrankenPHP'yi profilleyerken kararsızlık yaşıyor. Bu hata [DataDog tarafından takip ediliyor](https://github.com/DataDog/dd-trace-php/issues/3729). |
-| [blackfire](https://blackfire.io/) | [FrankenPHP desteği beta aşamasındadır ve henüz özellikler tamamlanmamıştır](https://docs.blackfire.io/php/integrations/frankenphp). |
+| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support) | Worker dosya izleme (`watch`) ve sıcak yeniden yükleme (`hot_reload`) desteklenmez. |
 | [imagick](https://github.com/Imagick/imagick) | ImageMagick'in OpenMP iş parçacıkları FrankenPHP'nin iş parçacıklarıyla çakışarak kararsızlığa ve çökmelere neden olur. Bu durum, ImageMagick iş parçacıklarını `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` aracılığıyla devre dışı bırakarak veya ImageMagick'i `--disable-openmp` ile derleyerek hafifletilebilir. OpenMP, statik ikili dosyalarda ve resmi `apt`/`apk`/`rpm` paketlerinde zaten devre dışıdır, bu nedenle yalnızca Docker imajları ve Homebrew kurulumları etkilenir. |
+| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | FrankenPHP beta sürümünü gerektirir. [FrankenPHP beta sürümü](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1), klasik ve worker modlarında ZTS'yi destekler. [Beta erişimi isteyin](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302). |
 
 ## PHP'nin sabit bellek sınırını aşmak tüm sunucuyu durdurur
 
 PHP 8.2.35, 8.3.36, 8.4.27 ve 8.5.12'den beri, `memory_limit`'in aşılması betiği hemen durdurmaz: "Allowed memory size exhausted" (İzin verilen bellek boyutu tükendi) ölümcül hatası bir sonraki fonksiyon çağrısında veya döngü iterasyonunda yükseltilir.
 Eğer betik, bundan önce sabit bellek sınırını aşacak şekilde bellek ayırırsa, PHP süreci sonlandırır.
-Sabit sınır varsayılan olarak `memory_limit`'in iki katıdır (veya 1 GiB'ın üzerinde 1 GiB artı `memory_limit`'tir) ve `memory_hard_limit_percent` INI ayarı ile değiştirilebilir.
+Sabit sınır varsayılan olarak `memory_limit`'in iki katıdır (1 GiB'ın üzerinde ise `memory_limit` artı 1 GiB'dır) ve `memory_hard_limit_percent` INI ayarı ile değiştirilebilir.
 
-`memory_limit`'i aşan kodlar, örneğin `memory_limit`'ten daha büyük tek bir tahsis (büyük dizilerde `array_merge()` gibi) veya ardışık dize birleştirmeleri gibi durumlarda bu sınıra ulaşabilir.
+`memory_limit` aşıldıktan sonra çalışmaya devam eden kodlar, örneğin `memory_limit`'ten daha büyük tek bir tahsis (büyük dizilerde `array_merge()` gibi) veya ardışık dize birleştirmeleri gibi durumlarda bu sınıra ulaşabilir.
 
 PHP-FPM yalnızca bir çocuk sürecini kaybeder.
 FrankenPHP, tüm istekleri tek bir sürecin iş parçacıklarından sunar, bu nedenle devam eden her istek kaybolur ve sunucu yeniden başlatılana kadar durur.
-FrankenPHP'yi, Docker yeniden başlatma politikası veya systemd'nin `Restart=` (deb ve rpm paketlerinde zaten ayarlanmış olan) gibi onu yeniden başlatan bir denetleyici altında çalıştırın.
+FrankenPHP'yi, Docker yeniden başlatma politikası veya systemd'nin `Restart=` (`deb` ve `rpm` paketlerinde zaten ayarlanmış olan) gibi onu yeniden başlatan bir denetleyici altında çalıştırın.
 
 ## get_browser
 
@@ -71,7 +70,7 @@ docker run \
 
 Ana bilgisayar ağ sürücüsü Mac ve Windows'ta desteklenmez. Bu platformlarda, konteynerin IP adresini tahmin etmeniz ve bunu sunucu adlarına dahil etmeniz gerekecektir.
 
-`docker network inspect bridge` komutunu çalıştırın ve `Containers` anahtarının altındaki `IPv4Address` anahtarındaki son atanmış IP adresini belirlemek için bakın, ardından bu IP'yi bir artırın. Eğer hiçbir konteyner çalışmıyorsa, ilk atanan IP adresi genellikle `172.17.0.2`dir.
+`docker network inspect bridge` komutunu çalıştırın, `Containers` anahtarına bakarak `IPv4Address` anahtarı altındaki son atanmış IP adresini belirleyin, ardından bu IP'yi bir artırın. Eğer hiçbir konteyner çalışmıyorsa, ilk atanan IP adresi genellikle `172.17.0.2`dir.
 
 Ardından, bunu `SERVER_NAME` ortam değişkenine ekleyin:
 
@@ -112,13 +111,10 @@ Geçici bir çözüm olarak, `/usr/local/bin/php` içinde desteklenmeyen paramet
 ```bash
 #!/usr/bin/env bash
 # /usr/local/bin/php
-# Parametreleri bir diziye kopyala
 args=("$@")
 index=0
-# Parametreleri döngüye al
 for i in "$@"
 do
-    # "-d" bayrağını ve sonraki parametreyi kaldır
     if [ "$i" == "-d" ]; then
         unset 'args[$index]'
         unset 'args[$index+1]'
@@ -129,7 +125,7 @@ done
 /usr/local/bin/frankenphp php-cli "${args[@]}"
 ```
 
-Ardından `PHP_BINARY` ortam değişkenini PHP betiğimizin yoluna ayarlayın ve Composer'ı çalıştırın:
+Ardından `PHP_BINARY` ortam değişkenini `php` betiğimizin yoluna ayarlayın ve Composer'ı çalıştırın:
 
 ```console
 export PHP_BINARY=/usr/local/bin/php
@@ -167,3 +163,4 @@ OpenSSL'e CA sertifikalarını nerede arayacağını belirtmek için `SSL_CERT_F
 # TLS sertifikaları ortam değişkenlerini ayarla
 export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 export SSL_CERT_DIR=/etc/ssl/certs
+```
