@@ -772,6 +772,9 @@ func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (r
 
 	p := unsafe.Slice((*byte)(unsafe.Pointer(cBuf)), countBytes)
 	var err error
+	if fc.request.Body == nil {
+		err = io.EOF
+	}
 	for readBytes < countBytes && err == nil {
 		if rc != nil {
 			// reset before each read: bound a stall, not a steady upload

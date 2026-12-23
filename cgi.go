@@ -522,7 +522,7 @@ func splitPos(path string, splitPath []string) int {
 // See: https://github.com/php/php-src/blob/345e04b619c3bc11ea17ee02cdecad6ae8ce5891/main/SAPI.h#L72
 //
 //export go_update_request_info
-func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) *C.char {
+func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) (*C.char, C.bool) {
 	thread := phpThreads[threadIndex]
 	fc := thread.handler.frankenPHPContext()
 	request := fc.request
@@ -531,8 +531,13 @@ func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) 
 	info.path_translated = thread.pinCString(fc.scriptFilename)
 
 	if request == nil {
-		return nil
+		return nil, true
 	}
+
+	// Only mark bodyless requests as already read when no bytes are declared,
+	// so middleware passing http.NoBody (or nil) with a positive ContentLength
+	// still hits go_read_post()'s incomplete-body rejection.
+	noBody := C.bool((request.Body == nil || request.Body == http.NoBody) && request.ContentLength <= 0)
 
 	preparedEnvLen := len(fc.env) + len(fc.server.env)
 	if preparedEnvLen != 0 {
@@ -557,10 +562,10 @@ func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) 
 	info.proto_num = C.int(request.ProtoMajor*1000 + request.ProtoMinor)
 
 	if authorizationHeader := request.Header["Authorization"]; len(authorizationHeader) > 0 && authorizationHeader[0] != "" {
-		return thread.pinCString(authorizationHeader[0])
+		return thread.pinCString(authorizationHeader[0]), noBody
 	}
 
-	return nil
+	return nil, noBody
 }
 
 // SanitizedPathJoin performs filepath.Join(root, reqPath) that
