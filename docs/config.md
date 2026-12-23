@@ -114,6 +114,8 @@ You can also explicitly configure FrankenPHP using the [global option](https://c
 			type <http|background> # EXPERIMENTAL: the kind of worker: an HTTP worker serves requests, a background worker never receives any and its script calls FrankenPHP\BackgroundWorker::current()->ready(). Default: http.
 			boot_timeout <duration> # EXPERIMENTAL: how long a background worker may take to call BackgroundWorker::ready() before the start fails, 0 waits forever. Default: 30s.
 			vars <namespace...> # EXPERIMENTAL: the vars namespaces a background worker publishes, read with FrankenPHP\get_vars()
+			tasks <namespace...> # EXPERIMENTAL: the task namespaces a background worker receives, sent with FrankenPHP\send_task()
+			max_queued_tasks <num> # EXPERIMENTAL: how many tasks may wait for a thread of the background worker, FrankenPHP\send_task() throws past it, 0 means no limit. Default: 1000.
 		}
 	}
 }
@@ -208,6 +210,8 @@ php_server [<matcher>] {
 		type <http|background> # EXPERIMENTAL: the kind of worker: an HTTP worker serves requests, a background worker never receives any and its script calls FrankenPHP\BackgroundWorker::current()->ready(). Default: http.
 		boot_timeout <duration> # EXPERIMENTAL: how long a background worker may take to call BackgroundWorker::ready() before the start fails, 0 waits forever. Default: 30s.
 		vars <namespace...> # EXPERIMENTAL: the vars namespaces a background worker publishes, read with FrankenPHP\get_vars()
+		tasks <namespace...> # EXPERIMENTAL: the task namespaces a background worker receives, sent with FrankenPHP\send_task()
+		max_queued_tasks <num> # EXPERIMENTAL: how many tasks may wait for a thread of the background worker, FrankenPHP\send_task() throws past it, 0 means no limit. Default: 1000.
 	}
 	worker <other_file> <num> # Can also use the short form like in the global frankenphp block.
 }

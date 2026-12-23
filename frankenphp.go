@@ -352,7 +352,7 @@ func Validate(options ...Option) error {
 
 	takenNames := make(map[string]bool, len(opt.workers))
 	takenPaths := make(map[*Server]map[string]bool, 1)
-	takenVars := scopeSet{}
+	takenVars, takenTasks := scopeSet{}, scopeSet{}
 	for _, w := range opt.workers {
 		w, err := resolveWorkerFile(w)
 		if err != nil {
@@ -360,7 +360,8 @@ func Validate(options ...Option) error {
 		}
 
 		varsOwner := func(ns string) string { return takenVars[w.server][ns] }
-		if err := checkWorkerDeclaration(w, takenNames[w.name], takenPaths[w.server][w.fileName], varsOwner); err != nil {
+		tasksOwner := func(ns string) string { return takenTasks[w.server][ns] }
+		if err := checkWorkerDeclaration(w, takenNames[w.name], takenPaths[w.server][w.fileName], varsOwner, tasksOwner); err != nil {
 			return err
 		}
 
@@ -373,6 +374,9 @@ func Validate(options ...Option) error {
 		}
 		for _, ns := range w.vars {
 			takenVars.add(w.server, ns, w.name)
+		}
+		for _, ns := range w.tasks {
+			takenTasks.add(w.server, ns, w.name)
 		}
 	}
 

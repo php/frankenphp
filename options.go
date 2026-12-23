@@ -63,7 +63,10 @@ type workerOpt struct {
 	isBackgroundWorker     bool
 	bootTimeout            time.Duration
 	bootTimeoutIsSet       bool
+	maxQueuedTasks         int
+	maxQueuedTasksIsSet    bool
 	vars                   []string
+	tasks                  []string
 }
 
 // WithContext sets the main context to use.
@@ -281,6 +284,38 @@ func WithWorkerVars(namespaces ...string) WorkerOption {
 			return errors.New("a vars namespace cannot be empty")
 		}
 		w.vars = append(w.vars, namespaces...)
+
+		return nil
+	}
+}
+
+// EXPERIMENTAL: WithWorkerTasks declares the task namespaces a background
+// worker receives, the ones send_task() sends to. A namespace has one
+// receiving worker within a server, and one among the global workers; its
+// pool shares one queue for all of them, and ReceivedTask::getNamespace()
+// tells them apart.
+func WithWorkerTasks(namespaces ...string) WorkerOption {
+	return func(w *workerOpt) error {
+		if slices.Contains(namespaces, "") {
+			return errors.New("a task namespace cannot be empty")
+		}
+		w.tasks = append(w.tasks, namespaces...)
+
+		return nil
+	}
+}
+
+// EXPERIMENTAL: WithWorkerMaxQueuedTasks limits how many tasks may wait for a
+// thread of a background worker, all its namespaces together: past it,
+// send_task() throws a TaskQueueFullException. Zero means no limit. Defaults to
+// 1000. Init() refuses it on workers that receive no tasks.
+func WithWorkerMaxQueuedTasks(maxQueuedTasks int) WorkerOption {
+	return func(w *workerOpt) error {
+		if maxQueuedTasks < 0 {
+			return fmt.Errorf("worker max queued tasks must be >= 0, got %d", maxQueuedTasks)
+		}
+		w.maxQueuedTasks = maxQueuedTasks
+		w.maxQueuedTasksIsSet = true
 
 		return nil
 	}
