@@ -49,10 +49,10 @@ tar xf php-*
 
 ### Writing the extension
 
-Everything is now set up to write your native function in Go. Create a new file named `stringext.go`. Our first function will take a string as an argument, the number of times to repeat it, a boolean to indicate whether to reverse the string, and return the resulting string. This should look like this:
+Everything is now set up to write your native function in Go. Create a new file named `my_extension.go`. Our first function will take a string as an argument, the number of times to repeat it, a boolean to indicate whether to reverse the string, and return the resulting string. This should look like this:
 
 ```go
-// stringext.go
+// my_extension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -164,7 +164,7 @@ This table summarizes what you need to know:
 | `array`            | `map[string]any`              | ❌                | `frankenphp.GoMap()`              | `frankenphp.PHPMap()`              | ✅                    |
 | `array`            | `[]any`                       | ❌                | `frankenphp.GoPackedArray()`      | `frankenphp.PHPPackedArray()`      | ✅                    |
 | `mixed`            | `*C.zval`                     | ❌                | `frankenphp.GoValue()`            | `frankenphp.PHPValue()`            | ✅                    |
-| `callable`         | `*C.zval`                     | ❌                | -                                 | frankenphp.CallPHPCallable()       | ✅                    |
+| `callable`         | `*C.zval`                     | ❌                | -                                 | `frankenphp.CallPHPCallable()`     | ✅                    |
 | `object`           | `struct`                      | ❌                | _Not yet implemented_             | _Not yet implemented_              | ❌                    |
 
 > [!NOTE]
@@ -207,7 +207,7 @@ func process_data_ordered_map(arr *C.zend_array) unsafe.Pointer {
 
 	// loop over the entries in order
 	for _, key := range associativeArray.Order {
-		value, _ = associativeArray.Map[key]
+		value, _ := associativeArray.Map[key]
 		// do something with key and value
 	}
 
