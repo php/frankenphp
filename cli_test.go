@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -61,6 +62,21 @@ func TestExecuteScriptCLIArgv(t *testing.T) {
 			assert.Equal(t, tt.want, string(stdoutStderr))
 		})
 	}
+}
+
+// https://github.com/php/frankenphp/issues/2946
+func TestExecuteScriptCLIContiguousArgv(t *testing.T) {
+	if _, err := os.Stat("internal/testcli/testcli"); err != nil {
+		t.Skip("internal/testcli/testcli has not been compiled, run `cd internal/testcli/ && go build`")
+	}
+
+	// argv[0] fills its allocation exactly, so the script path may be allocated right after it
+	script := strings.Repeat("./", 25) + "testdata/argv.php"
+	cmd := exec.Command("internal/testcli/testcli", script)
+	cmd.Args[0] = strings.Repeat("a", 63)
+	stdoutStderr, err := cmd.CombinedOutput()
+	require.NoError(t, err, "output: %s", stdoutStderr)
+	assert.Equal(t, "argv0="+script+" argc=1 args=[]\n", string(stdoutStderr))
 }
 
 func TestExecuteCLICode(t *testing.T) {
