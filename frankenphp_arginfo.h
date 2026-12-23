@@ -1,5 +1,5 @@
 /* This is a generated file, edit the .stub.php file instead.
- * Stub hash: 31e6cdb6e57ec2b216dd4096fafb04fe6f940635 */
+ * Stub hash: f88fe72c5354e906977868a80a9660bdd2004d8a */
 
 #include "zend_attributes.h"
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_frankenphp_handle_request, 0, 1, _IS_BOOL, 0)
