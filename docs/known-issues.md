@@ -122,7 +122,7 @@ do
     index=$((index+1))
 done
 
-/usr/local/bin/frankenphp php-cli ${args[@]}
+/usr/local/bin/frankenphp php-cli "${args[@]}"
 ```
 
 Then set the environment variable `PHP_BINARY` to the path of our `php` script and run Composer:
