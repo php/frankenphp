@@ -12,7 +12,6 @@ description: サポートされていないPHP拡張モジュール、musl libc�
 | 名前                                                                                                        | 理由                 | 代替手段                                                                                                                                                                    |
 | :---------------------------------------------------------------------------------------------------------- | :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [imap](https://www.php.net/manual/imap.installation.php)                                                    | スレッドセーフでない | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
-| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/introduction-new-relic-php/) | スレッドセーフでない | -                                                                                                                                                                               |
 | [pcov](https://github.com/krakjoe/pcov)                                                                     | スレッドセーフでない ([クラシックモードでのSIGSEGV](https://github.com/krakjoe/pcov/issues/132)) | CLI SAPIでカバレッジを収集する（FrankenPHPの外部でPHPUnit/Pestを実行する）                                                                                         |
 
 ## バグのあるPHP拡張モジュール
@@ -21,9 +20,9 @@ description: サポートされていないPHP拡張モジュール、musl libc�
 
 | 名前                                  | 問題                                                                                                                                         |
 | :------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------- |
-| [datadog](https://github.com/DataDog) | FrankenPHPのプロファイリング時に不安定な動作が確認されています。このバグは[DataDogによって追跡中](https://github.com/DataDog/dd-trace-php/issues/3729)です。 |
-| [blackfire](https://blackfire.io/)    | [FrankenPHPのサポートはベータ版であり、まだ機能が完全ではありません](https://docs.blackfire.io/php/integrations/frankenphp)。                            |
-| [imagick](https://github.com/Imagick/imagick) | ImageMagickのOpenMPスレッドがFrankenPHPのスレッドと競合し、不安定性やクラッシュを引き起こします。\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)でImageMagickのスレッドを無効にするか、`--disable-openmp`でImageMagickをコンパイルすることで軽減できます。静的バイナリおよび公式の`apt`/`apk`/`rpm`パッケージではOpenMPはすでに無効になっているため、DockerイメージとHomebrewインストールのみが影響を受けます。 |
+| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support) | ワーカーのファイル監視（`watch`）とホットリロード（`hot_reload`）はサポートされていません。 |
+| [imagick](https://github.com/Imagick/imagick) | ImageMagickのOpenMPスレッドがFrankenPHPのスレッドと競合し、不安定性やクラッシュを引き起こします。`\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)`でImageMagickのスレッドを無効にするか、`--disable-openmp`でImageMagickをコンパイルすることで軽減できます。静的バイナリおよび公式の`apt`/`apk`/`rpm`パッケージではOpenMPはすでに無効になっているため、DockerイメージとHomebrewインストールのみが影響を受けます。 |
+| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | FrankenPHPベータ版が必要です。[FrankenPHPベータ版](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1)は、クラシックモードとワーカーモードでZTSをサポートしています。[ベータ版へのアクセスをリクエスト](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302)してください。 |
 
 ## PHPのハードメモリ制限を超過するとサーバー全体が停止する
 
@@ -43,7 +42,7 @@ Dockerの再起動ポリシーやsystemdの`Restart=`（`deb`および`rpm`パ�
 
 ## スタンドアロンバイナリおよびAlpineベースのDockerイメージ
 
-スタンドアロンバイナリおよびAlpineベースのDockerイメージ（`dunglas/frankenphp:*-alpine`）は、バイナリサイズを小さく保つために[glibc and friends](https://www.etalabs.net/compare_libcs.html)ではなく[musl libc](https://musl.libc.org/)を使用しています。これによりいくつかの互換性問題が発生する可能性があります。特に、globフラグ`GLOB_BRACE`は [サポートされていません](https://www.php.net/manual/function.glob.php) 。
+完全静的バイナリおよびAlpineベースのDockerイメージ（`dunglas/frankenphp:*-alpine`）は、バイナリサイズを小さく保つために[glibc and friends](https://www.etalabs.net/compare_libcs.html)ではなく[musl libc](https://musl.libc.org/)を使用しています。これによりいくつかの互換性問題が発生する可能性があります。特に、globフラグ`GLOB_BRACE`は [サポートされていません](https://www.php.net/manual/function.glob.php) 。
 
 問題が発生した場合は、静的バイナリのGNU版およびDebianベースのDockerイメージを使用することをお勧めします。
 
@@ -121,7 +120,7 @@ do
     index=$((index+1))
 done
 
-/usr/local/bin/frankenphp php-cli ${args[@]}
+/usr/local/bin/frankenphp php-cli "${args[@]}"
 ```
 
 次に、環境変数`PHP_BINARY`にこの`php`スクリプトのパスを設定してComposerを実行します：

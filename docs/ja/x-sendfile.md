@@ -1,3 +1,8 @@
+---
+title: FrankenPHPでX-SendfileとX-Accel-Redirectを使用して大きなファイルを配信する
+description: PHPコードの実行後に、X-SendfileまたはX-Accel-Redirectヘッダーを使用して大きな静的ファイルの配信をウェブサーバーに委譲するようFrankenPHPを設定します。
+---
+
 # 大きな静的ファイルを効率的に配信する （`X-Sendfile`/`X-Accel-Redirect`）
 
 通常、静的ファイルはウェブサーバーによって直接配信されますが、
@@ -19,7 +24,7 @@ FrankenPHPでは、カスタマイズされたPHPコードを実行した**後**
 `public/`ディレクトリの外部に保存されたファイルを
 `private-files/`ディレクトリからPHPで提供したいと仮定します。
 
-## 設定方法
+## FrankenPHPのCaddyfileでX-Accel-Redirectを設定する
 
 まず、この機能を有効にするために以下の設定を`Caddyfile`に追加します：
 
@@ -58,14 +63,4 @@ header('X-Accel-Redirect: file.txt');
 
 ## Symfony HttpFoundationコンポーネントを使用するプロジェクトの場合（Symfony、Laravel、Drupalなど）
 
-SymfonyのHttpFoundationは[この機能をネイティブサポート](https://symfony.com/doc/current/components/http_foundation.html#serving-files)しており、
-`X-Accel-Redirect`ヘッダーの正しい値を自動的に決定してレスポンスに追加します。
-
-```php
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
-
-BinaryFileResponse::trustXSendfileTypeHeader();
-$response = new BinaryFileResponse(__DIR__.'/../private-files/file.txt');
-
-// ...
-```
+この機能をSymfony HttpFoundationで使用する方法の詳細については、[Symfonyのドキュメント](symfony.md#大きな静的ファイルの配信x-sendfile)をご覧ください。

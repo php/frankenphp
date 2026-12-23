@@ -12,7 +12,7 @@ description: Linux、macOS、FreeBSD、Windows 上でソースから FrankenPHP 
 
 > [!NOTE]
 >
-> Windows上でFrankenPHPをコンパイルするには、[貢献ドキュメントのWindows開発セクション](https://frankenphp.dev/docs/contributing/#windows-development)に従ってください。
+> Windows上でFrankenPHPをコンパイルするには、[貢献ドキュメントのWindows開発セクション](https://frankenphp.dev/docs/contributing/#windowsでの開発)に従ってください。
 
 ## PHPのインストール
 
