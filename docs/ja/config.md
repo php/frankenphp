@@ -193,9 +193,9 @@ php_server [<matcher>] {
 	file_server { # 組み込みのfile_serverディレクティブを設定します。rootを除くすべてのfile_serverオプションを受け付けます（例: `precompressed zstd br gzip`）。
 		<options...>
 	}
-	request_body_timeout <duration> # リクエストボディの読み取りにアイドルタイムアウトを設定します。失速した（低速なPOST）クライアントは切断されますが、安定したサイズのアップロードは成功します。デフォルト: 60s。0に設定すると無効になります。
+	request_body_timeout <duration> # リクエストボディの読み取りにアイドルタイムアウトを設定します。停滞した（低速なPOST）クライアントは408で切断され、スクリプトが不完全なボディで実行されることはありません。安定して進むアップロードは、サイズを問わず成功します。デフォルト: 60s。0に設定すると無効になります。
 	worker { # このサーバー固有のワーカーを作成します。複数のワーカーに対して複数回指定できます。
-		file <path> # ワーカースクリプトへのパスを設定します。php_serverのルートからの相対パスとなります。
+		file <path> # ワーカースクリプトへのパスを設定します。php_serverのルートからの相対パスも使用できます。
 		num <num> # 起動するPHPスレッド数を設定します。デフォルトは利用可能なCPU数の2倍です。
 		name <name> # ログとメトリクスで使用されるワーカーの名前を設定します。デフォルト: ワーカーファイルの絶対パス。名前が既に使用されている場合は、番号が接尾辞として追加されます。
 		watch <path> # ファイルの変更を監視するパスを設定します。複数のパスに対して複数回指定できます。
@@ -228,7 +228,7 @@ PHPファイルに変更を加えても即座には反映されません。
 この機能は、[ホットリロード](hot-reload.md)と組み合わせてよく使用されます。
 
 `watch`ディレクトリが指定されていない場合、`./**/*.{env,php,twig,yaml,yml}`にフォールバックします。
-これは、FrankenPHPプロセスが開始されたディレクトリおよびそのサブディレクトリ内のすべての`.env`、`.php`、`.twig`、`.yaml`、`.yml`ファイルすべてを監視します。
+これは、FrankenPHPプロセスが開始されたディレクトリおよびそのサブディレクトリ内のすべての`.env`、`.php`、`.twig`、`.yaml`、`.yml`ファイルを監視します。
 代わりに、[シェルのファイル名パターン](https://pkg.go.dev/path/filepath#Match)を使用して
 1つ以上のディレクトリを指定することもできます：
 
@@ -280,7 +280,7 @@ FrankenPHPは、PHPスレッドが特定のリクエスト数を処理した後�
 スレッドが制限に達すると、すべてのメモリと状態をクリーンアップして完全に再起動されます。
 再起動中も他のスレッドはリクエストの処理を継続します。
 
-時間経過とともにメモリが増加していることに気づいた場合、理想的な解決策は、責任ある拡張機能またはライブラリのメンテナにリークを報告することです。
+時間経過とともにメモリが増加していることに気づいた場合、理想的な解決策は、原因となっている拡張機能またはライブラリのメンテナにリークを報告することです。
 しかし、修正が制御できないサードパーティに依存する場合、
 `max_requests`は本番環境向けの現実的で一時的な回避策として役立ちます：
 
@@ -331,11 +331,11 @@ FPM や CLI SAPI と同様に、環境変数はデフォルトで`$_SERVER`ス�
 ### HTTPSの無効化
 
 デフォルトでは、FrankenPHPは`localhost`を含むすべてのホスト名に対してHTTPSを自動的に有効にします。
-HTTPSを無効にしたい場合（例えば開発環境で）、`SERVER_NAME`環境変数を`http://`または`:80`に設定できます：
+HTTPSを無効にしたい場合（例えば開発環境で）、`SERVER_NAME`環境変数を`http://`または`:80`に設定できます。
 
 または、[Caddyのドキュメント](https://caddyserver.com/docs/automatic-https#activation)に記載されている他のすべての方法を使用することもできます。
 
-`localhost`ホスト名の代わりに`127.0.0.1` IPアドレスでHTTPSを使用したい場合は、[既知の問題](known-issues.md#using-https127001-with-docker)セクションを読んでください。
+`localhost`ホスト名の代わりに`127.0.0.1` IPアドレスでHTTPSを使用したい場合は、[既知の問題](known-issues.md#dockerでhttps127001を使用する)セクションを読んでください。
 
 ### フルデュプレックス（HTTP/1）
 
@@ -355,7 +355,8 @@ HTTP/1.xを使用する場合、全体のボディが読み取られる前にレ
 > [!CAUTION]
 >
 > このオプションを有効にすると、フルデュプレックスをサポートしない古いHTTP/1.xクライアントでデッドロックが発生する可能性があります。
-> これは`CADDY_GLOBAL_OPTIONS`環境設定を使用しても設定できます：
+
+これは`CADDY_GLOBAL_OPTIONS`環境設定を使用しても設定できます：
 
 ```sh
 CADDY_GLOBAL_OPTIONS="servers {
@@ -377,7 +378,14 @@ request_body {
 
 より大きなボディを持つリクエストは、`413 Request Entity Too Large`レスポンスを受け取ります。
 スクリプトが開始する前にPHPがボディを読み取る場合（フォームやファイルアップロードなどの`Content-Type`を持つ`POST`リクエスト）、スクリプトは実行されません。
-スクリプトが`php://input`または`request_parse_body()`を通じてボディ自体を読み取る場合、制限に達すると読み取りは`FrankenPHP\RequestBodyTooLargeException`をスローするため、切り詰められたボディが完全なものと誤解されることはありません。
+スクリプト自身が`php://input`または`request_parse_body()`を通じてボディを読み取る場合、制限に達すると読み取りは`FrankenPHP\RequestBodyTooLargeException`をスローするため、切り詰められたボディが完全なものと誤解されることはありません。
+
+### 不完全なリクエストボディ
+
+ボディ全体を読み取れない場合（ボディの終端より前にクライアントが接続を閉じた、通知された`Content-Length`に達する前にボディが終了した、チャンク形式のボディが終端されていない、HTTP/2またはHTTP/3のストリームがリセットされた、または`request_body_timeout`の期限が切れた）、FrankenPHPは`400 Bad Request`レスポンス、タイムアウト時は`408 Request Timeout`レスポンスでリクエストを拒否します。
+スクリプトが開始する前にPHPがボディを読み取る場合、スクリプトは実行されません。
+スクリプト自身が`php://input`または`request_parse_body()`を通じてボディを読み取る場合、読み取りは`FrankenPHP\RequestBodyIncompleteException`をスローするため、切り詰められたボディが完全なものと誤解されることはありません。ヘッダーがまだ送信されていない場合、400または408レスポンスがスクリプトの出力を置き換えます。
+`FrankenPHP\RequestBodyIncompleteException`と`FrankenPHP\RequestBodyTooLargeException`はどちらも`FrankenPHP\RequestBodyException`を継承しているため、1つの`catch`で両方を処理できます。いずれかがスローされた後、`php://input`は空文字列として読み取られます。
 
 ## デバッグモードの有効化
 
@@ -461,4 +469,4 @@ frankenphp completion powershell | Out-File -FilePath (Join-Path (Split-Path $PR
 Add-Content -Path $PROFILE -Value '. (Join-Path (Split-Path $PROFILE) "frankenphp.ps1")'
 ```
 
-This setup will require a new shell to take effect.
+この設定を有効にするには、新しいシェルを起動する必要があります。

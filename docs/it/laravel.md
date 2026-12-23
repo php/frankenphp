@@ -1,3 +1,8 @@
+---
+title: Eseguire Laravel con FrankenPHP (Docker, Octane, binario autonomo)
+description: Come eseguire un'applicazione Laravel con FrankenPHP usando l'immagine Docker, un'installazione locale, Laravel Octane o un binario autonomo incorporato.
+---
+
 # Laravel
 
 ## Esecuzione di Laravel con l'immagine Docker di FrankenPHP
@@ -16,7 +21,7 @@ Buon divertimento!
 
 In alternativa, si possono eseguire progetti Laravel con FrankenPHP dal computer locale:
 
-1. [Scaricare il binario corrispondente al sistema](../#standalone-binary)
+1. [Scaricare il binario corrispondente al sistema](../#binario-autonomo)
 2. Aggiungere la seguente configurazione a un file denominato `Caddyfile` nella cartella root del progetto Laravel:
 
    ```caddyfile
@@ -27,11 +32,11 @@ In alternativa, si possono eseguire progetti Laravel con FrankenPHP dal computer
 
    # Nome dominio del server
    localhost {
-   	# Imposta la webroot alla cartella public/ 
+   	# Imposta la webroot alla cartella public/
    	root public/
    	# Abilita la compressione (facoltativo)
    	encode zstd br gzip
-   	# Esegue i file PHP e serve i file da public/ 
+   	# Esegue i file PHP e serve i file da public/
    	php_server {
    		try_files {path} index.php
    	}
@@ -71,7 +76,7 @@ Il comando `octane:frankenphp` accetta le seguenti opzioni:
 - `--https`: abilita HTTPS, HTTP/2 e HTTP/3 e genera e rinnova automaticamente i certificati
 - `--http-redirect`: abilita il reindirizzamento da HTTP a HTTPS (abilitato solo se viene passato --https)
 - `--watch`: ricarica automaticamente il server quando l'applicazione viene modificata
-- `--poll`: utilizza il polling del file system durante la visione per osservare i file su una rete
+- `--poll`: utilizza il polling del file system durante il monitoraggio, per osservare i file attraverso una rete
 - `--log-level`: registra i messaggi al livello di log specificato o superiore, utilizzando il logger Caddy nativo
 
 > [!TIP]
@@ -83,8 +88,8 @@ Saperne di più su [Laravel Octane nella documentazione ufficiale](https://larav
 
 ## App Laravel come file binari autonomi
 
-Utilizzando la [funzione di incorporamento dell'applicazione di FrankenPHP](embed.md), è possibile distribuire Laravel
-app come file binari autonomi.
+Utilizzando la [funzione di incorporamento dell'applicazione di FrankenPHP](embed.md), è possibile distribuire app
+Laravel come file binari autonomi.
 
 Seguire questi passaggi per creare il pacchetto dell'app Laravel come binario autonomo per Linux:
 
@@ -165,7 +170,7 @@ Ulteriori informazioni sulle opzioni disponibili e su come creare file binari pe
 
 ### Modifica del percorso di archiviazione
 
-Per impostazione predefinita, Laravel archivia file, cache, log, ecc. caricati nella cartella `storage/` dell'applicazione.
+Per impostazione predefinita, Laravel archivia i file caricati, le cache, i log, ecc. nella cartella `storage/` dell'applicazione.
 Questo non è adatto per le applicazioni integrate, poiché ogni nuova versione verrà estratta in una cartella temporanea diversa.
 
 Imposta la variabile di ambiente `LARAVEL_STORAGE_PATH` (ad esempio, nel file `.env`) o chiama il metodo `Illuminate\Foundation\Application::useStoragePath()` per utilizzare una cartella esterna a quella temporanea.
@@ -188,13 +193,23 @@ return [
 
     'mercure' => [
         'anonymous' => true,
-        'publisher_jwt' => '!ChangeThisMercureHubJWTSecretKey!',
-        'subscriber_jwt' => '!ChangeThisMercureHubJWTSecretKey!',
+        // L'emittente dei token di accesso e le chiavi che li verificano
+        'issuer' => <<<'CADDYFILE'
+        https://localhost {
+            publisher {
+                jwt !ChangeThisMercureHubJWTSecretKey!
+            }
+            subscriber {
+                jwt !ChangeThisMercureHubJWTSecretKey!
+            }
+        }
+        CADDYFILE,
     ],
 ];
 ```
 
-È possibile utilizzare [tutte le direttive supportate da Mercure](https://mercure.rocks/docs/hub/config#directives) in questo array.
+Octane scrive ogni voce di questo array come una riga `<key> <value>` del blocco `mercure` del `Caddyfile`, quindi è possibile utilizzarvi [tutte le direttive supportate da Mercure](https://mercure.rocks/docs/hub/config#directives).
+Le direttive `publisher_jwt` e `subscriber_jwt` dell'hub 0.x funzionano solo in modalità di compatibilità: aggiungere `'protocol_version_compatibility' => 8` all'array per continuare a utilizzarle durante una migrazione, vedere [la documentazione di Mercure](mercure.md#abilitare-mercure).
 
 Per pubblicare e sottoscrivere gli aggiornamenti, si consiglia di utilizzare la libreria [Laravel Mercure Broadcaster](https://github.com/mvanduijker/laravel-mercure-broadcaster).
 In alternativa, consultare [la documentazione Mercure](mercure.md) per farlo in puro PHP e JavaScript.

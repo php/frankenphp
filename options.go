@@ -131,15 +131,8 @@ func WithWorkers(name, fileName string, num int, options ...WorkerOption) Option
 // Extension workers count as worker threads: they come on top of num_threads, and Init() returns an error when
 // max_threads has no room for them. Don't be greedy.
 func WithExtensionWorkers(name, fileName string, numThreads int, options ...WorkerOption) (Workers, Option) {
-	w := &extensionWorkers{
-		name:     name,
-		fileName: fileName,
-		num:      numThreads,
-	}
-
-	w.options = append(options, withExtensionWorkers(w))
-
-	return w, WithWorkers(w.name, w.fileName, w.num, w.options...)
+	w := &extensionWorkers{}
+	return w, WithWorkers(name, fileName, numThreads, append(options, withExtensionWorkers(w))...)
 }
 
 // WithLogger configures the global logger to use.

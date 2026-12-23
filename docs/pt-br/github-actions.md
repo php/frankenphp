@@ -1,3 +1,8 @@
+---
+title: Construindo imagens Docker do FrankenPHP com GitHub Actions
+description: Use o GitHub Actions para construir e publicar automaticamente imagens Docker do FrankenPHP em um registro a cada pull request, merge na main e versão com tag.
+---
+
 # Usando GitHub Actions
 
 Este repositório constrói e implanta a imagem Docker no

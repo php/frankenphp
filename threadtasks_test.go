@@ -36,7 +36,7 @@ func convertToTaskThread(thread *phpThread) *taskThread {
 		thread:   thread,
 		execChan: make(chan *task),
 	}
-	thread.setHandler(handler)
+	thread.setHandler(handler, nil)
 	return handler
 }
 

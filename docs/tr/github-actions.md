@@ -1,9 +1,14 @@
+---
+title: GitHub Actions ile FrankenPHP Docker imajları oluşturma
+description: Çekme isteklerinde, main dalına yapılan birleştirmelerde ve etiketli sürümlerde FrankenPHP Docker imajlarını otomatik olarak derleyip bir registry'de yayımlamak için GitHub Actions kullanın.
+---
+
 # GitHub Actions kullanma
 
 Bu depo Docker imajını [Docker Hub](https://hub.docker.com/r/dunglas/frankenphp) üzerinde derler ve dağıtır.
 Bu durum onaylanan her çekme (pull) isteğinde veya çatallandıktan (fork) sonra gerçekleşir.
 
-## GitHub eylemlerini ayarlama
+## GitHub Actions'ı ayarlama
 
 Depo ayarlarında, gizli değerler altında aşağıdaki gizli değerleri ekleyin:
 
@@ -16,7 +21,7 @@ Depo ayarlarında, gizli değerler altında aşağıdaki gizli değerleri ekleyi
 
 1. Bir Çekme (pull) İsteği oluşturun veya çatala (forka) dağıtın.
 2. GitHub Actions imajı oluşturacak ve tüm testleri çalıştıracaktır.
-3. Derleme başarılı olursa, görüntü `pr-x` (burada `x` PR numarasıdır) etiketi kullanılarak ilgili saklanan yere (registry'e) gönderilir.
+3. Derleme başarılı olursa, imaj `pr-x` (burada `x` PR numarasıdır) etiketi kullanılarak ilgili saklanan yere (registry'e) gönderilir.
 
 ## İmajı dağıtma
 

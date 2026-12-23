@@ -1,3 +1,8 @@
+---
+title: "FrankenPHP uzantı işçileri: arka plan PHP iş parçacığı havuzları"
+description: Kuyruklar, zamanlayıcılar, olay dinleyicileri ve özel protokoller için bir Go uzantısından özel bir PHP iş parçacığı havuzu çalıştırmak üzere FrankenPHP Uzantı İşçilerini kullanın.
+---
+
 # Uzantı işçileri
 
 Uzantı İşçileri, [FrankenPHP uzantınızın](https://frankenphp.dev/docs/extensions/) arka plan görevlerini yürütmek, eşzamansız olayları işlemek veya özel protokolleri uygulamak için özel bir PHP iş parçacığı havuzunu yönetmesini sağlar. Kuyruk sistemleri, olay dinleyicileri, zamanlayıcılar vb. için kullanışlıdır.
@@ -9,6 +14,7 @@ Uzantı İşçileri, [FrankenPHP uzantınızın](https://frankenphp.dev/docs/ext
 İşçiyi kullanıcı tarafından yapılandırılabilir hale getirmeniz gerekmiyorsa (sabit komut dosyası yolu, sabit iş parçacığı sayısı), işçiyi `init()` fonksiyonunda basitçe kaydedebilirsiniz.
 
 ```go
+// FrankenPHP uzantı işçisinin statik kaydı
 package myextension
 
 import (
@@ -35,7 +41,7 @@ func init() {
 
 ### Bir Caddy modülünde (kullanıcı tarafından yapılandırılabilir)
 
-Uzantınızı paylaşmayı planlıyorsanız (genel bir kuyruk veya olay dinleyici gibi), onu bir Caddy modülüne sarmalısınız. Bu, kullanıcıların `Caddyfile` aracılığıyla komut dosyası yolunu ve iş parçacığı sayısını yapılandırmasına olanak tanır. Bu, `caddy.Provisioner` arayüzünü uygulamayı ve Caddyfile'ı ayrıştırmayı gerektirir ([bir örnek görmek için](https://github.com/dunglas/frankenphp-queue/blob/989120d394d66dd6c8e2101cac73dd622fade334/caddy.go)).
+Uzantınızı paylaşmayı planlıyorsanız (genel bir kuyruk veya olay dinleyici gibi), onu bir Caddy modülüne sarmalısınız. Bu, kullanıcıların `Caddyfile` aracılığıyla komut dosyası yolunu ve iş parçacığı sayısını yapılandırmasına olanak tanır. Bu, `caddy.Provisioner` arayüzünü uygulamayı ve Caddyfile'ı ayrıştırmayı gerektirir ([frankenphp-queue Caddy modülü örneğine bakın](https://github.com/dunglas/frankenphp-queue/blob/main/caddy.go)).
 
 ### Saf bir Go uygulamasında (gömme)
 
@@ -43,15 +49,16 @@ FrankenPHP'yi [Caddy olmadan standart bir Go uygulamasına gömüyorsanız](http
 
 ## İşçilerle etkileşim kurma
 
-İşçi havuzu aktif hale geldiğinde, ona görevler gönderebilirsiniz. Bu, [PHP'ye dışa aktarılan yerel fonksiyonlar](https://frankenphp.dev/docs/extensions/#writing-the-extension) içinde veya bir cron zamanlayıcı, bir olay dinleyicisi (MQTT, Kafka) veya herhangi başka bir goroutine gibi herhangi bir Go mantığından yapılabilir.
+İşçi havuzu aktif hale geldiğinde, ona görevler gönderebilirsiniz. Bu, [PHP'ye dışa aktarılan yerel fonksiyonlar](https://frankenphp.dev/docs/extensions/#uzantıyı-yazma) içinde veya bir cron zamanlayıcı, bir olay dinleyicisi (MQTT, Kafka) veya herhangi başka bir goroutine gibi herhangi bir Go mantığından yapılabilir.
 
-### Başsız mod : `SendMessage`
+### Başsız mod: `SendMessage`
 
 Doğrudan işçi komut dosyanıza ham veri geçirmek için `SendMessage` kullanın. Bu, kuyruklar veya basit komutlar için idealdir.
 
-#### Örnek: asenkron bir kuyruk uzantısı
+#### Asenkron kuyruk uzantısı örneği
 
 ```go
+// FrankenPHP uzantısı: SendMessage ile bir işçiye ham mesajlar gönderme
 // #include <Zend/zend_types.h>
 import "C"
 import (
@@ -78,11 +85,16 @@ func my_queue_push(data *C.zval) bool {
 }
 ```
 
-### HTTP emülasyonu :`SendRequest`
+Bir `zval`, onu oluşturan PHP iş parçacığına aittir; bu nedenle `SendMessage` onu `GoValue()` ile dönüştürür ve işçi kendi değerini alır.
+Orijinal değerin sahibi çağıran taraf olarak kalır. Listeler yeniden indekslenir, diğer diziler ise dize anahtarlar alır.
+Nesneler gibi dönüştürülemeyen türler, `SendMessage` işlevinin hata döndürmesine neden olur.
 
-Uzantınızın standart bir web ortamı bekleyen ( `$_SERVER`, `$_GET` vb. dolduran) bir PHP komut dosyasını çağırması gerekiyorsa `SendRequest` kullanın.
+### HTTP emülasyonu: `SendRequest`
+
+Uzantınızın standart bir web ortamı bekleyen (`$_SERVER`, `$_GET` vb. doldurulmuş) bir PHP komut dosyasını çağırması gerekiyorsa `SendRequest` kullanın.
 
 ```go
+// FrankenPHP uzantısı: SendRequest ile bir işçi PHP komut dosyasını çağırma (HTTP emülasyonu)
 // #include <Zend/zend_types.h>
 import "C"
 import (
@@ -115,7 +127,7 @@ PHP işçi komut dosyası bir döngüde çalışır ve hem ham mesajları hem de
 
 ```php
 <?php
-// Hem ham mesajları hem de HTTP isteklerini aynı döngüde işle
+// FrankenPHP uzantı işçisi komut dosyası: ham mesajları ve HTTP isteklerini işler
 $handler = function ($payload = null) {
     // Durum 1: Mesaj Modu
     if ($payload !== null) {
@@ -145,6 +157,7 @@ FrankenPHP, yaşam döngüsünün belirli noktalarında Go kodunu yürütmek iç
 ### Örnek
 
 ```go
+// Yaşam döngüsü kancalarına sahip FrankenPHP uzantı işçisi
 package myextension
 
 import (
@@ -159,13 +172,13 @@ func init() {
 
         // Sunucu Başlatma (Genel)
         frankenphp.WithWorkerOnServerStartup(func() {
-            fmt.Println("Uzantı: Sunucu başlıyor...")
+            fmt.Println("Extension: Server starting up...")
         }),
 
         // İş Parçacığı Hazır (İş Parçacığı Başına)
         // Not: Fonksiyon, İş Parçacığı Kimliğini temsil eden bir tamsayı kabul eder
         frankenphp.WithWorkerOnReady(func(id int) {
-            fmt.Printf("Uzantı: İşçi iş parçacığı #%d hazır.\n", id)
+            fmt.Printf("Extension: Worker thread #%d is ready.\n", id)
         }),
     )
 }

@@ -1,8 +1,13 @@
+---
+title: PHP, şablonlar ve varlıklar için FrankenPHP sıcak yeniden yükleme
+description: PHP kodunu, şablonları ve ön uç varlıklarını tarayıcıyı elle yenilemeden güncellemek için FrankenPHP sıcak yeniden yüklemeyi, isteğe bağlı olarak Idiomorph ile DOM dönüştürmeyle birlikte kullanın.
+---
+
 # Sıcak yeniden yükleme
 
 FrankenPHP, geliştirici deneyimini büyük ölçüde iyileştirmek için tasarlanmış yerleşik bir **sıcak yeniden yükleme** özelliğine sahiptir.
 
-![Hot Reload](hot-reload.png)
+![Hot Reload](../hot-reload.png)
 
 Bu özellik, Vite veya webpack gibi modern JavaScript araçlarındaki **Sıcak Modül Değişimi (HMR)** ile benzer bir iş akışı sunar.
 Her dosya değişikliğinden (PHP kodu, şablonlar, JavaScript ve CSS dosyaları...) sonra tarayıcıyı manuel olarak yenilemek yerine,
@@ -18,7 +23,7 @@ Kurulumunuza bağlı olarak, tarayıcı ya:
 - [Idiomorph](https://github.com/bigskysoftware/idiomorph) yüklüyse **DOM'u dönüştürür** (kaydırma konumunu ve girdi durumunu koruyarak).
 - Idiomorph mevcut değilse **sayfayı yeniden yükler** (standart canlı yeniden yükleme).
 
-## Yapılandırma
+## FrankenPHP sıcak yeniden yüklemeyi etkinleştirme
 
 Sıcak yeniden yüklemeyi etkinleştirmek için Mercure'ü etkinleştirin, ardından `Caddyfile` dosyanızdaki `php_server` yönergesine `hot_reload` alt yönergesini ekleyin.
 
@@ -41,6 +46,9 @@ php_server {
 ```
 
 Varsayılan olarak, FrankenPHP mevcut çalışma dizinindeki şu glob desenine uyan tüm dosyaları izleyecektir: `./**/*.{css,env,gif,htm,html,jpg,jpeg,js,mjs,php,png,svg,twig,webp,xml,yaml,yml}`
+
+Sıcak yeniden yükleme etkinleştirildiğinde `opcache.revalidate_freq` varsayılan olarak `0` olur; böylece OPcache her istekte bir betiğin değişip değişmediğini denetler.
+Bu değerin bir `php.ini` dosyasında veya `php_ini` yönergesiyle ayarlanması önceliklidir.
 
 İzlenecek dosyaları glob sözdizimi kullanarak açıkça ayarlamak mümkündür:
 
@@ -78,7 +86,7 @@ php_server {
 }
 ```
 
-## İstemci tarafı entegrasyonu
+## FrankenPHP sıcak yeniden yükleme için istemci tarafı entegrasyonu
 
 Sunucu değişiklikleri algılarken, tarayıcının sayfayı güncellemek için bu olaylara abone olması gerekir.
 FrankenPHP, dosya değişikliklerine abone olmak için kullanılacak Mercure Hub URL'sini `$_SERVER['FRANKENPHP_HOT_RELOAD']` ortam değişkeni aracılığıyla gösterir.
@@ -91,7 +99,7 @@ Kullanmak için ana düzeninize aşağıdakileri ekleyin:
 <title>FrankenPHP Hot Reload</title>
 <?php if (isset($_SERVER['FRANKENPHP_HOT_RELOAD'])): ?>
 <meta name="frankenphp-hot-reload:url" content="<?=$_SERVER['FRANKENPHP_HOT_RELOAD']?>">
-<script src="https://cdn.jsdelivr.net/npm/idiomorph"></script>
+<script src="https://cdn.jsdelivr.net/npm/idiomorph/dist/idiomorph.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/frankenphp-hot-reload/+esm" type="module"></script>
 <?php endif ?>
 ```
@@ -111,17 +119,18 @@ Bunu yapmak için, ilgili HTML öğesine `data-frankenphp-hot-reload-preserve` �
 <div data-frankenphp-hot-reload-preserve><!-- Hata ayıklama çubuğum --></div>
 ```
 
-## Çalışan modu
+## FrankenPHP worker modu ile sıcak yeniden yükleme
 
-Uygulamanızı [Çalışan Modunda](https://frankenphp.dev/docs/worker/) çalıştırıyorsanız, uygulama betiğiniz bellekte kalır.
+Uygulamanızı [worker modunda](https://frankenphp.dev/docs/worker/) çalıştırıyorsanız, uygulama betiğiniz bellekte kalır.
 Bu, tarayıcı yeniden yüklense bile PHP kodunuzdaki değişikliklerin hemen yansımayacağı anlamına gelir.
 
-En iyi geliştirici deneyimi için `hot_reload`'u [worker yönergesindeki `watch` alt yönergesiyle](config.md#watching-for-file-changes) birleştirmelisiniz.
+En iyi geliştirici deneyimi için `hot_reload`'u [worker yönergesindeki `watch` alt yönergesiyle](config.md#dosya-değişikliklerini-izleme) birleştirmelisiniz.
 
 - `hot_reload`: dosyalar değiştiğinde **tarayıcıyı** yeniler
-- `worker.watch`: dosyalar değiştiğinde çalışanı yeniden başlatır
+- `worker.watch`: dosyalar değiştiğinde worker'ı yeniden başlatır
 
-```caddy
+```caddyfile
+# Caddyfile: eksiksiz bir geliştirme iş akışı için FrankenPHP sıcak yeniden yüklemeyi worker izlemeyle birleştirin
 localhost
 
 mercure {
@@ -138,10 +147,10 @@ php_server {
 }
 ```
 
-## Nasıl çalışır
+## FrankenPHP sıcak yeniden yükleme nasıl çalışır
 
 1. **İzleme**: FrankenPHP, arka planda [`e-dant/watcher` kütüphanesini](https://github.com/e-dant/watcher) kullanarak (Go bağlayıcısını biz geliştirdik) dosya sistemindeki değişiklikleri izler.
-2. **Yeniden Başlatma (Çalışan Modu)**: Çalışan yapılandırmasında `watch` etkinse, yeni kodu yüklemek için PHP çalışanı yeniden başlatılır.
+2. **Yeniden Başlatma (Worker Modu)**: Worker yapılandırmasında `watch` etkinse, yeni kodu yüklemek için PHP worker'ı yeniden başlatılır.
 3. **Gönderme**: Değiştirilen dosyaların listesini içeren bir JSON yükü, yerleşik [Mercure hub'ına](https://mercure.rocks) gönderilir.
 4. **Alma**: JavaScript kütüphanesi aracılığıyla dinleyen tarayıcı, Mercure olayını alır.
 5. **Güncelleme**:

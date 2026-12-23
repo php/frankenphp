@@ -24,36 +24,28 @@ type Workers interface {
 }
 
 type extensionWorkers struct {
-	name           string
-	fileName       string
-	num            int
-	options        []WorkerOption
 	internalWorker atomic.Pointer[worker]
 }
 
-// running returns the worker started by the running instance and its server
-// (the fallback one for a global worker): the handle outlives that instance
-func (w *extensionWorkers) running() (*worker, *Server) {
+// The handle can outlive the instance that started its worker.
+func (w *extensionWorkers) running() *worker {
 	worker := w.internalWorker.Load()
-	switch {
-	case worker == nil || worker.stopped.Load():
-		return nil, nil
-	case worker.server != nil:
-		return worker, worker.server
-	default:
-		return worker, fallbackServer
+	if worker == nil || worker.stopped.Load() {
+		return nil
 	}
+
+	return worker
 }
 
 // EXPERIMENTAL: SendRequest sends an HTTP request to the worker and writes the response to the provided ResponseWriter.
 func (w *extensionWorkers) SendRequest(rw http.ResponseWriter, r *http.Request) error {
-	worker, server := w.running()
+	worker := w.running()
 	if worker == nil {
 		return ErrNotRunning
 	}
 
 	// the worker itself, the name may be the empty one it was declared with
-	return server.ServeHTTP(rw, r, WithOriginalRequest(r), withWorker(worker))
+	return worker.server.ServeHTTP(rw, r, WithOriginalRequest(r), withWorker(worker))
 }
 
 func (w *extensionWorkers) NumThreads() int {
@@ -75,8 +67,8 @@ func (nullMessage) toZval(zval *C.zval) {
 // EXPERIMENTAL: SendMessage sends a message to the worker and waits for a response.
 func (w *extensionWorkers) SendMessage(ctx context.Context, message any, rw http.ResponseWriter) (any, error) {
 	// no thread is left to take the message once the instance stopped
-	worker, server := w.running()
-	if worker == nil || !server.isRegistered.Load() {
+	worker := w.running()
+	if worker == nil || !worker.server.isRegistered.Load() {
 		return nil, ErrNotRunning
 	}
 

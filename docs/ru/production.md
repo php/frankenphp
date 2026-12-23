@@ -1,3 +1,8 @@
+---
+title: Деплой FrankenPHP в продакшен
+description: Разверните PHP-приложение в продакшене с помощью FrankenPHP и Docker Compose на одном Linux-сервере, включая TLS, обратный прокси и конфигурации с несколькими узлами, или нативно в Windows.
+---
+
 # Деплой в продакшен
 
 В этом руководстве мы рассмотрим, как развернуть PHP-приложение на одном сервере с использованием Docker Compose.
@@ -30,13 +35,14 @@ COPY . /app/public
 #COPY . /app
 ```
 
-Ознакомьтесь с разделом "[Создание кастомных Docker-образов](docker.md)" для получения дополнительных подробностей и опций, а также для установки PHP-расширений и модулей Caddy.
+Ознакомьтесь с разделом "[Создание кастомных Docker-образов](docker.md)" для получения дополнительных подробностей и опций, а также чтобы узнать, как настроить конфигурацию, установить PHP-расширения и модули Caddy.
 
 Если ваш проект использует Composer, убедитесь, что он включён в Docker-образ, и установите все зависимости.
 
 Затем добавьте файл `compose.yaml`:
 
 ```yaml
+# compose.yaml
 services:
   php:
     image: dunglas/frankenphp
@@ -67,15 +73,15 @@ volumes:
 ## Подготовка сервера
 
 Для деплоя вашего приложения в продакшен вам потребуется сервер. В этом руководстве мы будем использовать виртуальную машину, предоставляемую DigitalOcean, но подойдёт любой Linux-сервер.
-Если у вас уже есть Linux-сервер с установленным Docker, вы можете сразу перейти к [следующему разделу](#настройка-доменного-имени).
+Если у вас уже есть Linux-сервер с установленным Docker, вы можете сразу перейти к разделу [Настройка доменного имени](#настройка-доменного-имени).
 
-В противном случае, используйте [эту партнерскую ссылку](https://m.do.co/c/5d8aabe3ab80), чтобы получить $200 бесплатных кредитов, создайте аккаунт, затем нажмите "Create a Droplet".
+В противном случае, используйте [эту партнерскую ссылку DigitalOcean](https://m.do.co/c/5d8aabe3ab80), чтобы получить $200 бесплатных кредитов, создайте аккаунт, затем нажмите "Create a Droplet".
 Затем, нажмите на вкладку "Marketplace" в разделе "Choose an image" и найдите приложение "Docker". Это автоматически подготовит сервер Ubuntu с уже установленными последними версиями Docker и Docker Compose!
 
 Для целей тестирования будет достаточно самых дешевых тарифных планов.
 Для реального использования в продакшене вам, вероятно, захочется выбрать тарифный план из раздела "general purpose", соответствующий вашим потребностям.
 
-![Деплой FrankenPHP на DigitalOcean с Docker](digitalocean-droplet.png)
+![Деплой FrankenPHP на DigitalOcean с Docker](../digitalocean-droplet.png)
 
 Вы можете оставить остальные настройки по умолчанию или изменить их в соответствии с вашими потребностями. Не забудьте добавить свой SSH-ключ или создать пароль, затем нажмите кнопку "Finalize and create".
 
@@ -104,7 +110,7 @@ your-domain-name.example.com.  IN  A     207.154.233.113
 >
 > Let's Encrypt, сервис, используемый FrankenPHP по умолчанию для автоматической генерации TLS-сертификатов, не поддерживает использование IP-адресов напрямую. Использование доменного имени является обязательным для работы с Let's Encrypt.
 
-## Деплой
+## Деплой FrankenPHP с помощью Docker Compose
 
 Скопируйте ваш проект на сервер с помощью `git clone`, `scp` или любого другого подходящего инструмента.
 Если вы используете GitHub, вы можете использовать [ключ развертывания](https://docs.github.com/en/free-pro-team@latest/developers/overview/managing-deploy-keys#deploy-keys). Ключи развертывания также [поддерживаются GitLab](https://docs.gitlab.com/ee/user/project/deploy_keys/).
@@ -145,7 +151,7 @@ docker compose up --wait
 
 Кроме того, ваш PHP-фреймворк также должен быть настроен на доверие прокси.
 Например, установите [переменную окружения `TRUSTED_PROXIES`](https://symfony.com/doc/current/deployment/proxies.html) для Symfony
-или [middleware `trustedproxies`](https://laravel.com/docs/trustedproxy) для Laravel.
+или [middleware `trustedproxies`](https://laravel.com/docs/requests#configuring-trusted-proxies) для Laravel.
 
 Без обеих этих конфигураций заголовки, такие как `X-Forwarded-For` и `X-Forwarded-Proto`, будут игнорироваться,
 что может вызвать проблемы, такие как некорректное определение HTTPS или неверные IP-адреса клиентов.
@@ -155,3 +161,88 @@ docker compose up --wait
 Если вы хотите развернуть ваше приложение на кластере машин, вы можете использовать [Docker Swarm](https://docs.docker.com/engine/swarm/stack-deploy/),
 который совместим с предоставленными Compose-файлами.
 Для развертывания на Kubernetes ознакомьтесь с [Helm-чартом, поставляемым с API Platform](https://api-platform.com/docs/deployment/kubernetes/), который использует FrankenPHP.
+
+## Деплой на macOS
+
+FrankenPHP также работает нативно на macOS.
+
+Установите его с помощью [Homebrew](https://brew.sh):
+
+```console
+brew install dunglas/frankenphp/frankenphp
+```
+
+Чтобы запустить FrankenPHP в фоновом режиме и автоматически запускать его при загрузке системы, используйте [`brew services`](https://github.com/Homebrew/homebrew-services):
+
+```console
+brew services start dunglas/frankenphp/frankenphp
+```
+
+Сервис запускает FrankenPHP с файлом конфигурации, расположенным в `$(brew --prefix)/etc/Caddyfile`.
+
+## Деплой в Windows
+
+FrankenPHP работает нативно в Windows с полной поддержкой [режима воркера](worker.md) и [горячей перезагрузки](hot-reload.md).
+
+Чтобы установить его, выполните в PowerShell:
+
+```powershell
+irm https://frankenphp.dev/install.ps1 | iex
+```
+
+Также можно [скачать архив для Windows со страницы релизов](https://github.com/php/frankenphp/releases).
+Он содержит исполняемый файл FrankenPHP, а также официальный бинарный файл PHP для Windows.
+
+Чтобы запустить FrankenPHP в фоновом режиме и автоматически запускать его при загрузке системы, зарегистрируйте его как службу Windows.
+Как [рекомендует документация Caddy](https://caddyserver.com/docs/running#windows-service), используйте [WinSW](https://github.com/winsw/winsw):
+
+1. Скачайте [последнюю версию WinSW](https://github.com/winsw/winsw/releases) под именем `frankenphp-service.exe` в директорию, содержащую `frankenphp.exe`
+2. В той же директории создайте файл `frankenphp-service.xml`:
+
+   ```xml
+   <service>
+     <id>frankenphp</id>
+     <name>FrankenPHP</name>
+     <description>The modern PHP app server (https://frankenphp.dev)</description>
+     <executable>%BASE%\frankenphp.exe</executable>
+     <arguments>run --config %BASE%\Caddyfile</arguments>
+     <log mode="roll-by-time">
+       <pattern>yyyy-MM-dd</pattern>
+     </log>
+   </service>
+   ```
+
+3. Установите и запустите службу:
+
+   ```powershell
+   .\frankenphp-service.exe install
+   .\frankenphp-service.exe start
+   ```
+
+Службы Windows нельзя перезагрузить. Чтобы плавно применить изменения конфигурации без перезапуска службы, выполните:
+
+```powershell
+.\frankenphp.exe reload --config Caddyfile
+```
+
+## Обновления автономных бинарных файлов
+
+Чтобы доставлять исправления безопасности PHP и библиотек, не дожидаясь нового релиза FrankenPHP, бинарные файлы, прикрепленные к последнему релизу, пересобираются каждый день
+(в полночь UTC для Linux и macOS, в 8 утра UTC для Windows) и заменяют предыдущие под тем же именем.
+Поэтому их контрольные суммы меняются день ото дня. Бинарные файлы, прикрепленные к более старым релизам, не пересобираются.
+
+Чтобы узнать, какую версию PHP содержит бинарный файл, выполните:
+
+```console
+frankenphp version
+```
+
+Каждый бинарный файл подписан с помощью [аттестации артефактов GitHub](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations).
+Чтобы проверить, что бинарный файл был собран в CI FrankenPHP, независимо от дня его скачивания, используйте [GitHub CLI](https://cli.github.com):
+
+```console
+gh attestation verify frankenphp-linux-x86_64 --repo php/frankenphp
+```
+
+Если для развертывания вам нужен бинарный файл, воспроизводимый байт в байт (например, чтобы закрепить его контрольную сумму), не скачивайте его со страницы релизов во время развертывания.
+Вместо этого храните проверенную копию в собственном репозитории артефактов или используйте [Docker-образы](docker.md), закрепленные по дайджесту (`dunglas/frankenphp@sha256:...`).

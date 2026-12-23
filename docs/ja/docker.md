@@ -1,8 +1,14 @@
+---
+title: "FrankenPHPのDockerイメージ: ビルド、設定、拡張"
+description: カスタムFrankenPHP Dockerイメージのビルド、PHP拡張モジュールとCaddyモジュールのインストール、非rootユーザーでの実行、distrolessによる強化、デフォルトでのワーカーモードの有効化について説明します。
+---
+
 # カスタムDockerイメージのビルド
 
 [FrankenPHPのDockerイメージ](https://hub.docker.com/r/dunglas/frankenphp)は、[公式PHPイメージ](https://hub.docker.com/_/php/)をベースにしています。主要なアーキテクチャに対してDebianとAlpine Linuxのバリアントを提供しており、Debianバリアントの使用を推奨しています。
 
-PHP 8.2、8.3、8.4、8.5向けのバリアントが提供されています。
+PHP 8.2、8.3、8.4、8.5、8.6向けのバリアントが提供されています。
+公式イメージと同様に、PHP 8.6のバリアントには`mbstring`拡張モジュールとPECLが含まれなくなりました。`install-php-extensions`を使用して[インストール](#php拡張モジュールの追加インストール方法)してください。
 
 タグは次のパターンに従います：`dunglas/frankenphp:<frankenphp-version>-php<php-version>-<os>`
 
@@ -11,7 +17,7 @@ PHP 8.2、8.3、8.4、8.5向けのバリアントが提供されています。
 
 [タグを閲覧](https://hub.docker.com/r/dunglas/frankenphp/tags)。
 
-## イメージの使用方法
+## FrankenPHP Dockerイメージの使用方法
 
 プロジェクトに`Dockerfile`を作成します：
 
@@ -28,13 +34,13 @@ docker build -t my-php-app .
 docker run -it --rm --name my-running-app my-php-app
 ```
 
-## 設定を調整する方法
+## FrankenPHP Dockerの設定を調整する方法
 
 利便性のため、役立つ環境変数を含む[デフォルトの`Caddyfile`](https://github.com/php/frankenphp/blob/main/caddy/frankenphp/Caddyfile)がイメージに含まれています。
 
 ## PHP拡張モジュールの追加インストール方法
 
-ベースイメージには[`docker-php-extension-installer`](https://github.com/mlocati/docker-php-extension-installer)スクリプトが含まれており、
+ベースイメージには[`install-php-extensions`](https://github.com/mlocati/install-php-extensions)ツールが含まれており、
 追加のPHP拡張モジュールを簡単にインストールできます：
 
 ```dockerfile
@@ -64,7 +70,7 @@ COPY --from=caddy:builder /usr/bin/xcaddy /usr/bin/xcaddy
 # FrankenPHPをビルドするにはCGOを有効にする必要があります
 RUN CGO_ENABLED=1 \
     XCADDY_SETCAP=1 \
-    XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
+    XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
     CGO_CFLAGS=$(php-config --includes) \
     CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
     xcaddy build \
@@ -89,7 +95,7 @@ FrankenPHPが提供する`builder`イメージには、コンパイル済みの`
 > [!TIP]
 >
 > Alpine LinuxとSymfonyを使用している場合は、
-> [デフォルトのスタックサイズを増やす](compile.md#using-xcaddy) 必要がある場合があります。
+> [デフォルトのスタックサイズを増やす](compile.md#xcaddyを使う場合) 必要がある場合があります。
 
 ## デフォルトでワーカーモードを有効にする
 
@@ -155,13 +161,14 @@ FROM dunglas/frankenphp
 
 ARG USER=appuser
 
-RUN \
+RUN <<-EOF
 	# Alpine系ディストリビューションでは "adduser -D ${USER}" を使用
-	useradd ${USER}; \
+	useradd ${USER}
 	# ポート 80 や 443 にバインドするための追加ケーパビリティを追加
-	setcap CAP_NET_BIND_SERVICE=+eip /usr/local/bin/frankenphp; \
+	setcap CAP_NET_BIND_SERVICE=+eip /usr/local/bin/frankenphp
 	# /config/caddy および /data/caddy への書き込み権限を付与
 	chown -R ${USER}:${USER} /config/caddy /data/caddy
+EOF
 
 USER ${USER}
 ```
@@ -179,13 +186,14 @@ FROM dunglas/frankenphp
 
 ARG USER=appuser
 
-RUN \
-	# Alpine 系ディストリビューションでは "adduser -D ${USER}" を使用
-	useradd ${USER}; \
+RUN <<-EOF
+	# Alpine系ディストリビューションでは "adduser -D ${USER}" を使用
+	useradd ${USER}
 	# デフォルトのケーパビリティを削除
-	setcap -r /usr/local/bin/frankenphp; \
-	# /config/caddy と /data/caddy への書き込み権限を付与
+	setcap -r /usr/local/bin/frankenphp
+	# /config/caddy および /data/caddy への書き込み権限を付与
 	chown -R ${USER}:${USER} /config/caddy /data/caddy
+EOF
 
 USER ${USER}
 ```
@@ -193,12 +201,15 @@ USER ${USER}
 その後、`SERVER_NAME`環境変数を設定して非特権ポートを使用します。
 例： `:8000`
 
-## アップデート
+## FrankenPHP Dockerイメージのアップデート
 
 Dockerイメージは以下のタイミングでビルドされます：
 
 - 新しいリリースがタグ付けされたとき
 - 公式PHPイメージに新しいバージョンがある場合、毎日UTC午前4時に自動ビルド
+
+`latest`や`1-php8.6`などのタグは新しいイメージに移動しますが、ダイジェストが変わることはありません。
+特定のイメージに固定するには、ダイジェストで参照してください。スタンドアロンバイナリも[同様の更新ポリシー](production.md#スタンドアロンバイナリの更新)に従います。
 
 ## イメージの強化
 
@@ -217,58 +228,44 @@ RUN install-php-extensions pdo_mysql pdo_pgsql #...
 
 # frankenphpとインストールされているすべての拡張機能の共有ライブラリを一時的な場所にコピー
 # この手順は、frankenphpバイナリおよび各拡張機能の.soファイルのldd出力を分析することで手動で行うこともできます
-RUN apt-get update && apt-get install -y libtree && \
-    EXT_DIR="$(php -r 'echo ini_get("extension_dir");')" && \
-    FRANKENPHP_BIN="$(which frankenphp)"; \
-    LIBS_TMP_DIR="/tmp/libs"; \
-    mkdir -p "$LIBS_TMP_DIR"; \
-    for target in "$FRANKENPHP_BIN" $(find "$EXT_DIR" -maxdepth 2 -type f -name "*.so"); do \
-        libtree -pv "$target" | sed 's/.*── \(.*\) \[.*/\1/' | grep -v "^$target" | while IFS= read -r lib; do \
-            [ -z "$lib" ] && continue; \
-            base=$(basename "$lib"); \
-            destfile="$LIBS_TMP_DIR/$base"; \
-            if [ ! -f "$destfile" ]; then \
-                cp "$lib" "$destfile"; \
-            fi; \
-        done; \
-    done
+RUN <<-EOF
+	apt-get update
+	apt-get install -y --no-install-recommends libtree
+	mkdir -p /tmp/libs
+	for target in $(which frankenphp) \
+		$(find "$(php -r 'echo ini_get("extension_dir");')" -maxdepth 2 -name "*.so"); do
+		libtree -pv "$target" 2>/dev/null | grep -oP '(?:── )\K/\S+(?= \[)' | while IFS= read -r lib; do
+			[ -f "$lib" ] && cp -n "$lib" /tmp/libs/
+		done
+	done
+EOF
 
 
-# Distroless Debianベースイメージ。ベースイメージと同じDebianバージョンであることを確認してください
+# Distroless Debianベースイメージ。ビルダーと同じDebianバージョンであることを確認してください
 FROM gcr.io/distroless/base-debian13
 # Docker hardened イメージの代替
 # FROM dhi.io/debian:13
 
-# コンテナにコピーするアプリケーションとCaddyfileの場所
-ARG PATH_TO_APP="."
-ARG PATH_TO_CADDYFILE="./Caddyfile"
-
-# アプリケーションを/appにコピー
-# さらに強化するために、書き込み可能なパスのみが非rootユーザーに所有されていることを確認してください
-COPY --chown=nonroot:nonroot "$PATH_TO_APP" /app
-COPY "$PATH_TO_CADDYFILE" /etc/caddy/Caddyfile
-
-# frankenphpと必要なライブラリをコピー
 COPY --from=builder /usr/local/bin/frankenphp /usr/local/bin/frankenphp
 COPY --from=builder /usr/local/lib/php/extensions /usr/local/lib/php/extensions
 COPY --from=builder /tmp/libs /usr/lib
 
-# php.ini設定ファイルをコピー
 COPY --from=builder /usr/local/etc/php/conf.d /usr/local/etc/php/conf.d
 COPY --from=builder /usr/local/etc/php/php.ini-production /usr/local/etc/php/php.ini
 
-# Caddyデータディレクトリ — 読み取り専用のルートファイルシステム上でも、非rootユーザーが書き込み可能である必要があります
-ENV XDG_CONFIG_HOME=/config \
-    XDG_DATA_HOME=/data
-COPY --from=builder --chown=nonroot:nonroot /data/caddy /data/caddy
-COPY --from=builder --chown=nonroot:nonroot /config/caddy /config/caddy
+# 読み取り専用のルートファイルシステム上でも、設定ディレクトリとデータディレクトリは非rootユーザーが書き込み可能である必要があります
+ENV XDG_CONFIG_HOME=/config XDG_DATA_HOME=/data
+COPY --from=builder --chown=nonroot:nonroot /data /data
+COPY --from=builder --chown=nonroot:nonroot /config /config
+
+# アプリ（所有者はrootのまま）とCaddyfileをコピー
+COPY . /app
+COPY Caddyfile /etc/caddy/Caddyfile
 
 USER nonroot
-
 WORKDIR /app
 
-# 指定されたCaddyfileでfrankenphpを実行するエントリポイント
-ENTRYPOINT ["/usr/local/bin/frankenphp", "run", "-c", "/etc/caddy/Caddyfile"]
+ENTRYPOINT ["/usr/local/bin/frankenphp", "run", "--config", "/etc/caddy/Caddyfile"]
 ```
 
 ## 開発版

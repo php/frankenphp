@@ -1,5 +1,5 @@
 ---
-title: FrankenPHP worker mode: keep your PHP app in memory
+title: "FrankenPHP worker mode: keep your PHP app in memory"
 description: Run FrankenPHP in worker mode to keep your PHP application bootstrapped between requests, cut bootstrap overhead, and serve responses in milliseconds.
 ---
 

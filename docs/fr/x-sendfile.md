@@ -1,3 +1,8 @@
+---
+title: Servir de gros fichiers avec X-Sendfile et X-Accel-Redirect dans FrankenPHP
+description: Configurez FrankenPHP pour déléguer l'envoi des gros fichiers statiques au serveur web après l'exécution de code PHP, grâce aux en-têtes X-Sendfile ou X-Accel-Redirect.
+---
+
 # Servir efficacement les gros fichiers statiques (`X-Sendfile`/`X-Accel-Redirect`)
 
 Habituellement, les fichiers statiques peuvent être servis directement par le serveur web,
@@ -19,7 +24,7 @@ Dans les exemples suivants, nous supposons que le "document root" du projet est 
 et que nous voulons utiliser PHP pour servir des fichiers stockés en dehors du dossier `public/`,
 depuis un répertoire nommé `private-files/`.
 
-## Configuration
+## Configurer X-Accel-Redirect dans le Caddyfile de FrankenPHP
 
 Tout d'abord, ajoutez la configuration suivante à votre `Caddyfile` pour activer cette fonctionnalité :
 
@@ -27,7 +32,7 @@ Tout d'abord, ajoutez la configuration suivante à votre `Caddyfile` pour active
 	root public/
 	# ...
 
-+	# Needed for Symfony, Laravel and other projects using the Symfony HttpFoundation component
++	# Nécessaire pour Symfony, Laravel et les autres projets utilisant le composant Symfony HttpFoundation
 +	request_header X-Sendfile-Type x-accel-redirect
 +	request_header X-Accel-Mapping ../private-files=/private-files
 +
@@ -38,7 +43,7 @@ Tout d'abord, ajoutez la configuration suivante à votre `Caddyfile` pour active
 +			rewrite * {resp.header.X-Accel-Redirect}
 +			method * GET
 +
-+			# Remove the X-Accel-Redirect header set by PHP for increased security
++			# Supprimer l'en-tête X-Accel-Redirect défini par PHP pour plus de sécurité
 +			header -X-Accel-Redirect
 +
 +			file_server

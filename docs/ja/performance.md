@@ -1,6 +1,6 @@
 ---
 title: FrankenPHPパフォーマンスチューニングガイド
-description: スレッド数、ワーカーモード、glibcとmusl、Goランタイム、OPcache、Caddyfileオプションを設定し、FrankenPHPのスループット向上とレイテンシ低減を図ります。
+description: スレッド数、ワーカーモード、glibcとmusl、Goランタイム、OPcache、JIT、Caddyfileオプションを設定し、FrankenPHPのスループット向上とレイテンシ低減を図ります。
 ---
 
 # パフォーマンス
@@ -27,10 +27,10 @@ description: スレッド数、ワーカーモード、glibcとmusl、Goラン�
 ### `max_threads`
 
 トラフィックがどのようなものになるかを正確に把握できれば理想ですが、実際のアプリケーションでは予測困難な挙動が多いものです。
-`max_threads` [設定](config.md#caddyfile-config) により、FrankenPHPは指定された制限まで実行時に追加スレッドを自動的に生成できます。
+`max_threads` [設定](config.md#caddyfileの設定) により、FrankenPHPは指定された制限まで実行時に追加スレッドを自動的に生成できます。
 `max_threads` はトラフィックを処理するために必要なスレッド数を把握するのに役立ち、レイテンシのスパイクに対してサーバーをより回復力のあるものにできます。
 `auto` に設定すると、制限は `php.ini` の `memory_limit` で利用可能なメモリを割ることで推定されます。
-利用可能なメモリはシステムのメモリであり、Goランタイムのメモリ制限によって上限が定められます。`frankenphp run` および `frankenphp php-server` はこれをコンテナのメモリ制限の90%、または制限がない場合はシステムメモリの90%に設定します（`AUTOMEMLIMIT` でこの比率を変更できます）。また、`GOMEMLIMIT` で明示的に設定することもできます。計算できない場合（例えば `GOMEMLIMIT` のないLinux環境以外など）、`auto` は代わりに起動時に開始されたスレッド数の2倍をデフォルトとします。`auto` は必要なスレッド数を大幅に過小評価する可能性があることに留意してください。
+利用可能なメモリはシステムのメモリであり、Goランタイムのメモリ制限によって上限が定められます。`frankenphp run` および `frankenphp php-server` はこれをコンテナのメモリ制限の90%、または制限がない場合はシステムメモリの90%に設定します（`AUTOMEMLIMIT` でこの比率を変更できます）。また、`GOMEMLIMIT` で明示的に設定することもできます。計算できない場合（例えば `GOMEMLIMIT` を設定していないLinux以外の環境など）、`auto` は代わりに起動時に開始されたスレッド数の2倍をデフォルトとします。`auto` は必要なスレッド数を大幅に過小評価する可能性があることに留意してください。
 `max_threads` はPHP-FPMの [pm.max_children](https://www.php.net/manual/install.fpm.configuration.php#pm.max-children) に似ています。主な違いは、FrankenPHPがプロセスではなくスレッドを使用し、必要に応じて異なるワーカースクリプトと「クラシックモード」の間で自動的に処理を割り当てる点です。
 
 ## より高いスループットを実現するワーカーモード
@@ -52,7 +52,7 @@ PHPは、従来のGNUライブラリの代わりにこの代替Cライブラリ�
 
 これは、Debian Dockerイメージを使用するか、[メンテナーによる .deb, .rpm, .apk パッケージ](https://pkgs.henderkes.com) を使用するか、あるいは [FrankenPHPをソースからコンパイル](compile.md) することで実現できます。
 
-より軽量または安全なコンテナのために、Alpineよりも [強化されたDebianイメージ](docker.md#hardening-images) を検討するとよいでしょう。
+より軽量または安全なコンテナのために、Alpineよりも [強化されたDebianイメージ](docker.md#イメージの強化) を検討するとよいでしょう。
 
 ## FrankenPHPのGoランタイム設定
 
@@ -84,7 +84,7 @@ php_server {
 
 ## `try_files`
 
-静癒ファイルやPHPファイルに加えて、`php_server` はアプリケーションのインデックスファイルおよび
+静的ファイルやPHPファイルに加えて、`php_server` はアプリケーションのインデックスファイルおよび
 ディレクトリインデックスファイル（`/path/` -> `/path/index.php`）の配信も試みます。ディレクトリインデックスが不要な場合は、
 次のように `try_files` を明示的に定義して無効にできます：
 
@@ -95,7 +95,7 @@ php_server {
 }
 ```
 
-これにより、不要なファイル操作の回数を大幅に削減できます。
+これにより、不要なファイル操作の回数を大幅に削減できます（ワーカーモードのSymfonyアプリで、リクエストあたりのCPU時間が約6%減少）。
 前の設定のワーカー版は次のようになります：
 
 ```caddyfile
@@ -110,7 +110,7 @@ route {
 ```
 
 ファイルシステムへの不要な操作を完全にゼロにする別のアプローチとして、`php` ディレクティブを使用し、パスによって静的ファイルとPHPを分離する方法があります。このアプローチは、アプリケーション全体が1つのエントリーファイルによって処理される場合にうまく機能します。
-`/assets` フォルダの背後で静的ファイルを配信する [設定](config.md#caddyfile-config) の例は次のようになります：
+`/assets` フォルダの背後で静的ファイルを配信する [設定](config.md#caddyfileの設定) の例は次のようになります：
 
 ```caddyfile
 # Caddyfile: 静的アセットとPHPリクエストを分割してファイルシステムの検索をスキップする
@@ -174,6 +174,71 @@ FrankenPHPは公式のPHPインタープリターを使用しています。
 
 詳細については、[Symfonyのパフォーマンスチューニングドキュメント](https://symfony.com/doc/current/performance.html)をお読みください
 （Symfonyを使用していなくても、ほとんどのヒントが役立ちます）。
+
+### OPcache
+
+OPcacheのデフォルトの制限値は、小規模なアプリケーションを想定しています。
+フレームワークベースのアプリケーションを本番環境で実行する場合は、制限値を引き上げてください：
+
+```caddyfile
+{
+	frankenphp {
+		php_ini {
+			opcache.memory_consumption 256
+			opcache.interned_strings_buffer 64
+			opcache.max_accelerated_files 32531
+			opcache.validate_timestamps 0
+		}
+	}
+}
+```
+
+`opcache.validate_timestamps` を `0` に設定すると、PHPはスクリプトが変更されたかどうかを一切確認しません。
+設定のリロードやワーカーの再起動ではキャッシュされたスクリプトが残るため、デプロイのたびにFrankenPHPプロセスを再起動してください。
+
+### JIT
+
+PHPに付属する[JITコンパイラ](https://www.php.net/manual/opcache.configuration.php#ini.opcache.jit)は、デフォルトで無効になっています。
+トレーシングJITを有効にすると、特にワーカーモードで、ほとんどのアプリケーションが高速化します：
+
+```caddyfile
+{
+	frankenphp {
+		php_ini {
+			opcache.jit tracing
+		}
+	}
+}
+```
+
+LinuxとPHP 8.6で測定した、リクエストあたりのCPU時間：
+
+| アプリケーション | クラシックモード | ワーカーモード         |
+| ---------------- | ---------------- | ---------------------- |
+| Symfony          | -5%              | -10%～-15%             |
+| Laravel          | -6%              | -7%～-13%（Octane）    |
+
+JITは、コンパイル済みコードをデフォルトで64 MBのバッファ（`opcache.jit_buffer_size`）に格納します。
+`opcache_get_status()['jit']['buffer_free']` が `0` になると、JITは新しいコードのコンパイルを停止します。その場合はバッファサイズを引き上げてください。
+
+JITでクラッシュが発生する場合は、`opcache.jit disable` で無効にし、[バグを報告](https://github.com/php/php-src/issues)してください。
+
+## 正規形のHTTPヘッダー名の使用
+
+FrankenPHPは、レスポンスヘッダーをGoの正規形で保存します。
+先頭の文字とハイフンに続く文字は大文字、それ以外は小文字になります（`Content-Type`、`X-Request-Id`）。
+`header()` や、Symfonyの `$response->headers->set()` などフレームワークを通じて設定されたヘッダー名が小文字の場合、
+Goはレスポンスごとに正規形のコピーをメモリに割り当てます。
+
+```php
+header('x-request-id: '.$id); // レスポンスごとに "X-Request-Id" へコピーされる
+header('X-Request-Id: '.$id); // そのまま使用される
+```
+
+小文字の名前1つにつき、レスポンスごとに約15ナノ秒と小さなメモリ割り当て1回のコストがかかります。
+効果は小さいものの、代償はありません。ヘッダー名は大文字と小文字を区別せず、PHP-FPMを使用するApacheとNGINXはどちらの表記も同じように扱います。
+
+`ETag` や `WWW-Authenticate` など、頭字語を含む名前は通常の表記のままにしてください。
 
 ## 低速なエンドポイントのためのFrankenPHPスレッドプールの分割
 

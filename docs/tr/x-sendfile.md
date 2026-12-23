@@ -1,3 +1,8 @@
+---
+title: FrankenPHP'de X-Sendfile ve X-Accel-Redirect ile büyük dosyaları sunma
+description: PHP kodunu çalıştırdıktan sonra büyük statik dosyaların teslimini X-Sendfile veya X-Accel-Redirect başlıklarıyla web sunucusuna devretmek için FrankenPHP'yi yapılandırın.
+---
+
 # Büyük statik dosyaları verimli sunma (`X-Sendfile`/`X-Accel-Redirect`)
 
 Normalde statik dosyalar doğrudan web sunucusu tarafından sunulabilir,
@@ -58,4 +63,4 @@ header('X-Accel-Redirect: file.txt');
 
 ## Symfony HttpFoundation bileşenini kullanan projeler (Symfony, Laravel, Drupal...)
 
-Bu özelliği Symfony HttpFoundation ile kullanmak için ayrıntılara [Symfony belgelerinden](symfony.md#serving-large-static-files-x-sendfile) bakın.
+Bu özelliği Symfony HttpFoundation ile kullanmak için ayrıntılara [Symfony belgelerinden](symfony.md#büyük-statik-dosyaları-sunma-x-sendfile) bakın.

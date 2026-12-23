@@ -1,5 +1,5 @@
 ---
-title: FrankenPHP worker mode: PHPアプリをメモリに保持する
+title: "FrankenPHPのワーカーモード: PHPアプリをメモリに保持する"
 description: FrankenPHPをワーカーモードで実行すると、PHPアプリケーションをリクエスト間で起動状態に保ち、起動オーバーヘッドを削減し、ミリ秒単位でレスポンスを提供できます。
 ---
 
@@ -33,7 +33,7 @@ frankenphp php-server --worker /path/to/your/worker/script.php
 PHPアプリが[バイナリに埋め込まれている](embed.md)場合は、アプリのルートディレクトリにカスタムの`Caddyfile`を追加することができます。
 これが自動的に使用されます。
 
-また、`--watch`オプションを使えば、[ファイルの変更に応じてワーカーを再起動](config.md#watching-for-file-changes)することも可能です。
+また、`--watch`オプションを使えば、[ファイルの変更に応じてワーカーを再起動](config.md#ファイルの変更監視)することも可能です。
 以下のコマンドは、`/path/to/your/app/`ディレクトリおよびそのサブディレクトリ内の`.php`で終わるファイルが変更された場合に再起動をトリガーします：
 
 ```bash
@@ -44,7 +44,7 @@ frankenphp php-server --worker /path/to/your/worker/script.php --watch="/path/to
 
 ## Symfonyのワーカーモード
 
-[FrankenPHP Symfonyワーカーモードのドキュメント](symfony.md#symfony-worker-mode-with-frankenphp)を参照してください。
+[FrankenPHP Symfonyワーカーモードのドキュメント](symfony.md#frankenphpでのsymfonyワーカーモード)を参照してください。
 
 ## Laravel Octaneのワーカーモード
 
@@ -172,9 +172,9 @@ PHPはもともと長時間実行されるプロセス向けに設計されて�
 
 ### ワーカーの手動再起動
 
-[ファイルの変更を監視](config.md#watching-for-file-changes)してワーカーを再起動することも可能ですが、
+[ファイルの変更を監視](config.md#ファイルの変更監視)してワーカーを再起動することも可能ですが、
 [Caddy admin API](https://caddyserver.com/docs/api)を使用してすべてのワーカーをグレースフルに（安全に）再起動することも可能です。adminが
-[Caddyfile](config.md#caddyfile-config)で有効になっている場合、次のような単純なPOSTリクエストで再起動エンドポイントにpingできます：
+[Caddyfile](config.md#caddyfileの設定)で有効になっている場合、次のような単純なPOSTリクエストで再起動エンドポイントにpingできます：
 
 ```bash
 curl -X POST http://localhost:2019/frankenphp/workers/restart
@@ -188,7 +188,7 @@ curl -X POST http://localhost:2019/frankenphp/workers/restart
 しかし、スクリプトにタイプミスがあるなど短時間で何度もゼロ以外の終了コードで失敗し続ける場合、
 FrankenPHPは`too many consecutive failures`というエラーとともにクラッシュします。
 
-連続失敗の回数上限は、[Caddyfile](config.md#caddyfile-config)の`max_consecutive_failures`オプションで設定できます：
+連続失敗の回数上限は、[Caddyfile](config.md#caddyfileの設定)の`max_consecutive_failures`オプションで設定できます：
 
 ```caddyfile
 frankenphp {
@@ -284,7 +284,7 @@ while (\frankenphp_handle_request($handler)) {
 ```
 
 以前の呼び出しに依存するのではなく、各リクエストの最初の `strtok()` の呼び出しでトークン化する文字列を渡してください。
-グローバルジェネレーターをシードするのではなく、独自のエンジンを持つ `Random\Randomizer` インスタンスを使用することを好ましいです。
+グローバルジェネレーターをシードするのではなく、独自のエンジンを持つ `Random\Randomizer` インスタンスを使用することをお勧めします。
 トークンやパスワードなどのセキュリティ上機密性の高い値を生成する際には、`mt_rand()`、`rand()`、`lcg_value()`を決して使用せず、`random_int()`、`random_bytes()`、または `Random\Randomizer`（デフォルトのエンジンは暗号学的に安全です）を使用してください。
 
 [Symfony](symfony.md)や[Laravel Octane](laravel.md)のようなフレームワークは、ほとんどの状態のリセットを処理してくれますが、独自のサービスをリセットする必要がある場合があります。Symfonyの場合、リクエスト固有の状態を保持するサービスは[`Symfony\Contracts\Service\ResetInterface`](https://github.com/symfony/contracts/blob/main/Service/ResetInterface.php)を実装する必要があります。これにより、カーネルによってリクエスト間でリセットされます。

@@ -12,7 +12,6 @@ description: Справочник по ограничениям FrankenPHP, вк
 | Название                                                                                                    | Причина                             | Альтернативы                                                                                                                                                                    |
 | :---------------------------------------------------------------------------------------------------------- | :---------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [imap](https://www.php.net/manual/imap.installation.php)                                                    | Не является потокобезопасным        | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
-| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/introduction-new-relic-php/) | Не является потокобезопасным        | -                                                                                                                                                                               |
 | [pcov](https://github.com/krakjoe/pcov)                                                                     | Не является потокобезопасным ([SIGSEGV в классическом режиме](https://github.com/krakjoe/pcov/issues/132)) | Собирайте покрытие с помощью SAPI CLI (запускайте PHPUnit/Pest вне FrankenPHP)                                                                                                    |
 
 ## Проблемные расширения PHP
@@ -21,15 +20,15 @@ description: Справочник по ограничениям FrankenPHP, вк
 
 | Название                                  | Проблема                                                                                                                                         |
 | :---------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
-| [datadog](https://github.com/DataDog)     | Испытывает нестабильность при профилировании FrankenPHP. Эта ошибка [отслеживается DataDog](https://github.com/DataDog/dd-trace-php/issues/3729). |
-| [blackfire](https://blackfire.io/)        | [Поддержка FrankenPHP находится в бета-версии и ещё не полностью функциональна](https://docs.blackfire.io/php/integrations/frankenphp).            |
+| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support) | Отслеживание файлов воркерами (`watch`) и горячая перезагрузка (`hot_reload`) не поддерживаются. |
 | [imagick](https://github.com/Imagick/imagick) | Потоки OpenMP ImageMagick конфликтуют с потоками FrankenPHP, вызывая нестабильность и сбои. Смягчить проблему можно, отключив потоки ImageMagick с помощью `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` или скомпилировав ImageMagick с `--disable-openmp`. OpenMP уже отключен в статических бинарных файлах и официальных пакетах `apt`/`apk`/`rpm`, поэтому затронуты только образы Docker и установки Homebrew. |
+| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Требуется бета-версия для FrankenPHP. [Бета-версия для FrankenPHP](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) поддерживает ZTS в классическом режиме и режиме воркера. [Запросите доступ к бета-версии](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302). |
 
 ## Превышение жёсткого лимита памяти PHP останавливает весь сервер
 
 Начиная с PHP 8.2.35, 8.3.36, 8.4.27 и 8.5.12, превышение `memory_limit` больше не останавливает скрипт немедленно: фатальная ошибка "Allowed memory size exhausted" возникает при следующем вызове функции или итерации цикла.
 Если скрипт выделяет память за пределы жёсткого лимита памяти до этого, PHP завершает процесс.
-Жёсткий лимит по умолчанию составляет двукратный `memory_limit` (или `memory_limit` плюс 1 ГиБ сверх 1 ГиБ) и может быть изменён с помощью настройки INI `memory_hard_limit_percent`.
+Жёсткий лимит по умолчанию составляет двукратный `memory_limit` (или `memory_limit` плюс 1 ГиБ, если `memory_limit` больше 1 ГиБ) и может быть изменён с помощью настройки INI `memory_hard_limit_percent`.
 
 Код, продолжающий выполняться после `memory_limit`, может достичь жёсткого лимита, например, при одном выделении памяти, превышающем `memory_limit` (таком как `array_merge()` для больших массивов), или при последовательных конкатенациях строк.
 
@@ -123,7 +122,7 @@ do
     index=$((index+1))
 done
 
-/usr/local/bin/frankenphp php-cli ${args[@]}
+/usr/local/bin/frankenphp php-cli "${args[@]}"
 ```
 
 Затем установите переменную окружения `PHP_BINARY` на путь к нашему скрипту `php` и запустите Composer:
@@ -165,3 +164,4 @@ error:0A000086:SSL routines::certificate verify failed
 # Установите переменные окружения для TLS-сертификатов
 export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 export SSL_CERT_DIR=/etc/ssl/certs
+```

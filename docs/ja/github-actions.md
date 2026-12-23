@@ -1,3 +1,8 @@
+---
+title: GitHub ActionsによるFrankenPHP Dockerイメージのビルド
+description: GitHub Actionsを使用して、プルリクエスト、mainへのマージ、タグ付きリリースの際にFrankenPHPのDockerイメージを自動的にビルドし、レジストリに公開します。
+---
+
 # GitHub Actionsの使用
 
 このリポジトリでは、承認されたプルリクエストごと、またはセットアップ後のあなた自身のフォークで、

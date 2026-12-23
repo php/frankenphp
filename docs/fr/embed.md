@@ -1,3 +1,8 @@
+---
+title: Embarquer des applications PHP dans des binaires autonomes avec FrankenPHP
+description: Comment empaqueter une application PHP (y compris Symfony ou Laravel) dans un binaire statique autonome avec FrankenPHP, l'interpréteur PHP, les extensions PHP et Caddy.
+---
+
 # Applications PHP en tant que binaires autonomes
 
 FrankenPHP a la capacité d'incorporer le code source et les assets des applications PHP dans un binaire statique et autonome.
@@ -53,16 +58,18 @@ dans le répertoire principal de l'application à intégrer
 
 La manière la plus simple de créer un binaire Linux est d'utiliser le builder basé sur Docker que nous fournissons.
 
-1. Créez un fichier nommé `static-build.Dockerfile` dans le répertoire de votre application préparée :
+1. Créez un fichier nommé `static-build.Dockerfile` dans le dépôt de votre application :
 
    ```dockerfile
+   # static-build.Dockerfile
    FROM --platform=linux/amd64 dunglas/frankenphp:static-builder-gnu
    # Si vous envisagez d'exécuter le binaire sur des systèmes musl-libc, utilisez plutôt static-builder-musl
 
-   # Copy your app
+   # Copier votre application
    WORKDIR /go/src/app/dist/app
    COPY . .
 
+   # Construire le binaire statique
    WORKDIR /go/src/app/
    RUN EMBED=dist/app/ ./build-static.sh
    ```
@@ -132,12 +139,6 @@ Par défaut, le script construira les extensions requises par le fichier `compos
 Si le fichier `composer.json` n'existe pas, les extensions par défaut sont construites, comme documenté dans [Créer un binaire statique](static.md).
 
 Pour personnaliser les extensions, utilisez la variable d'environnement `PHP_EXTENSIONS`.
-
-```console
-EMBED=/path/to/your/app \
-PHP_EXTENSIONS=ctype,iconv,pdo_sqlite \
-./build-static.sh
-```
 
 ## Personnaliser la compilation
 

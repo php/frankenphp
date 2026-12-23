@@ -13,9 +13,9 @@ Bu kılavuz tipik bir PHP uygulaması için temel geçişi kapsar.
 | PHP-FPM kurulumu                  | FrankenPHP karşılığı                                     |
 | --------------------------------- | -------------------------------------------------------- |
 | Nginx/Apache + PHP-FPM            | Tek `frankenphp` ikili dosyası                           |
-| `php-fpm.conf` havuz ayarları     | [`frankenphp` genel seçeneği](config.md#caddyfile-config) |
+| `php-fpm.conf` havuz ayarları     | [`frankenphp` genel seçeneği](config.md#caddyfile-yapılandırması) |
 | Nginx `server {}` bloğu           | `Caddyfile` site bloğu                                   |
-| `php_value` / `php_admin_value`   | [`php_ini` Caddyfile yönergesi](config.md#php-config)    |
+| `php_value` / `php_admin_value`   | [`php_ini` Caddyfile yönergesi](config.md#php-yapılandırması)    |
 | `pm = static` / `pm.max_children` | `num_threads`                                            |
 | `pm = dynamic`                    | [`max_threads auto`](performance.md#max_threads)         |
 | Web sunucusu istek süzme          | Caddy route'ları ve eşleştiriciler                       |
@@ -80,7 +80,7 @@ Bu kadar. `php_server` yönergesi PHP yönlendirmesini, `try_files` benzeri davr
 
 Mevcut `php.ini` dosyanız olduğu gibi çalışır. Kurulum yöntemine göre nereye koyacağınız için [Konfigürasyon](config.md) belgesine bakın.
 
-Bir ayarın anlamı değişir: `max_execution_time`, FrankenPHP'de geçen toplam süreyi (wall time) sayarken, Linux'ta PHP-FPM'in ZTS olmayan yapıları CPU süresini sayar. Bir veritabanı sorgusunu, bir HTTP çağrısını, `sleep()` fonksiyonunu veya bir oturum dosyasının kilitlenmesini beklemek artık limite dahil edilir, bu nedenle PHP-FPM için ayarlanmış bir değer çok düşük olabilir.
+Bir ayarın anlamı değişir: `max_execution_time`, FrankenPHP'de geçen toplam süreyi (wall time) sayarken, Linux'ta PHP-FPM'in ZTS olmayan derlemeleri CPU süresini sayar. Bir veritabanı sorgusunu, bir HTTP çağrısını, `sleep()` fonksiyonunu veya bir oturum dosyasının kilidini beklemek artık limite dahil edilir, bu nedenle PHP-FPM için ayarlanmış bir değer çok düşük olabilir.
 
 Yönergeleri doğrudan `Caddyfile` içinde de ayarlayabilirsiniz:
 
@@ -170,9 +170,9 @@ volumes:
   caddy_config:
 ```
 
-Ek PHP eklentilerine ihtiyacınız varsa [özel Docker imajı oluşturma](docker.md#how-to-install-more-php-extensions) belgesine bakın.
+Ek PHP eklentilerine ihtiyacınız varsa [özel Docker imajı oluşturma](docker.md#daha-fazla-php-eklentisi-nasıl-kurulur) belgesine bakın.
 
-Çerçeveye özel Docker kurulumları için [Symfony Docker](https://github.com/dunglas/symfony-docker) ve [Laravel'i FrankenPHP Docker imajıyla çalıştırma](laravel.md#running-laravel-with-the-frankenphp-docker-image) belgelerine bakın.
+Çerçeveye özel Docker kurulumları için [Symfony Docker](https://github.com/dunglas/symfony-docker) ve [Laravel'i FrankenPHP Docker imajıyla çalıştırma](laravel.md#laraveli-frankenphp-docker-imajıyla-çalıştırma) belgelerine bakın.
 
 ## 5. adım: işçi modunu değerlendirin (isteğe bağlı)
 
@@ -192,7 +192,7 @@ example.com {
 
 > [!CAUTION]
 >
-> İşçi modu uygulamanızı istekler arasında bellekte tutar. Kodunuzun istekler arasında global durumun sıfırlanmasına dayanmadığından emin olun. [Symfony](worker.md#worker-mode-for-symfony), [Laravel](laravel.md#laravel-octane) ve [API Platform](https://api-platform.com) gibi çerçeveler bu modu yerel olarak destekler.
+> İşçi modu uygulamanızı istekler arasında bellekte tutar. Kodunuzun istekler arasında global durumun sıfırlanmasına dayanmadığından emin olun. [Symfony](worker.md#symfony-için-worker-modu), [Laravel](laravel.md#laravel-octane) ve [API Platform](https://api-platform.com) gibi çerçeveler bu modu yerel olarak destekler.
 
 ## Neleri kaldırabilirsiniz
 

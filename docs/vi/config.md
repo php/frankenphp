@@ -194,7 +194,7 @@ php_server [<matcher>] {
 	file_server { # Cấu hình chỉ thị file_server tích hợp sẵn. Chấp nhận mọi tùy chọn của file_server trừ root, ví dụ `precompressed zstd br gzip`.
 		<options...>
 	}
-	request_body_timeout <duration> # Đặt thời gian chờ nhàn rỗi khi đọc nội dung (body) request: ngắt kết nối client gửi nhỏ giọt/treo (slow POST) trong khi các lượt tải lên ổn định với mọi kích thước vẫn thành công. Mặc định: 60s. Đặt 0 để tắt.
+	request_body_timeout <duration> # Đặt thời gian chờ nhàn rỗi khi đọc nội dung (body) request: ngắt kết nối client bị treo (slow POST) với mã 408 và không chạy script trên phần body chưa đầy đủ, trong khi các lượt tải lên ổn định với mọi kích thước vẫn thành công. Mặc định: 60s. Đặt 0 để tắt.
 	worker { # Tạo một worker riêng cho máy chủ này. Có thể khai báo nhiều lần cho nhiều worker.
 		file <path> # Đặt đường dẫn tới script worker, có thể tương đối theo thư mục gốc của php_server
 		num <num> # Đặt số lượng PHP thread khởi chạy, mặc định là 2x số CPU khả dụng
@@ -265,17 +265,15 @@ Ví dụ sau sẽ luôn phục vụ tệp trong thư mục public nếu tệp đ
 ngược lại sẽ chuyển tiếp request tới worker khớp với mẫu đường dẫn.
 
 ```caddyfile
-{
-	frankenphp {
-		php_server {
-			worker {
-				file /path/to/worker.php # tệp có thể nằm ngoài thư mục public
-				match /api/* # mọi request bắt đầu bằng /api/ sẽ do worker này xử lý
-			}
-		}
+php_server {
+	worker {
+		file /path/to/worker.php # tệp có thể nằm ngoài thư mục public
+		match /api/* # mọi request bắt đầu bằng /api/ sẽ do worker này xử lý
 	}
 }
 ```
+
+Khi `match` định tuyến một request tới worker, `PATH_INFO` và `DOCUMENT_URI` luôn rỗng. `SCRIPT_NAME` và `PHP_SELF` là tên của script worker nếu script nằm trong document root, ngược lại sẽ rỗng.
 
 ## Khởi động lại thread sau một số lượng request (thử nghiệm)
 
@@ -335,7 +333,7 @@ Bạn cũng có thể thay đổi cấu hình PHP bằng chỉ thị `php_ini` t
 ### Tắt HTTPS
 
 Mặc định, FrankenPHP sẽ tự động bật HTTPS cho tất cả các tên máy chủ, bao gồm cả `localhost`.
-Nếu bạn muốn tắt HTTPS (ví dụ trong môi trường phát triển), hãy đặt biến môi trường `SERVER_NAME` thành `http://` hoặc `:80`:
+Nếu bạn muốn tắt HTTPS (ví dụ trong môi trường phát triển), hãy đặt biến môi trường `SERVER_NAME` thành `http://` hoặc `:80`.
 
 Ngoài ra, bạn có thể áp dụng các phương pháp khác được mô tả trong [tài liệu Caddy](https://caddyserver.com/docs/automatic-https#activation).
 
@@ -359,7 +357,8 @@ Khi sử dụng HTTP/1.x, đôi khi bạn cần bật chế độ song công to�
 > [!CAUTION]
 >
 > Bật tùy chọn này có thể khiến các HTTP/1.x client cũ không hỗ trợ full-duplex bị treo (deadlock).
-> Tùy chọn này cũng có thể được cấu hình thông qua biến môi trường `CADDY_GLOBAL_OPTIONS`:
+
+Tùy chọn này cũng có thể được cấu hình thông qua biến môi trường `CADDY_GLOBAL_OPTIONS`:
 
 ```sh
 CADDY_GLOBAL_OPTIONS="servers {
@@ -382,6 +381,13 @@ request_body {
 Các request có kích thước body lớn hơn sẽ nhận về response `413 Request Entity Too Large`.
 Nếu PHP đọc body trước khi script chạy (các request `POST` có `Content-Type` như form và tải tệp lên), script sẽ không được thực thi.
 Nếu script tự đọc body thông qua `php://input` hoặc `request_parse_body()`, thao tác đọc sẽ ném ngoại lệ `FrankenPHP\RequestBodyTooLargeException` ngay khi vượt giới hạn, đảm bảo một body bị cắt cụt không bao giờ bị nhầm là body hoàn chỉnh.
+
+### Body của request không đầy đủ
+
+Nếu không thể đọc toàn bộ body (client đóng kết nối trước khi gửi hết body, body kết thúc trước khi đạt `Content-Length` đã khai báo, body dạng chunked không được kết thúc, stream HTTP/2 hoặc HTTP/3 bị reset, hoặc `request_body_timeout` hết hạn), FrankenPHP từ chối request với response `400 Bad Request`, hoặc `408 Request Timeout` nếu quá thời gian chờ.
+Nếu PHP đọc body trước khi script chạy, script sẽ không được thực thi.
+Nếu script tự đọc body thông qua `php://input` hoặc `request_parse_body()`, thao tác đọc sẽ ném ngoại lệ `FrankenPHP\RequestBodyIncompleteException`, đảm bảo một body bị cắt cụt không bao giờ bị nhầm là body hoàn chỉnh. Nếu chưa có header nào được gửi, response 400 hoặc 408 sẽ thay thế đầu ra của script.
+`FrankenPHP\RequestBodyIncompleteException` và `FrankenPHP\RequestBodyTooLargeException` đều kế thừa `FrankenPHP\RequestBodyException`, nên chỉ cần một `catch` là xử lý được cả hai. Sau khi một trong hai ngoại lệ này xảy ra, `php://input` trả về chuỗi rỗng.
 
 ## Bật chế độ gỡ lỗi (debug)
 

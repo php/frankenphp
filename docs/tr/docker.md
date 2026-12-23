@@ -1,8 +1,14 @@
+---
+title: "FrankenPHP Docker imajı: derleme, yapılandırma, genişletme"
+description: Özel FrankenPHP Docker imajları oluşturun, PHP eklentileri ve Caddy modülleri kurun, root olmayan kullanıcıyla çalıştırın, distroless ile sertleştirin ve worker modunu varsayılan olarak etkinleştirin.
+---
+
 # Özel Docker imajı oluşturma
 
 [FrankenPHP Docker imajları](https://hub.docker.com/r/dunglas/frankenphp), [resmi PHP imajları](https://hub.docker.com/_/php/) temel alınarak hazırlanmıştır. Popüler mimariler için Debian ve Alpine Linux varyantları sağlanmıştır. Debian varyantları tavsiye edilir.
 
-PHP 8.2, 8.3, 8.4 ve 8.5 için varyantlar sağlanmıştır.
+PHP 8.2, 8.3, 8.4, 8.5 ve 8.6 için varyantlar sağlanmıştır.
+Resmi imajlarda olduğu gibi, PHP 8.6 varyantları artık `mbstring` eklentisini ve PECL'i içermez: bunları `install-php-extensions` ile [kurun](#daha-fazla-php-eklentisi-nasıl-kurulur).
 
 Etiketler şu deseni takip eder: `dunglas/frankenphp:<frankenphp-version>-php<php-version>-<os>`
 
@@ -11,7 +17,7 @@ Etiketler şu deseni takip eder: `dunglas/frankenphp:<frankenphp-version>-php<ph
 
 [Etiketlere göz atın](https://hub.docker.com/r/dunglas/frankenphp/tags).
 
-## İmajlar nasıl kullanılır
+## FrankenPHP Docker imajları nasıl kullanılır
 
 Projenizde bir `Dockerfile` oluşturun:
 
@@ -28,13 +34,13 @@ docker build -t my-php-app .
 docker run -it --rm --name my-running-app my-php-app
 ```
 
-## Yapılandırma nasıl ayarlanır
+## FrankenPHP Docker yapılandırması nasıl ayarlanır
 
 Kolaylık sağlamak için, faydalı ortam değişkenleri içeren [varsayılan bir `Caddyfile`](https://github.com/php/frankenphp/blob/main/caddy/frankenphp/Caddyfile) imajda sağlanmıştır.
 
 ## Daha fazla PHP eklentisi nasıl kurulur
 
-[`docker-php-extension-installer`](https://github.com/mlocati/docker-php-extension-installer) betiği temel imajda sağlanmıştır.
+[`install-php-extensions`](https://github.com/mlocati/install-php-extensions) aracı temel imajda sağlanmıştır.
 Ek PHP eklentileri eklemek basittir:
 
 ```dockerfile
@@ -64,7 +70,7 @@ COPY --from=caddy:builder /usr/bin/xcaddy /usr/bin/xcaddy
 # CGO, FrankenPHP oluşturmak için etkinleştirilmelidir
 RUN CGO_ENABLED=1 \
     XCADDY_SETCAP=1 \
-    XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
+    XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
     CGO_CFLAGS=$(php-config --includes) \
     CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
     xcaddy build \
@@ -89,7 +95,7 @@ FrankenPHP tarafından sağlanan `builder` imajı `libphp`'nin derlenmiş bir s�
 > [!TIP]
 >
 > Eğer Alpine Linux ve Symfony kullanıyorsanız,
-> [varsayılan yığın boyutunu artırmanız](compile.md#xcaddy-kullanımı) gerekebilir.
+> [varsayılan yığın boyutunu artırmanız](compile.md#xcaddy-kullanarak) gerekebilir.
 
 ## Varsayılan olarak worker modunun etkinleştirilmesi
 
@@ -155,13 +161,14 @@ FROM dunglas/frankenphp
 
 ARG USER=appuser
 
-RUN \
+RUN <<-EOF
 	# Alpine tabanlı dağıtımlar için "adduser -D ${USER}" kullanın
-	useradd ${USER}; \
+	useradd ${USER}
 	# 80 ve 443 numaralı bağlantı noktalarına bağlanmak için ek özellik ekleyin
-	setcap CAP_NET_BIND_SERVICE=+eip /usr/local/bin/frankenphp; \
-	# /config/caddy ve /data/caddy dosyalarına yazma erişimi verin
+	setcap CAP_NET_BIND_SERVICE=+eip /usr/local/bin/frankenphp
+	# /config/caddy ve /data/caddy dizinlerine yazma erişimi verin
 	chown -R ${USER}:${USER} /config/caddy /data/caddy
+EOF
 
 USER ${USER}
 ```
@@ -170,20 +177,21 @@ USER ${USER}
 
 FrankenPHP, root yetkisi olmadan çalışırken bile, web sunucusunu ayrıcalıklı bağlantı noktalarında (80 ve 443) bağlamak için `CAP_NET_BIND_SERVICE` yeteneğine ihtiyaç duyar.
 
-FrankenPHP'yi ayrıcalıklı olmayan bir bağlantı noktasında (1024 ve üzeri) çalıştırırsanız, web sunucusunu root olmayan bir kullanıcı olarak ve herhangi bir yeteneğe ihtiyaç duymadan çalıştırmak mümkündür:
+FrankenPHP'yi ayrıcalıklı olmayan bir bağlantı noktasında (1024 ve üzeri) dışa açarsanız, web sunucusunu root olmayan bir kullanıcı olarak ve herhangi bir yeteneğe ihtiyaç duymadan çalıştırmak mümkündür:
 
 ```dockerfile
 FROM dunglas/frankenphp
 
 ARG USER=appuser
 
-RUN \
+RUN <<-EOF
 	# Alpine tabanlı dağıtımlar için "adduser -D ${USER}" kullanın
-	useradd ${USER}; \
+	useradd ${USER}
 	# Varsayılan yeteneği kaldırın
-	setcap -r /usr/local/bin/frankenphp; \
-	# /config/caddy ve /data/caddy dosyalarına yazma erişimi verin
+	setcap -r /usr/local/bin/frankenphp
+	# /config/caddy ve /data/caddy dizinlerine yazma erişimi verin
 	chown -R ${USER}:${USER} /config/caddy /data/caddy
+EOF
 
 USER ${USER}
 ```
@@ -191,19 +199,22 @@ USER ${USER}
 Ardından, ayrıcalıklı olmayan bir bağlantı noktası kullanmak için `SERVER_NAME` ortam değişkenini ayarlayın.
 Örnek: `:8000`
 
-## Güncellemeler
+## FrankenPHP Docker imajı güncellemeleri
 
 Docker imajları oluşturulur:
 
 - Yeni bir sürüm etiketlendiğinde
 - Her gün UTC ile sabah 4'te, resmi PHP imajlarının yeni sürümleri mevcutsa
 
-## İmajları sertleştirme
+`latest` veya `1-php8.6` gibi etiketler yeni imajlara taşınır, özetler (digest) ise asla değişmez.
+Belirli bir imajı sabitlemek için ona özetiyle başvurun. Bağımsız binary dosyaları da [benzer bir güncelleme politikası](production.md#bağımsız-binary-güncellemeleri) izler.
+
+## Docker imajlarını sertleştirme
 
 FrankenPHP Docker imajlarınızın saldırı yüzeyini ve boyutunu daha da azaltmak için, onları [Google distroless](https://github.com/GoogleContainerTools/distroless) veya [Docker hardened](https://www.docker.com/products/hardened-images) bir imaj üzerine inşa etmek de mümkündür.
 
 > [!WARNING]
-> Bu minimal temel imajlar, hata ayıklamayı zorlaştıran bir kabuk veya paket yöneticisi içermez.
+> Bu minimal temel imajlar bir kabuk veya paket yöneticisi içermez, bu da hata ayıklamayı zorlaştırır.
 > Bu nedenle, güvenlik yüksek öncelikliyse yalnızca üretim için önerilirler.
 
 Ek PHP eklentileri eklerken, bir ara derleme aşamasına ihtiyacınız olacaktır:
@@ -214,60 +225,46 @@ FROM dunglas/frankenphp AS builder
 # Ek PHP eklentilerini buraya ekleyin
 RUN install-php-extensions pdo_mysql pdo_pgsql #...
 
-# frankenphp'nin paylaşılan kütüphanelerini ve kurulu tüm eklentileri geçici bir konuma kopyalayın
+# frankenphp'nin ve kurulu tüm eklentilerin paylaşılan kütüphanelerini geçici bir konuma kopyalayın
 # Bu adımı, frankenphp binary'sinin ve her bir eklenti .so dosyasının ldd çıktısını analiz ederek manuel olarak da yapabilirsiniz
-RUN apt-get update && apt-get install -y libtree && \
-    EXT_DIR="$(php -r 'echo ini_get("extension_dir");')" && \
-    FRANKENPHP_BIN="$(which frankenphp)"; \
-    LIBS_TMP_DIR="/tmp/libs"; \
-    mkdir -p "$LIBS_TMP_DIR"; \
-    for target in "$FRANKENPHP_BIN" $(find "$EXT_DIR" -maxdepth 2 -type f -name "*.so"); do \
-        libtree -pv "$target" | sed 's/.*── \(.*\) \[.*/\1/' | grep -v "^$target" | while IFS= read -r lib; do \
-            [ -z "$lib" ] && continue; \
-            base=$(basename "$lib"); \
-            destfile="$LIBS_TMP_DIR/$base"; \
-            if [ ! -f "$destfile" ]; then \
-                cp "$lib" "$destfile"; \
-            fi; \
-        done; \
-    done
+RUN <<-EOF
+	apt-get update
+	apt-get install -y --no-install-recommends libtree
+	mkdir -p /tmp/libs
+	for target in $(which frankenphp) \
+		$(find "$(php -r 'echo ini_get("extension_dir");')" -maxdepth 2 -name "*.so"); do
+		libtree -pv "$target" 2>/dev/null | grep -oP '(?:── )\K/\S+(?= \[)' | while IFS= read -r lib; do
+			[ -f "$lib" ] && cp -n "$lib" /tmp/libs/
+		done
+	done
+EOF
 
 
-# Distroless debian temel imajı, bunun temel imajla aynı debian sürümü olduğundan emin olun
+# Distroless Debian temel imajı, bunun builder ile aynı Debian sürümü olduğundan emin olun
 FROM gcr.io/distroless/base-debian13
 # Docker hardened imaj alternatifi
 # FROM dhi.io/debian:13
 
-# Uygulamanızın ve Caddyfile'ınızın konteynere kopyalanacak konumu
-ARG PATH_TO_APP="."
-ARG PATH_TO_CADDYFILE="./Caddyfile"
-
-# Uygulamanızı /app'e kopyalayın
-# Daha fazla sertleştirme için, yalnızca yazılabilir yolların nonroot kullanıcısına ait olduğundan emin olun
-COPY --chown=nonroot:nonroot "$PATH_TO_APP" /app
-COPY "$PATH_TO_CADDYFILE" /etc/caddy/Caddyfile
-
-# frankenphp'yi ve gerekli kütüphaneleri kopyalayın
 COPY --from=builder /usr/local/bin/frankenphp /usr/local/bin/frankenphp
 COPY --from=builder /usr/local/lib/php/extensions /usr/local/lib/php/extensions
 COPY --from=builder /tmp/libs /usr/lib
 
-# php.ini yapılandırma dosyalarını kopyalayın
 COPY --from=builder /usr/local/etc/php/conf.d /usr/local/etc/php/conf.d
 COPY --from=builder /usr/local/etc/php/php.ini-production /usr/local/etc/php/php.ini
 
-# Caddy veri dizinleri — salt okunur bir kök dosya sisteminde bile nonroot için yazılabilir olmalıdır
-ENV XDG_CONFIG_HOME=/config \
-    XDG_DATA_HOME=/data
-COPY --from=builder --chown=nonroot:nonroot /data/caddy /data/caddy
-COPY --from=builder --chown=nonroot:nonroot /config/caddy /config/caddy
+# Yapılandırma ve veri dizinleri, salt okunur bir kök dosya sisteminde bile nonroot için yazılabilir olmalıdır
+ENV XDG_CONFIG_HOME=/config XDG_DATA_HOME=/data
+COPY --from=builder --chown=nonroot:nonroot /data /data
+COPY --from=builder --chown=nonroot:nonroot /config /config
+
+# Uygulamanızı (sahibi root olarak kalır) ve Caddyfile'ı kopyalayın
+COPY . /app
+COPY Caddyfile /etc/caddy/Caddyfile
 
 USER nonroot
-
 WORKDIR /app
 
-# Sağlanan Caddyfile ile frankenphp'yi çalıştırmak için giriş noktası
-ENTRYPOINT ["/usr/local/bin/frankenphp", "run", "-c", "/etc/caddy/Caddyfile"]
+ENTRYPOINT ["/usr/local/bin/frankenphp", "run", "--config", "/etc/caddy/Caddyfile"]
 ```
 
 ## Geliştirme sürümleri

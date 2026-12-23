@@ -194,10 +194,10 @@ php_server [<matcher>] {
 	file_server { # Configure la directive file_server intégrée. Accepte toutes les options de file_server sauf root, par ex. `precompressed zstd br gzip`.
 		<options...>
 	}
-	request_body_timeout <duration> # Définit un délai d'inactivité sur les lectures du corps de la requête : un client bloqué (POST lent) est coupé tandis qu'un téléversement régulier de n'importe quelle taille réussit. Par défaut : 60s. Définir à 0 pour désactiver.
+	request_body_timeout <duration> # Définit un délai d'inactivité sur les lectures du corps de la requête : un client bloqué (POST lent) est coupé avec une erreur 408 et le script ne s'exécute pas sur le corps partiel, tandis qu'un téléversement régulier de n'importe quelle taille réussit. Par défaut : 60s. Définir à 0 pour désactiver.
 	worker { # Crée un worker spécifique à ce serveur. Peut être spécifié plusieurs fois pour plusieurs workers.
 		file <path> # Définit le chemin vers le script worker, peut être relatif à la racine de php_server
-		num <num> # Définit le nombre de threads PHP à démarrer, par défaut 2x le nombre de disponibles
+		num <num> # Définit le nombre de threads PHP à démarrer, par défaut 2x le nombre de CPUs disponibles
 		name <name> # Définit le nom du worker, utilisé dans les logs et les métriques. Par défaut : chemin absolu du fichier du worker. Suffixé par un nombre si le nom est déjà utilisé.
 		watch <path> # Définit le chemin à surveiller pour les modifications de fichiers. Peut être spécifié plusieurs fois pour plusieurs chemins.
 		env <key> <value> # Définit une variable d'environnement supplémentaire à la valeur donnée. Peut être spécifié plusieurs fois pour plusieurs variables d'environnement. Les variables d'environnement pour ce worker sont également héritées du parent php_server, mais peuvent être écrasées ici.
@@ -333,11 +333,11 @@ Vous pouvez également modifier la configuration PHP en utilisant la directive `
 ### Désactiver HTTPS
 
 Par défaut, FrankenPHP activera automatiquement HTTPS pour tous les noms d'hôte, y compris `localhost`.
-Si vous souhaitez désactiver HTTPS (par exemple dans un environnement de développement), vous pouvez définir la variable d'environnement `SERVER_NAME` à `http://` ou `:80` :
+Si vous souhaitez désactiver HTTPS (par exemple dans un environnement de développement), vous pouvez définir la variable d'environnement `SERVER_NAME` à `http://` ou `:80`.
 
 Alternativement, vous pouvez utiliser toutes les autres méthodes décrites dans la [documentation de Caddy](https://caddyserver.com/docs/automatic-https#activation).
 
-Si vous souhaitez utiliser HTTPS avec l'adresse IP `127.0.0.1` au lieu du nom d'hôte `localhost`, veuillez lire la section sur [les problèmes connus](known-issues.md#using-https127001-with-docker).
+Si vous souhaitez utiliser HTTPS avec l'adresse IP `127.0.0.1` au lieu du nom d'hôte `localhost`, veuillez lire la section sur [les problèmes connus](known-issues.md#utilisation-de-https127001-avec-docker).
 
 ### Full duplex (HTTP/1)
 
@@ -357,7 +357,8 @@ Il s'agit d'une configuration optionnelle qui doit être ajoutée aux options gl
 > [!CAUTION]
 >
 > L'activation de cette option peut provoquer un blocage (deadlock) des anciens clients HTTP/1.x qui ne prennent pas en charge le full-duplex.
-> Cela peut également être configuré en utilisant la configuration d'environnement `CADDY_GLOBAL_OPTIONS` :
+
+Cela peut également être configuré en utilisant la configuration d'environnement `CADDY_GLOBAL_OPTIONS` :
 
 ```sh
 CADDY_GLOBAL_OPTIONS="servers {
@@ -380,6 +381,13 @@ request_body {
 Les requêtes avec un corps plus volumineux reçoivent une réponse `413 Request Entity Too Large`.
 Si PHP lit le corps avant le démarrage du script (requêtes `POST` avec un `Content-Type`, tels que les formulaires et les envois de fichiers), le script ne s'exécute pas.
 Si le script lit le corps lui-même, via `php://input` ou `request_parse_body()`, la lecture lève une exception `FrankenPHP\RequestBodyTooLargeException` dès que la limite est atteinte, de sorte qu'un corps tronqué n'est jamais confondu avec un corps complet.
+
+### Corps de requête incomplets
+
+Si le corps ne peut pas être lu entièrement (le client ferme la connexion avant la fin du corps, le corps se termine avant le `Content-Length` annoncé, un corps envoyé par morceaux n'est pas terminé, un flux HTTP/2 ou HTTP/3 est réinitialisé, ou `request_body_timeout` expire), FrankenPHP rejette la requête avec une réponse `400 Bad Request`, ou `408 Request Timeout` en cas de délai dépassé.
+Si PHP lit le corps avant le démarrage du script, le script ne s'exécute pas.
+Si le script lit le corps lui-même, via `php://input` ou `request_parse_body()`, la lecture lève une exception `FrankenPHP\RequestBodyIncompleteException`, de sorte qu'un corps tronqué n'est jamais confondu avec un corps complet. Si aucun en-tête n'a encore été envoyé, la réponse 400 ou 408 remplace la sortie du script.
+`FrankenPHP\RequestBodyIncompleteException` et `FrankenPHP\RequestBodyTooLargeException` étendent toutes deux `FrankenPHP\RequestBodyException`, un seul `catch` permet donc de gérer les deux. Après l'une ou l'autre, `php://input` renvoie une chaîne vide.
 
 ## Activer le mode debug
 

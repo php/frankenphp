@@ -5,7 +5,7 @@ description: FrankenPHP ve Caddy'yi Caddyfile, JSON veya ortam değişkenleri ar
 
 # Konfigürasyon
 
-FrankenPHP, Caddy, asıl [Mercure](mercure.md) ve [Vulcain](https://vulcain.rocks) modülleri, [Caddy tarafından desteklenen formatlar](https://caddyserver.com/docs/getting-started#your-first-config) kullanılarak yapılandırılabilir.
+FrankenPHP, Caddy ve ayrıca [Mercure](mercure.md) ve [Vulcain](https://vulcain.rocks) modülleri, [Caddy tarafından desteklenen formatlar](https://caddyserver.com/docs/getting-started#your-first-config) kullanılarak yapılandırılabilir.
 
 En yaygın format, basit, insan tarafından okunabilir bir metin formatı olan `Caddyfile`'dır.
 Varsayılan olarak, FrankenPHP mevcut dizinde bir `Caddyfile` arayacaktır.
@@ -185,7 +185,7 @@ route {
 ```caddyfile
 php_server [<matcher>] {
 	root <directory> # Sitenin kök klasörünü ayarlar. Varsayılan: `root` yönergesi.
-	split_path <delim...> # URI'yi iki parçaya bölmek için alt dizgeleri ayarlar. İlk eşleşen alt dizge bir yol segmentini bitiren "yol bilgisini" yoldan ayırmak için kullanılır. İlk parça eşleşen alt dizeyle sonlandırılır ve gerçek kaynak (CGI betiği) adı olarak kabul edilir. İkinci parça betiğin kullanması için PATH_INFO olarak ayarlanacaktır. Varsayılan: `.php`
+	split_path <delim...> # URI'yi iki parçaya bölmek için alt dizgeleri ayarlar. Bir yol segmentini bitiren ilk eşleşen alt dizge, "yol bilgisini" yoldan ayırmak için kullanılır. İlk parça eşleşen alt dizeyle sonlandırılır ve gerçek kaynak (CGI betiği) adı olarak kabul edilir. İkinci parça betiğin kullanması için PATH_INFO olarak ayarlanacaktır. Varsayılan: `.php`
 	resolve_root_symlink false # Varsa, sembolik bir bağlantıyı değerlendirerek `root` dizininin gerçek değerine çözümlenmesini devre dışı bırakır (varsayılan olarak etkindir).
 	name <name> # Bu sunucu için, işçileri, metrikleri ve günlükleri ilişkilendirmek için kullanılan adı ayarlar. Varsayılan: kapsayan rotanın ilk ana bilgisayar eşleştiricisi veya ilk dinleyici adresi.
 	env <key> <value> # Ek bir ortam değişkenini verilen değere ayarlar. Birden fazla ortam değişkeni için birden fazla kez belirtilebilir.
@@ -193,7 +193,7 @@ php_server [<matcher>] {
 	file_server { # Yerleşik file_server yönergesini yapılandırır. root hariç tüm file_server seçeneklerini kabul eder, ör. `precompressed zstd br gzip`.
 		<options...>
 	}
-	request_body_timeout <duration> # İstek gövdesi okumalarında bir boşta kalma zaman aşımı ayarlar: takılan (yavaş POST) bir istemci kesilirken, herhangi bir boyuttaki sürekli bir yükleme başarılı olur. Varsayılan: 60s. Devre dışı bırakmak için 0 olarak ayarlayın.
+	request_body_timeout <duration> # İstek gövdesi okumalarında bir boşta kalma zaman aşımı ayarlar: takılan (yavaş POST) bir istemcinin bağlantısı 408 ile kesilir ve betik eksik gövdeyle çalıştırılmaz, herhangi bir boyuttaki sürekli bir yükleme ise başarılı olur. Varsayılan: 60s. Devre dışı bırakmak için 0 olarak ayarlayın.
 	worker { # Bu sunucuya özgü bir işçi oluşturur. Birden fazla işçi için birden fazla kez belirtilebilir.
 		file <path> # İşçi betiğinin yolunu ayarlar, php_server köküne göre göreceli olabilir
 		num <num> # Başlatılacak PHP iş parçacığı sayısını ayarlar, varsayılan değer mevcut CPU'ların 2 katıdır
@@ -327,11 +327,11 @@ PHP yapılandırmasını `Caddyfile` içindeki `php_ini` yönergesini kullanarak
 ### HTTPS'i devre dışı bırakma
 
 Varsayılan olarak, FrankenPHP `localhost` dahil tüm ana bilgisayar adları için HTTPS'i otomatik olarak etkinleştirir.
-HTTPS'i devre dışı bırakmak isterseniz (örneğin bir geliştirme ortamında), `SERVER_NAME` ortam değişkenini `http://` veya `:80` olarak ayarlayabilirsiniz:
+HTTPS'i devre dışı bırakmak isterseniz (örneğin bir geliştirme ortamında), `SERVER_NAME` ortam değişkenini `http://` veya `:80` olarak ayarlayabilirsiniz.
 
 Alternatif olarak, [Caddy belgelerinde](https://caddyserver.com/docs/automatic-https#activation) açıklanan diğer tüm yöntemleri kullanabilirsiniz.
 
-Eğer `localhost` ana bilgisayar adı yerine `127.0.0.1` IP adresiyle HTTPS kullanmak isterseniz, lütfen [bilinen sorunlar](known-issues.md#using-https127001-with-docker) bölümünü okuyun.
+Eğer `localhost` ana bilgisayar adı yerine `127.0.0.1` IP adresiyle HTTPS kullanmak isterseniz, lütfen [bilinen sorunlar](known-issues.md#docker-ile-https127001-kullanımı) bölümünü okuyun.
 
 ### Tam çift yönlü (HTTP/1)
 
@@ -350,7 +350,8 @@ Bu, `Caddyfile`'daki global seçeneklere eklenmesi gereken isteğe bağlı bir y
 > [!CAUTION]
 >
 > Bu seçeneği etkinleştirmek, tam çift yönlü desteği olmayan eski HTTP/1.x istemcilerinin kilitlenmesine neden olabilir.
-> Bu, `CADDY_GLOBAL_OPTIONS` ortam yapılandırması kullanılarak da yapılandırılabilir:
+
+Bu, `CADDY_GLOBAL_OPTIONS` ortam yapılandırması kullanılarak da yapılandırılabilir:
 
 ```sh
 CADDY_GLOBAL_OPTIONS="servers {
@@ -373,6 +374,13 @@ request_body {
 Daha büyük gövdeye sahip istekler `413 Request Entity Too Large` yanıtı alır.
 PHP, komut dosyası başlamadan önce gövdeyi okursa (`Content-Type` içeren `POST` istekleri, formlar ve dosya yüklemeleri gibi), komut dosyası çalışmaz.
 Komut dosyası gövdeyi `php://input` veya `request_parse_body()` aracılığıyla kendisi okursa, sınıra ulaşıldığında okuma bir `FrankenPHP\RequestBodyTooLargeException` fırlatır, böylece kesilmiş bir gövde asla tam bir gövde olarak algılanmaz.
+
+### Eksik istek gövdeleri
+
+Gövde tamamen okunamazsa (istemci gövdenin sonundan önce bağlantıyı kapatırsa, gövde bildirilen `Content-Length` değerinden önce biterse, parçalı (chunked) bir gövde sonlandırılmazsa, bir HTTP/2 veya HTTP/3 akışı sıfırlanırsa ya da `request_body_timeout` süresi dolarsa), FrankenPHP isteği `400 Bad Request` yanıtıyla, zaman aşımında ise `408 Request Timeout` yanıtıyla reddeder.
+PHP, komut dosyası başlamadan önce gövdeyi okursa, komut dosyası çalışmaz.
+Komut dosyası gövdeyi `php://input` veya `request_parse_body()` aracılığıyla kendisi okursa, okuma bir `FrankenPHP\RequestBodyIncompleteException` fırlatır, böylece kesilmiş bir gövde asla tam bir gövde olarak algılanmaz. Henüz hiçbir başlık gönderilmediyse, komut dosyasının çıktısının yerini 400 veya 408 yanıtı alır.
+`FrankenPHP\RequestBodyIncompleteException` ve `FrankenPHP\RequestBodyTooLargeException`, `FrankenPHP\RequestBodyException` sınıfını genişletir, bu nedenle tek bir `catch` her ikisini de yakalar. Bunlardan biri fırlatıldıktan sonra `php://input` boş bir dize olarak okunur.
 
 ## Hata ayıklama modunu etkinleştirme
 

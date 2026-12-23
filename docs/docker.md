@@ -1,5 +1,5 @@
 ---
-title: FrankenPHP Docker image: build, configure, extend
+title: "FrankenPHP Docker image: build, configure, extend"
 description: Build custom FrankenPHP Docker images, install PHP extensions and Caddy modules, run as non-root, harden with distroless, and enable worker mode by default.
 ---
 
@@ -43,7 +43,7 @@ useful environment variables is provided in the image.
 
 ## How to install more PHP extensions
 
-The [`docker-php-extension-installer`](https://github.com/mlocati/docker-php-extension-installer) script is provided in the base image.
+The [`install-php-extensions`](https://github.com/mlocati/install-php-extensions) tool is provided in the base image.
 Adding additional PHP extensions is straightforward:
 
 ```dockerfile

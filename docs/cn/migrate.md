@@ -166,9 +166,9 @@ volumes:
   caddy_config:
 ```
 
-如果您需要额外的 PHP 扩展，请参阅[构建自定义 Docker 镜像](docker.md#如何安装更多php扩展)。
+如果您需要额外的 PHP 扩展，请参阅[构建自定义 Docker 镜像](docker.md#如何安装更多-php-扩展)。
 
-对于特定框架的 Docker 设置，请参阅 [Symfony Docker](https://github.com/dunglas/symfony-docker) 和[使用 FrankenPHP Docker 镜像运行 Laravel](laravel.md#使用frankenphp-docker镜像运行laravel)。
+对于特定框架的 Docker 设置，请参阅 [Symfony Docker](https://github.com/dunglas/symfony-docker) 和[使用 FrankenPHP Docker 镜像运行 Laravel](laravel.md#使用-frankenphp-docker-镜像运行-laravel)。
 
 ## 步骤 5：考虑 Worker 模式（可选）
 
@@ -186,9 +186,9 @@ example.com {
 }
 ```
 
-> [!注意]
+> [!CAUTION]
 >
-> Worker 模式将您的应用程序保留在内存中，跨越多个请求。请确保您的代码不依赖于请求之间全局状态的重置。像 [Symfony](worker.md#symfony的worker-模式)、[Laravel](laravel.md#laravel-octane) 和 [API Platform](https://api-platform.com) 等框架原生支持此模式。
+> Worker 模式将您的应用程序保留在内存中，跨越多个请求。请确保您的代码不依赖于请求之间全局状态的重置。像 [Symfony](worker.md#适用于-symfony-的-worker-模式)、[Laravel](laravel.md#laravel-octane) 和 [API Platform](https://api-platform.com) 等框架原生支持此模式。
 
 ## 您可以移除什么
 

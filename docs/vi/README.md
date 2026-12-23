@@ -40,7 +40,7 @@ Gói lưu trữ cho Windows đi kèm tệp nhị phân PHP chính thức dành c
 
 [Tải xuống FrankenPHP](https://github.com/php/frankenphp/releases)
 
-Tệp nhị phân của bản phát hành mới nhất được build lại hằng ngày để cập nhật các bản vá bảo mật PHP. Xem [cách xác minh và cố định phiên bản](https://frankenphp.dev/docs/production/#standalone-binary-updates).
+Tệp nhị phân của bản phát hành mới nhất được build lại hằng ngày để cập nhật các bản vá bảo mật PHP. Xem [cách xác minh và cố định phiên bản](https://frankenphp.dev/docs/production/#cập-nhật-tệp-nhị-phân-độc-lập).
 
 ### Gói rpm
 

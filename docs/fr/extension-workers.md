@@ -1,3 +1,8 @@
+---
+title: "Workers d'extension FrankenPHP : pools de threads PHP en arrière-plan"
+description: Utilisez les workers d'extension FrankenPHP pour gérer un pool de threads PHP dédié depuis une extension Go pour les files d'attente, planificateurs, écouteurs d'événements et protocoles personnalisés.
+---
+
 # Workers d'extension
 
 Les Workers d'extension permettent à votre [extension FrankenPHP](https://frankenphp.dev/docs/extensions/) de gérer un pool dédié de threads PHP pour exécuter des tâches en arrière-plan, gérer des événements asynchrones ou implémenter des protocoles personnalisés. Cela se révèle utile pour les systèmes de files d'attente, les event listeners, les planificateurs, etc.
@@ -9,6 +14,7 @@ Les Workers d'extension permettent à votre [extension FrankenPHP](https://frank
 Si vous n'avez pas besoin de rendre le worker configurable par l'utilisateur (chemin de script fixe, nombre de threads fixe), vous pouvez simplement enregistrer le worker dans la fonction `init()`.
 
 ```go
+// Enregistrement statique d'un worker d'extension FrankenPHP
 package myextension
 
 import (
@@ -35,7 +41,7 @@ func init() {
 
 ### Dans un module Caddy (configurable par l'utilisateur)
 
-Si vous prévoyez de partager votre extension (comme une file d'attente générique ou un écouteur d'événements), vous devriez l'envelopper dans un module Caddy. Cela permet aux utilisateurs de configurer le chemin du script et le nombre de threads via leur `Caddyfile`. Cela nécessite d'implémenter l'interface `caddy.Provisioner` et de parser le Caddyfile ([voir un exemple](https://github.com/dunglas/frankenphp-queue/blob/989120d394d66dd6c8e2101cac73dd622fade334/caddy.go)).
+Si vous prévoyez de partager votre extension (comme une file d'attente générique ou un écouteur d'événements), vous devriez l'envelopper dans un module Caddy. Cela permet aux utilisateurs de configurer le chemin du script et le nombre de threads via leur `Caddyfile`. Cela nécessite d'implémenter l'interface `caddy.Provisioner` et de parser le Caddyfile ([voir l'exemple du module Caddy frankenphp-queue](https://github.com/dunglas/frankenphp-queue/blob/main/caddy.go)).
 
 ### Dans une application Go pure (intégration)
 
@@ -43,7 +49,7 @@ Si vous [intégrez FrankenPHP dans une application Go standard sans Caddy](https
 
 ## Interaction avec les workers
 
-Une fois le pool de workers actif, vous pouvez lui envoyer des tâches. Cela peut être fait à l'intérieur de [fonctions natives exportées vers PHP](https://frankenphp.dev/docs/extensions/#writing-the-extension), ou à partir de toute logique Go telle qu'un planificateur cron, un écouteur d'événements (MQTT, Kafka), ou toute autre goroutine.
+Une fois le pool de workers actif, vous pouvez lui envoyer des tâches. Cela peut être fait à l'intérieur de [fonctions natives exportées vers PHP](https://frankenphp.dev/docs/extensions/#écrire-lextension), ou à partir de toute logique Go telle qu'un planificateur cron, un écouteur d'événements (MQTT, Kafka), ou toute autre goroutine.
 
 ### Mode sans tête : `SendMessage`
 
@@ -52,6 +58,7 @@ Utilisez `SendMessage` pour passer des données brutes directement à votre scri
 #### Exemple : une extension de file d'attente asynchrone
 
 ```go
+// Extension FrankenPHP : envoyer des messages bruts à un worker via SendMessage
 // #include <Zend/zend_types.h>
 import "C"
 import (
@@ -78,11 +85,16 @@ func my_queue_push(data *C.zval) bool {
 }
 ```
 
+Une `zval` appartient au thread PHP qui l'a créée. `SendMessage` la convertit donc avec `GoValue()` et le worker reçoit sa propre valeur.
+L'originale reste la propriété de l'appelant. Les listes sont réindexées et les autres tableaux reçoivent des clés de type chaîne.
+Les types qui ne peuvent pas être convertis, comme les objets, font que `SendMessage` renvoie une erreur.
+
 ### Émulation HTTP : `SendRequest`
 
 Utilisez `SendRequest` si votre extension doit invoquer un script PHP qui s'attend à un environnement web standard (remplir `$_SERVER`, `$_GET`, etc.).
 
 ```go
+// Extension FrankenPHP : invoquer un script PHP worker via SendRequest (émulation HTTP)
 // #include <Zend/zend_types.h>
 import "C"
 import (
@@ -115,7 +127,7 @@ Le script worker PHP s'exécute dans une boucle et peut gérer à la fois les me
 
 ```php
 <?php
-// Gérer à la fois les messages bruts et les requêtes HTTP dans la même boucle
+// Script worker d'extension FrankenPHP : gère les messages bruts et les requêtes HTTP
 $handler = function ($payload = null) {
     // Cas 1 : Mode Message
     if ($payload !== null) {
@@ -145,6 +157,7 @@ FrankenPHP fournit des hooks pour exécuter du code Go à des points spécifique
 ### Exemple
 
 ```go
+// Worker d'extension FrankenPHP avec des hooks de cycle de vie
 package myextension
 
 import (
@@ -159,13 +172,13 @@ func init() {
 
         // Démarrage du Serveur (Global)
         frankenphp.WithWorkerOnServerStartup(func() {
-            fmt.Println("Extension : Démarrage du serveur...")
+            fmt.Println("Extension: Server starting up...")
         }),
 
         // Thread Prêt (Par Thread)
         // Note : La fonction accepte un entier représentant l'ID du Thread
         frankenphp.WithWorkerOnReady(func(id int) {
-            fmt.Printf("Extension : Le thread worker #%d est prêt.\n", id)
+            fmt.Printf("Extension: Worker thread #%d is ready.\n", id)
         }),
     )
 }

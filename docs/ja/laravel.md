@@ -1,6 +1,11 @@
+---
+title: FrankenPHPでLaravelを実行する（Docker、Octane、スタンドアロンバイナリ）
+description: Dockerイメージ、ローカルインストール、Laravel Octane、または埋め込みスタンドアロンバイナリを使用して、LaravelアプリケーションをFrankenPHPで実行する方法。
+---
+
 # Laravel
 
-## Docker
+## FrankenPHPのDockerイメージでLaravelを実行する
 
 FrankenPHPを使用して[Laravel](https://laravel.com)のWebアプリケーションを配信するのは簡単で、公式Dockerイメージの`/app`ディレクトリにプロジェクトをマウントするだけです。
 
@@ -12,14 +17,15 @@ docker run -p 80:80 -p 443:443 -p 443:443/udp -v $PWD:/app dunglas/frankenphp
 
 お楽しみください！
 
-## ローカルインストール
+## FrankenPHPでLaravelをローカルにインストールする
 
 または、ローカルマシンでFrankenPHPを使用してLaravelプロジェクトを実行することもできます：
 
-1. [使用しているシステムに対応するバイナリをダウンロードします](../#standalone-binary)
+1. [使用しているシステムに対応するバイナリをダウンロードします](../#スタンドアロンバイナリ)
 2. Laravelプロジェクトのルートディレクトリに`Caddyfile`という名前のファイルを作成し、以下の設定を追加します：
 
    ```caddyfile
+   # Caddyfile
    {
    	frankenphp
    }
@@ -76,6 +82,8 @@ php artisan octane:frankenphp
 > [!TIP]
 > 構造化されたJSONログ（ログ分析ソリューションを使用する際に便利）を取得するには、明示的に`--log-level`オプションを指定してください。
 
+[OctaneでMercureを使用する方法](#mercureのサポート)も参照してください。
+
 詳しくは[Laravel Octaneの公式ドキュメント](https://laravel.com/docs/octane)をご覧ください。
 
 ## Laravelアプリのスタンドアロンバイナリ化
@@ -88,6 +96,7 @@ LaravelアプリをLinux用のスタンドアロンバイナリとしてパッ�
 1. アプリのリポジトリに`static-build.Dockerfile`という名前のファイルを作成します：
 
    ```dockerfile
+   # static-build.Dockerfile
    FROM --platform=linux/amd64 dunglas/frankenphp:static-builder-gnu
    # バイナリをmusl-libcシステムで実行する場合は、static-builder-musl を使用してください
 
@@ -164,13 +173,52 @@ LaravelアプリをLinux用のスタンドアロンバイナリとしてパッ�
 Laravelはアップロードされたファイルやキャッシュ、ログなどをデフォルトでアプリケーションの`storage/`ディレクトリに保存します。
 しかし、これは埋め込みアプリケーションには適していません。なぜなら、アプリの新しいバージョンごとに異なる一時ディレクトリに展開されるためです。
 
-この問題を回避するには、`LARAVEL_STORAGE_PATH`環境変数を設定（例：`.env`ファイル内）するか、 `Illuminate\Foundation\Application::useStoragePath()`メソッドを呼び出して、一時ディレクトリの外にある任意のディレクトリを使用してください。
+この問題を回避するには、`LARAVEL_STORAGE_PATH`環境変数を設定（例：`.env`ファイル内）するか、`Illuminate\Foundation\Application::useStoragePath()`メソッドを呼び出して、一時ディレクトリの外にある任意のディレクトリを使用してください。
+
+### Mercureのサポート
+
+[Mercure](https://mercure.rocks)は、Laravelアプリにリアルタイム機能を追加する優れた方法です。
+FrankenPHPには[Mercureのサポートが標準で含まれています](mercure.md)。
+
+[Octane](#laravel-octane)を使用していない場合は、[Mercureのドキュメント](mercure.md)を参照してください。
+
+Octaneを使用している場合は、`config/octane.php`ファイルに以下の行を追加することでMercureのサポートを有効にできます：
+
+```php
+// config/octane.php
+// ...
+
+return [
+    // ...
+
+    'mercure' => [
+        'anonymous' => true,
+        // アクセストークンのissuerと、トークンを検証する鍵
+        'issuer' => <<<'CADDYFILE'
+        https://localhost {
+            publisher {
+                jwt !ChangeThisMercureHubJWTSecretKey!
+            }
+            subscriber {
+                jwt !ChangeThisMercureHubJWTSecretKey!
+            }
+        }
+        CADDYFILE,
+    ],
+];
+```
+
+Octaneはこの配列の各エントリを、`Caddyfile`の`mercure`ブロックに`<key> <value>`形式の行として書き込むため、[Mercureがサポートするすべてのディレクティブ](https://mercure.rocks/docs/hub/config#directives)を使用できます。
+0.xハブの`publisher_jwt`および`subscriber_jwt`ディレクティブは、互換モードでのみ動作します。移行中もこれらを使い続けるには、配列に`'protocol_version_compatibility' => 8`を追加してください。詳しくは[Mercureのドキュメント](mercure.md#mercureの有効化)を参照してください。
+
+更新のパブリッシュとサブスクライブには、[Laravel Mercure Broadcaster](https://github.com/mvanduijker/laravel-mercure-broadcaster)ライブラリの使用をお勧めします。
+または、純粋なPHPとJavaScriptで行う方法について、[Mercureのドキュメント](mercure.md)を参照してください。
 
 ### スタンドアロンバイナリでOctaneを実行する
 
 Laravel Octaneアプリもスタンドアロンバイナリとしてパッケージ化することが可能です！
 
-そのためには、[Octaneを正しくインストール](#laravel-octane)し、[前のセクション](#laravelアプリのスタンドアロンバイナリ化)で説明した手順に従ってください。
+そのためには、[Octaneを正しくインストール](#laravel-octane)し、[Laravelアプリのスタンドアロンバイナリ化に関するセクション](#laravelアプリのスタンドアロンバイナリ化)で説明した手順に従ってください。
 
 次に、Octaneを通じてワーカーモードでFrankenPHPを起動するには、以下を実行してください：
 

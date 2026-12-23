@@ -418,7 +418,7 @@ void frankenphp_update_local_thread_context(bool is_worker) {
   PG(ignore_user_abort) = is_worker ? 1 : original_user_abort_setting;
 }
 
-static void frankenphp_update_request_context() {
+static bool frankenphp_update_request_context() {
   /* the server context is stored on the go side, still SG(server_context) needs
    * to not be NULL */
   frankenphp_local_server_ctx.thread_index = thread_index;
@@ -426,13 +426,15 @@ static void frankenphp_update_request_context() {
   /* status It is not reset by zend engine, set it to 200. */
   SG(sapi_headers).http_response_code = 200;
 
-  char *authorization_header =
+  struct go_update_request_info_return info =
       go_update_request_info(thread_index, &SG(request_info));
 
   /* let PHP handle basic auth */
-  if (UNEXPECTED(authorization_header != NULL)) {
-    php_handle_auth_data(authorization_header);
+  if (UNEXPECTED(info.r0 != NULL)) {
+    php_handle_auth_data(info.r0);
   }
+
+  return info.r1;
 }
 
 static void frankenphp_free_request_context() {
@@ -804,7 +806,7 @@ static int frankenphp_worker_request_startup() {
   ZVAL_COPY_VALUE(&orig_user_error_handler, &EG(user_error_handler));
   ZVAL_UNDEF(&EG(user_error_handler));
 
-  frankenphp_update_request_context();
+  bool request_has_no_body = frankenphp_update_request_context();
 
   zend_try {
     php_output_activate();
@@ -815,6 +817,11 @@ static int frankenphp_worker_request_startup() {
 
     /* Keep the current execution context */
     sapi_activate();
+    /* Optimization: skip sapi_deactivate()'s post-body drain CGO round-trip on
+     * bodyless requests */
+    if (request_has_no_body) {
+      SG(post_read) = true;
+    }
 
 #ifdef ZEND_MAX_EXECUTION_TIMERS
     /* the worker script's php_request_startup() already installed the timeout
@@ -2112,7 +2119,7 @@ static void *php_thread(void *arg) {
     while ((scriptName = go_frankenphp_before_script_execution(thread_index))) {
       has_attempted_shutdown = false;
 
-      frankenphp_update_request_context();
+      bool request_has_no_body = frankenphp_update_request_context();
 
       if (UNEXPECTED(php_request_startup() == FAILURE)) {
         /* only the request failed, the thread can serve the next one */
@@ -2127,6 +2134,12 @@ static void *php_thread(void *arg) {
         frankenphp_free_request_context();
         go_frankenphp_after_script_execution(thread_index, EG(exit_status));
         continue;
+      }
+
+      /* Optimization: skip sapi_deactivate()'s post-body drain CGO round-trip
+       * on bodyless requests */
+      if (request_has_no_body) {
+        SG(post_read) = true;
       }
 
 #if PHP_VERSION_ID < 80500
