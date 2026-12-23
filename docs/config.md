@@ -333,7 +333,7 @@ Other differences with PHP's parsers:
 - RFC 2231 `filename*` parameters are decoded
 - an unusable `upload_tmp_dir` fails the upload with `UPLOAD_ERR_NO_TMP_DIR` instead of falling back to the system temporary directory
 - a `MAX_FILE_SIZE` field that isn't an integer is ignored
-- `memory_limit` doesn't bound multipart fields while they are parsed, only `post_max_size` does: keep it enabled, or limit the request body size
+- `memory_limit` doesn't bound bodies while they are parsed, only `post_max_size` does: keep it enabled, or limit the request body size
 
 ## Environment variables
 

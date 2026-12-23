@@ -12,7 +12,6 @@ import (
 	"math"
 	"mime"
 	"mime/multipart"
-	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -71,12 +70,14 @@ func warning(format string, args ...any) formEntry {
 	return formEntry{kind: C.FRANKENPHP_FORM_WARNING, name: fmt.Appendf(nil, format, args...)}
 }
 
+const maxChunkSize = 1 << 20
+
 // formBuffers holds the memory of a parsed body until it's copied to C, then goes back to a pool
 type formBuffers struct {
 	// registered first, so PHP deletes them even if registering the rest bails out
 	uploaded []formEntry
 	entries  []formEntry
-	// names and values share one buffer to spare the GC
+	// current chunk of the memory shared by names and values, to spare the GC
 	data       []byte
 	normalized []byte
 	protected  map[string]struct{}
@@ -88,7 +89,7 @@ var formBuffersPool = sync.Pool{New: func() any {
 
 func (b *formBuffers) release() {
 	// don't keep the memory of large bodies around
-	if cap(b.data) > 1<<20 || cap(b.entries) > 4096 {
+	if cap(b.data) > maxChunkSize || cap(b.normalized) > maxChunkSize || cap(b.entries) > 4096 {
 		return
 	}
 
@@ -99,14 +100,50 @@ func (b *formBuffers) release() {
 	formBuffersPool.Put(b)
 }
 
-// bytes stores the concatenation of parts in the shared buffer
+// reserve makes room for n more bytes after data[start:] and returns its new start.
+// It moves data[start:] only to a new chunk: growing data would copy what entries already reference.
+func (b *formBuffers) reserve(start, n int) int {
+	if cap(b.data)-len(b.data) >= n {
+		return start
+	}
+
+	current := b.data[start:]
+	size := max(min(2*cap(b.data), maxChunkSize), len(current)+max(len(current), n))
+	b.data = append(make([]byte, 0, size), current...)
+
+	return 0
+}
+
+// bytes stores the concatenation of parts
 func (b *formBuffers) bytes(parts ...string) []byte {
-	start := len(b.data)
+	n := 0
+	for _, p := range parts {
+		n += len(p)
+	}
+
+	start := b.reserve(len(b.data), n)
 	for _, p := range parts {
 		b.data = append(b.data, p...)
 	}
 
 	return b.data[start:len(b.data):len(b.data)]
+}
+
+// read stores all of r
+func (b *formBuffers) read(r io.Reader) ([]byte, error) {
+	start := len(b.data)
+	for {
+		start = b.reserve(start, 1)
+
+		n, err := r.Read(b.data[len(b.data):cap(b.data)])
+		b.data = b.data[:len(b.data)+n]
+		if err == io.EOF {
+			return b.data[start:len(b.data):len(b.data)], nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
 }
 
 // parseMediaType bounds mime.ParseMediaType(), which allocates about 50 times the size of headers full of parameters
@@ -149,6 +186,12 @@ func parseMultipart(b *formBuffers, body io.Reader, contentType string, contentL
 	limited := &io.LimitedReader{R: body, N: readLimit}
 
 	rejection := parseParts(b, multipart.NewReader(limited, boundary), limits)
+	if rejection == nil {
+		// what follows the closing boundary counts towards post_max_size, and may be cut short
+		if _, err := io.Copy(io.Discard, limited); err != nil {
+			rejection = malformed("Invalid multipart/form-data POST data: %s", err)
+		}
+	}
 
 	readBytes := readLimit - limited.N
 	if limits.postMaxSize > 0 && readBytes > limits.postMaxSize {
@@ -164,6 +207,7 @@ func parseParts(b *formBuffers, reader *multipart.Reader, limits formLimits) *fo
 	if bodyParts < 0 {
 		bodyParts = limits.maxInputVars + limits.maxFileUploads
 	}
+	maxBodyParts := bodyParts
 
 	var (
 		inputVars   int64
@@ -182,22 +226,22 @@ func parseParts(b *formBuffers, reader *multipart.Reader, limits formLimits) *fo
 		}
 
 		if bodyParts--; bodyParts < 0 {
-			return tooLarge("Multipart body parts limit exceeded %d. To increase the limit change max_multipart_body_parts in php.ini.", limits.maxMultipartBodyParts)
+			return tooLarge("Multipart body parts limit exceeded %d. To increase the limit change max_multipart_body_parts in php.ini.", maxBodyParts)
 		}
 
 		dispositionType, dispositionParams, err := parseMediaType(part.Header.Get("Content-Disposition"))
 		name, hasName := dispositionParams["name"]
-		if err != nil || dispositionType != "form-data" || !hasName {
+		filename, hasFilename := dispositionParams["filename"]
+		// only RFC 2231 parameters can encode NUL bytes: C would cut the names after they were checked here
+		if err != nil || dispositionType != "form-data" || !hasName || strings.IndexByte(name, 0) >= 0 || strings.IndexByte(filename, 0) >= 0 {
 			return malformed("File Upload Mime headers garbled")
 		}
 
-		filename, hasFilename := dispositionParams["filename"]
 		if !hasFilename {
-			start := len(b.data)
-			if b.data, err = appendRead(b.data, part); err != nil {
+			value, err := b.read(part)
+			if err != nil {
 				return malformed("Invalid multipart/form-data POST data: %s", err)
 			}
-			value := b.data[start:len(b.data):len(b.data)]
 
 			if inputVars++; inputVars > limits.maxInputVars {
 				return tooLarge("Input variables exceeded %d. To increase the limit change max_input_vars in php.ini.", limits.maxInputVars)
@@ -247,24 +291,6 @@ func parseParts(b *formBuffers, reader *multipart.Reader, limits formLimits) *fo
 		}
 
 		b.fileEntries(name, filename, mimeType, tmpName, errorCode, size)
-	}
-}
-
-// appendRead appends all of r to dst
-func appendRead(dst []byte, r io.Reader) ([]byte, error) {
-	for {
-		if len(dst) == cap(dst) {
-			dst = append(dst, 0)[:len(dst)]
-		}
-
-		n, err := r.Read(dst[len(dst):cap(dst)])
-		dst = dst[:len(dst)+n]
-		if err == io.EOF {
-			return dst, nil
-		}
-		if err != nil {
-			return dst, err
-		}
 	}
 }
 
@@ -354,19 +380,13 @@ func (b *formBuffers) fileEntries(name, filename, mimeType, tmpName string, erro
 	}
 
 	key := func(k string) []byte {
-		return b.bytes(prefix, "[", k, "]", suffix)
+		return normalizeVariable(b.bytes(prefix, "[", k, "]", suffix))
 	}
 
 	add := func(e formEntry, override bool) {
-		b.normalized = appendNormalizedVariable(b.normalized[:0], e.name)
-		if _, ok := b.protected[string(b.normalized)]; override || !ok {
+		if _, ok := b.protected[string(e.name)]; override || !ok {
 			b.entries = append(b.entries, e)
 		}
-	}
-
-	protect := func(v []byte) {
-		b.normalized = appendNormalizedVariable(b.normalized[:0], v)
-		b.protected[string(b.normalized)] = struct{}{}
 	}
 
 	// RFC 7578: don't use directory path information, full_path keeps it for folder uploads
@@ -380,16 +400,19 @@ func (b *formBuffers) fileEntries(name, filename, mimeType, tmpName string, erro
 	add(formEntry{kind: C.FRANKENPHP_FORM_FILES_STRING, name: key("type"), value: b.bytes(mimeType)}, false)
 
 	tmpNameKey := key("tmp_name")
-	protect(b.bytes(name))
-	protect(tmpNameKey)
+	b.normalized = append(b.normalized[:0], name...)
+	b.protected[string(normalizeVariable(b.normalized))] = struct{}{}
+	b.protected[string(tmpNameKey)] = struct{}{}
 
 	add(formEntry{kind: C.FRANKENPHP_FORM_FILES_STRING, name: tmpNameKey, value: b.bytes(tmpName)}, true)
 	add(formEntry{kind: C.FRANKENPHP_FORM_FILES_LONG, name: key("error"), number: errorCode}, false)
 	add(formEntry{kind: C.FRANKENPHP_FORM_FILES_LONG, name: key("size"), number: size}, false)
 }
 
-// appendNormalizedVariable appends v normalized like normalize_protected_variable() of rfc1867.c
-func appendNormalizedVariable(dst, v []byte) []byte {
+// normalizeVariable normalizes v in place like normalize_protected_variable() of rfc1867.c
+func normalizeVariable(v []byte) []byte {
+	// never longer than what was read from v
+	dst := v[:0]
 	v = bytes.TrimLeft(v, " ")
 
 	i := 0
@@ -608,8 +631,8 @@ func go_parse_multipart(threadIndex C.uintptr_t, contentType *C.char, cLimits *C
 	readBytes, rejection := parseMultipart(b, body, C.GoString(contentType), fc.request.ContentLength, limits)
 	readError := body.close()
 
-	// close() already answered for a body cut short: it isn't malformed
-	if rejection != nil && rejection.rejected.status == http.StatusBadRequest && body.failed() {
+	// close() already answered for a body cut short
+	if body.failed() {
 		removeUploads(b.uploaded)
 		b.uploaded, b.entries, rejection = b.uploaded[:0], b.entries[:0], nil
 	}
@@ -634,10 +657,8 @@ func go_parse_urlencoded(threadIndex C.uintptr_t, cBody *C.char, length C.size_t
 
 	// decode in the block handed to C: decoding never grows the data, plus a NUL per name
 	maxFields := bytes.Count(body, []byte{'&'}) + 1
-	if maxInputVars >= 0 && int64(maxFields) > int64(maxInputVars) {
-		// parseURLEncoded rejects the body before emitting more fields
-		maxFields = int(maxInputVars)
-	}
+	// parseURLEncoded rejects the body before emitting more fields
+	maxFields = int(min(int64(maxFields), max(int64(maxInputVars), 0)))
 	entriesSize := maxFields * int(unsafe.Sizeof(C.frankenphp_form_entry{}))
 	block := C.malloc(C.size_t(entriesSize + len(body) + maxFields))
 	entries := unsafe.Slice((*C.frankenphp_form_entry)(block), maxFields)

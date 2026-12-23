@@ -1900,7 +1900,9 @@ static SAPI_POST_HANDLER_FUNC(frankenphp_urlencoded_post_handler) {
     return;
   }
 
-  zend_string *body = php_stream_copy_to_mem(s, PHP_STREAM_COPY_ALL, 0);
+  /* persistent: like PHP's parser, only count the variables towards
+   * memory_limit, post_max_size bounds the body */
+  zend_string *body = php_stream_copy_to_mem(s, PHP_STREAM_COPY_ALL, 1);
   if (body == NULL) {
     return;
   }
@@ -1910,7 +1912,7 @@ static SAPI_POST_HANDLER_FUNC(frankenphp_urlencoded_post_handler) {
       frankenphp_thread_index(), ZSTR_VAL(body), ZSTR_LEN(body),
       FRANKENPHP_POST_OPTION(max_input_vars, PG(max_input_vars)),
       !throw_exceptions);
-  zend_string_release_ex(body, 0);
+  zend_string_release_ex(body, 1);
 
   frankenphp_consume_form_result(&result, arg, throw_exceptions);
 }

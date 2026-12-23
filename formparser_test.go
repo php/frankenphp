@@ -2,6 +2,7 @@ package frankenphp_test
 
 import (
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/dunglas/frankenphp"
 	"github.com/stretchr/testify/assert"
@@ -113,6 +115,10 @@ func formParserCases() []formParserCase {
 			file(" h.x", "c.txt", "text/plain", "c"),
 			file("h_x", "", "application/octet-stream", ""),
 		)},
+		{name: "whitespace in file indexes", contentType: multipartType, body: multipartBody(
+			file("b[ code]", "a.txt", "text/plain", "a"),
+			file("c[x][\ty]", "b.txt", "text/plain", "b"),
+		)},
 		{name: "urlencoded", contentType: urlencodedType, body: "a=1&b[]=2&b[]=3&c=%ZZ%41&d=x;y&e+f=g+h&&=z&k&nul=a%00b&%61%5Bx%5D=y"},
 		{name: "urlencoded trailing separator", contentType: urlencodedType, body: "a=1&"},
 	}
@@ -126,6 +132,11 @@ func formParserCases() []formParserCase {
 			)},
 			formParserCase{name: "request_parse_body post_max_size", method: http.MethodPut, query: "parse_body=" + url.QueryEscape(`{"post_max_size":10}`), contentType: multipartType, body: multipartBody(
 				field("foo", "bar"),
+			)},
+			formParserCase{name: "request_parse_body default max_multipart_body_parts", method: http.MethodPut, query: "parse_body=" + url.QueryEscape(`{"max_input_vars":1,"max_file_uploads":1,"max_multipart_body_parts":-1}`), contentType: multipartType, body: multipartBody(
+				file("e1", "", "application/octet-stream", ""),
+				file("e2", "", "application/octet-stream", ""),
+				file("e3", "", "application/octet-stream", ""),
 			)},
 			formParserCase{name: "request_parse_body urlencoded", method: http.MethodPut, query: "parse_body=null", contentType: urlencodedType, body: "a=1&b[c]=2"},
 			formParserCase{name: "request_parse_body post_max_size PHP_INT_MAX", method: http.MethodPut, query: "parse_body=" + url.QueryEscape(`{"post_max_size":9223372036854775807}`), contentType: multipartType, body: multipartBody(
@@ -229,6 +240,9 @@ func TestGoFormParserRejections(t *testing.T) {
 		{"truncated body", multipartType, "--" + formBoundary + "\r\n" + field("foo", "bar") + "\r\n--" + formBoundary + "\r\n" + file("upload", "a.txt", "text/plain", "partial"), http.StatusBadRequest, "Invalid multipart/form-data POST data"},
 		{"part without disposition", multipartType, multipartBody("Content-Type: text/plain\r\n\r\nignored"), http.StatusBadRequest, "File Upload Mime headers garbled"},
 		{"part without name", multipartType, multipartBody("Content-Disposition: form-data; filename=\"anon.txt\"\r\n\r\nanon"), http.StatusBadRequest, "File Upload Mime headers garbled"},
+		// C would cut the decoded name at the NUL byte, after the protected names were checked
+		{"NUL byte in name", multipartType, multipartBody("Content-Disposition: form-data; name*=UTF-8''f%00g; filename=\"a.txt\"\r\n\r\na"), http.StatusBadRequest, "File Upload Mime headers garbled"},
+		{"NUL byte in file name", multipartType, multipartBody("Content-Disposition: form-data; name=\"f\"; filename*=UTF-8''a.php%00.jpg\r\n\r\na"), http.StatusBadRequest, "File Upload Mime headers garbled"},
 		{"disposition other than form-data", multipartType, multipartBody("Content-Disposition: attachment; name=\"foo\"\r\n\r\nbar"), http.StatusBadRequest, "File Upload Mime headers garbled"},
 		{"content type with too many parameters", multipartType + continuations, multipartBody(field("foo", "bar")), http.StatusBadRequest, "Missing boundary in multipart/form-data POST data"},
 		{"disposition with too many parameters", multipartType, multipartBody(`Content-Disposition: form-data; name="foo"` + continuations + "\r\n\r\nbar"), http.StatusBadRequest, "File Upload Mime headers garbled"},
@@ -374,6 +388,79 @@ func TestGoFormParserPostMaxSize(t *testing.T) {
 	entries, err := os.ReadDir(tmpDir)
 	require.NoError(t, err)
 	assert.Empty(t, entries)
+}
+
+// The body doesn't end at the closing boundary
+func TestGoFormParserEpilogue(t *testing.T) {
+	tmpDir := t.TempDir()
+	body := multipartBody(field("foo", "bar"), file("upload", "a.txt", "text/plain", "a"))
+
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		for _, tc := range []struct {
+			name, body    string
+			contentLength int64
+			status        int
+		}{
+			{"small epilogue", body + "epilogue", -1, http.StatusOK},
+			{"epilogue over post_max_size", body + strings.Repeat("x", 10_000), -1, http.StatusRequestEntityTooLarge},
+			{"cut after the closing boundary", body, int64(len(body)) + 1, http.StatusBadRequest},
+		} {
+			req := httptest.NewRequest(http.MethodPost, "http://example.com/form-dump.php", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "multipart/form-data; boundary="+formBoundary)
+			req.ContentLength = tc.contentLength
+			got, resp := testRequest(req, handler, t)
+
+			assert.Equal(t, tc.status, resp.StatusCode, tc.name)
+			assert.Equal(t, tc.status == http.StatusOK, strings.Contains(got, "array ("), tc.name)
+		}
+	}, &testOptions{
+		nbParallelRequests: 1,
+		phpIni:             map[string]string{"post_max_size": "8K", "upload_tmp_dir": iniString(tmpDir)},
+		initOpts:           []frankenphp.Option{frankenphp.WithNumThreads(1), frankenphp.WithGoFormParser(true)},
+	})
+
+	entries, err := os.ReadDir(tmpDir)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
+
+// A read error that comes with the last bytes read wins over the limit these bytes exceed
+func TestGoFormParserLimitAndReadError(t *testing.T) {
+	if frankenphp.Version().VersionID < 80400 {
+		t.Skip("request_parse_body() requires PHP 8.4")
+	}
+
+	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+		marker := filepath.Join(t.TempDir(), "marker")
+		body := strings.NewReader(multipartBody(field("a", "1"), field("b", "2")))
+		req := httptest.NewRequest(http.MethodPut, "http://example.com/parse-body-then-touch.php?marker="+marker, iotest.DataErrReader(io.MultiReader(body, iotest.ErrReader(io.ErrUnexpectedEOF))))
+		req.Header.Set("Content-Type", "multipart/form-data; boundary="+formBoundary)
+
+		w := httptest.NewRecorder()
+		handler(w, req)
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		waitForThread(t, handler)
+		assert.FileExists(t, marker+"-caught", "only the read error must be thrown")
+	}, &testOptions{
+		nbParallelRequests: 1,
+		phpIni:             map[string]string{"max_input_vars": "1"},
+		initOpts:           []frankenphp.Option{frankenphp.WithNumThreads(1), frankenphp.WithGoFormParser(true)},
+	})
+}
+
+// Only registered variables count towards memory_limit, like with PHP's parser
+func TestGoFormParserURLEncodedMemoryLimit(t *testing.T) {
+	phpIni := map[string]string{"display_errors": "0", "post_max_size": "16M", "memory_limit": "8M"}
+	cases := []formParserCase{{
+		name:        "large body",
+		contentType: "application/x-www-form-urlencoded",
+		body:        strings.Repeat("x="+strings.Repeat("v", 1<<16)+"&", 200),
+	}}
+
+	expected := dumpForms(t, cases, false, "", phpIni)
+	actual := dumpForms(t, cases, true, "", phpIni)
+	assert.Contains(t, expected["large body"], "'x' => 'vvv")
+	assert.True(t, expected["large body"] == actual["large body"], "got %.200q", actual["large body"])
 }
 
 func TestGoFormParserWorkerPostMaxSize(t *testing.T) {
