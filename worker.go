@@ -3,6 +3,7 @@ package frankenphp
 // #include "frankenphp.h"
 import "C"
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"os"
@@ -40,14 +41,13 @@ type worker struct {
 }
 
 var (
-	workers             []*worker
-	workersByName       map[string]*worker
-	globalWorkersByPath map[string]*worker
-	watcherIsEnabled    bool
-	startupFailChan     chan error
+	workers          []*worker
+	workersByName    map[string]*worker
+	watcherIsEnabled bool
+	startupFailChan  chan error
 )
 
-func initWorkers(opts []workerOpt) error {
+func initWorkers(opts []workerOpt, fallback *Server) error {
 	if len(opts) == 0 {
 		return nil
 	}
@@ -59,10 +59,9 @@ func initWorkers(opts []workerOpt) error {
 
 	workers = make([]*worker, 0, len(opts))
 	workersByName = make(map[string]*worker, len(opts))
-	globalWorkersByPath = make(map[string]*worker, len(opts))
 
 	for _, o := range opts {
-		w, err := newWorker(o)
+		w, err := newWorker(o, fallback)
 		if err != nil {
 			return err
 		}
@@ -70,11 +69,13 @@ func initWorkers(opts []workerOpt) error {
 		totalThreadsToStart += w.num
 		workers = append(workers, w)
 		workersByName[w.name] = w
-		if w.server == nil {
-			globalWorkersByPath[w.fileName] = w
-			globalWorkersByPath[w.declaredFileName] = w
-		} else if err := w.server.addWorker(w); err != nil {
-			return err
+		s := w.server
+		if w.matchRequest != nil {
+			s.workersWithRequestMatcher = append(s.workersWithRequestMatcher, w)
+		} else {
+			// Match both resolved paths and document roots that keep symlinks.
+			s.workersByPath[w.fileName] = w
+			s.workersByPath[w.declaredFileName] = w
 		}
 	}
 
@@ -141,11 +142,10 @@ func resolveWorkerFile(o workerOpt) (workerOpt, error) {
 }
 
 // checkWorkerDeclaration holds the rules a set of workers must follow, so
-// Validate() and newWorker() answer the same way; pathTaken is asked for the
-// global workers with a nil server.
-func checkWorkerDeclaration(o workerOpt, nameTaken func(string) bool, pathTaken func(*Server, string) bool) error {
+// Validate() and newWorker() answer the same way.
+func checkWorkerDeclaration(o workerOpt, nameTaken, pathTaken bool) error {
 	if o.server == nil {
-		if pathTaken(nil, o.fileName) {
+		if pathTaken {
 			return fmt.Errorf("two global workers cannot have the same filename: %q", o.fileName)
 		}
 
@@ -153,50 +153,38 @@ func checkWorkerDeclaration(o workerOpt, nameTaken func(string) bool, pathTaken 
 		if o.matchRequest != nil {
 			return fmt.Errorf("worker %q has a request matcher but no server scope, use WithWorkerServerScope()", o.name)
 		}
-	} else if o.matchRequest == nil && pathTaken(o.server, o.fileName) {
+	} else if o.matchRequest == nil && pathTaken {
 		// a matcher tells the workers of a server sharing a file apart
 		return fmt.Errorf("two workers in a server cannot have the same filename: %q", o.fileName)
 	}
 
-	if nameTaken(o.name) {
+	if nameTaken {
 		return fmt.Errorf("two workers cannot have the same name: %q", o.name)
 	}
 
 	return nil
 }
 
-func newWorker(o workerOpt) (*worker, error) {
+func newWorker(o workerOpt, fallback *Server) (*worker, error) {
 	o, err := resolveWorkerFile(o)
 	if err != nil {
 		return nil, err
 	}
 
-	nameTaken := func(name string) bool { return workersByName[name] != nil }
-	pathTaken := func(server *Server, path string) bool {
-		if server == nil {
-			return globalWorkersByPath[path] != nil
-		}
-
-		return server.workersByPath[path] != nil
-	}
-
-	if err := checkWorkerDeclaration(o, nameTaken, pathTaken); err != nil {
+	server := cmp.Or(o.server, fallback)
+	if err := checkWorkerDeclaration(o, workersByName[o.name] != nil, server.workersByPath[o.fileName] != nil); err != nil {
 		return nil, err
 	}
-
-	absFileName := o.fileName
 
 	// env should always contain FRANKENPHP_WORKER and the parent php_server env
 	if o.env == nil {
 		o.env = make(PreparedEnv, 1)
 	}
 
-	// if the worker is scoped to a server, inherit the server env
-	if o.server != nil && len(o.server.env) > 0 {
-		for k, v := range o.server.env {
-			if _, exists := o.env[k]; !exists {
-				o.env[k] = v
-			}
+	// Worker settings take precedence over the server environment.
+	for k, v := range server.env {
+		if _, exists := o.env[k]; !exists {
+			o.env[k] = v
 		}
 	}
 
@@ -204,7 +192,7 @@ func newWorker(o workerOpt) (*worker, error) {
 
 	w := &worker{
 		name:                   o.name,
-		fileName:               absFileName,
+		fileName:               o.fileName,
 		declaredFileName:       o.declaredFileName,
 		matchRequest:           o.matchRequest,
 		requestOptions:         o.requestOptions,
@@ -215,7 +203,7 @@ func newWorker(o workerOpt) (*worker, error) {
 		maxConsecutiveFailures: o.maxConsecutiveFailures,
 		onThreadReady:          o.onThreadReady,
 		onThreadShutdown:       o.onThreadShutdown,
-		server:                 o.server,
+		server:                 server,
 	}
 
 	w.configureMercure(&o)

@@ -124,7 +124,7 @@ func TestTransitionThreadsWhileDoingRequests(t *testing.T) {
 	))
 
 	// try all possible permutations of transition, transition every ms
-	transitions := allPossibleTransitions(worker1Path, worker2Path)
+	transitions := allPossibleTransitions(workersByName[worker1Name], workersByName[worker2Name])
 	transitionsWG.Add(numThreads)
 	for i := range numThreads {
 		go func(thread *phpThread, start int) {
@@ -253,42 +253,25 @@ func TestFinishBootingAWorkerScript(t *testing.T) {
 }
 
 func TestReturnAnErrorIf2WorkersHaveTheSameFileName(t *testing.T) {
-	resetGlobals()
-	workers = []*worker{}
-	workersByName = map[string]*worker{}
-	globalWorkersByPath = map[string]*worker{}
-	w, err1 := newWorker(workerOpt{fileName: testDataPath + "/index.php"})
-	assert.NoError(t, err1)
-	workers = append(workers, w)
-	workersByName[w.name] = w
-	globalWorkersByPath[w.fileName] = w
-	_, err2 := newWorker(workerOpt{fileName: testDataPath + "/index.php"})
-	assert.Error(t, err2, "two workers cannot have the same filename")
+	t.Cleanup(Shutdown)
+	err := Init(WithWorkers("one", "testdata/worker.php", 1), WithWorkers("two", "testdata/worker.php", 1))
+	assert.ErrorContains(t, err, "two global workers cannot have the same filename")
 }
 
 func TestReturnAnErrorIf2ModuleWorkersHaveTheSameName(t *testing.T) {
-	resetGlobals()
-	workers = []*worker{}
-	workersByName = map[string]*worker{}
-	w, err1 := newWorker(workerOpt{fileName: testDataPath + "/index.php", name: "workername"})
-	assert.NoError(t, err1)
-	workers = append(workers, w)
-	workersByName[w.name] = w
-	_, err2 := newWorker(workerOpt{fileName: testDataPath + "/hello.php", name: "workername"})
-	assert.Error(t, err2, "two workers cannot have the same name")
+	t.Cleanup(Shutdown)
+	err := Init(WithWorkers("same", "testdata/worker.php", 1), WithWorkers("same", "testdata/hello.php", 1))
+	assert.ErrorContains(t, err, "two workers cannot have the same name")
 }
 
 func getDummyWorker(t *testing.T, fileName string) *worker {
 	t.Helper()
 
-	if workers == nil {
-		workers = []*worker{}
-	}
-
-	worker, _ := newWorker(workerOpt{
+	worker, err := newWorker(workerOpt{
 		fileName: testDataPath + "/" + fileName,
 		num:      1,
-	})
+	}, &Server{logger: globalLogger})
+	assert.NoError(t, err)
 	workers = append(workers, worker)
 
 	return worker
@@ -308,7 +291,7 @@ func assertRequestBody(t *testing.T, url string, expected string) {
 }
 
 // create a mix of possible transitions of workers and regular threads
-func allPossibleTransitions(worker1Path string, worker2Path string) []func(*phpThread) {
+func allPossibleTransitions(first, second *worker) []func(*phpThread) {
 	return []func(*phpThread){
 		convertToRegularThread,
 		func(thread *phpThread) { thread.shutdown() },
@@ -317,9 +300,9 @@ func allPossibleTransitions(worker1Path string, worker2Path string) []func(*phpT
 				_ = thread.boot()
 			}
 		},
-		func(thread *phpThread) { convertToWorkerThread(thread, globalWorkersByPath[worker1Path]) },
+		func(thread *phpThread) { convertToWorkerThread(thread, first) },
 		convertToInactiveThread,
-		func(thread *phpThread) { convertToWorkerThread(thread, globalWorkersByPath[worker2Path]) },
+		func(thread *phpThread) { convertToWorkerThread(thread, second) },
 		convertToInactiveThread,
 	}
 }
@@ -410,16 +393,18 @@ func TestContextAndLoggerMustNotBeNil(t *testing.T) {
 	assert.NotNil(t, log, "logger is defined if all threads are inactive")
 	assert.NotNil(t, ctx, "context is defined if all threads are inactive")
 
-	fc := newContextFromMessage(nil, nil, nil, &worker{})
+	t.Cleanup(unregisterServers)
+	w := &worker{server: registerServers(nil)}
+	fc := newContextFromMessage(nil, nil, nil, w)
 	assert.NotNil(t, fc.logger, "logger is defined for message context")
 	assert.NotNil(t, fc.ctx, "context is defined for message context")
 
 	r := httptest.NewRequest("GET", "http://localhost/index.php", nil)
-	fc, _ = newContextFromRequest(r, nil, fallbackServer)
+	fc, _ = newContextFromRequest(r, nil, w.server)
 	assert.NotNil(t, fc.logger, "logger is defined for request context")
 	assert.NotNil(t, fc.ctx, "context is defined for request context")
 
-	fc, _ = newWorkerDummyContext(&worker{})
+	fc, _ = newWorkerDummyContext(w)
 	assert.NotNil(t, fc.logger, "logger is defined for worker dummy context")
 	assert.NotNil(t, fc.ctx, "context is defined for worker dummy context")
 }

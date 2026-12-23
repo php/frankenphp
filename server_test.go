@@ -119,6 +119,7 @@ func TestServer(t *testing.T) {
 			frankenphp.WithPhpIni(map[string]string{"display_errors": "1"}),
 			frankenphp.WithServer(server1),
 			frankenphp.WithServer(server2),
+			frankenphp.WithWorkers("global", testDataDir+"worker-with-counter.php", 1),
 			frankenphp.WithWorkers("counter", testDataDir+"worker-with-counter.php", 1, frankenphp.WithWorkerServerScope(server1)),
 			frankenphp.WithWorkers("match", testDataDir+"worker-with-counter.php", 1,
 				frankenphp.WithWorkerServerScope(server2),
@@ -142,6 +143,7 @@ func TestServer(t *testing.T) {
 		assert.Equal(t, "requests:2", body4, "could not access the worker by matcher on server 2")
 		assert.Contains(t, body5, "I am by birth a Genevese (i not set)", "could not access the worker by path on server 2")
 		assert.ErrorIs(t, err6, frankenphp.ErrInvalidScriptPath, "the matcher worker is scoped to server 2, so server 1 has no script for this path")
+		assert.Equal(t, "requests:1", serverGet(t, server2, "http://example.com/worker-with-counter.php"), "only server 2 falls back to the global worker")
 	})
 
 	t.Run("request_matcher_clears_script_vars", func(t *testing.T) {
@@ -260,6 +262,9 @@ func TestServer(t *testing.T) {
 		server, _ := frankenphp.NewServer(testDataDir)
 
 		assert.ErrorIs(t, server.ServeHTTP(nil, nil), frankenphp.ErrNotRunning)
+		r, err := frankenphp.NewRequestWithContext(httptest.NewRequest(http.MethodGet, "/index.php", nil))
+		require.NoError(t, err)
+		assert.ErrorIs(t, frankenphp.ServeHTTP(nil, r), frankenphp.ErrNotRunning)
 	})
 
 	t.Run("server_logger", func(t *testing.T) {
