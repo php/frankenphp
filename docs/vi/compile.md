@@ -12,7 +12,7 @@ Ngoài ra, bạn cũng có thể tạo [bản build tĩnh hoàn toàn hoặc g�
 
 > [!NOTE]
 >
-> Để biên dịch FrankenPHP trên Windows, hãy làm theo [mục Phát triển trên Windows trong tài liệu đóng góp](https://frankenphp.dev/docs/contributing/#windows-development).
+> Để biên dịch FrankenPHP trên Windows, hãy làm theo [mục Phát triển trên Windows trong tài liệu đóng góp](https://frankenphp.dev/docs/contributing/#phát-triển-trên-windows).
 
 ## Cài đặt PHP
 
@@ -121,6 +121,11 @@ xcaddy build \
 
 ```
 
+Để build không kèm Brotli, thêm `nobrotli` vào `XCADDY_GO_BUILD_FLAGS` và xóa
+`--with github.com/dunglas/caddy-cbrotli` khỏi lệnh trên.
+Build tag này tắt hỗ trợ Brotli của FrankenPHP, nhưng không loại bỏ các Caddy module được thêm tường minh.
+Nếu giữ lại module `caddy-cbrotli`, bạn vẫn cần thư viện Brotli, ngay cả khi dùng `nobrotli`.
+
 > [!TIP]
 >
 > Nếu bạn đang sử dụng musl libc (mặc định trên Alpine Linux) cùng Symfony,
@@ -140,3 +145,6 @@ curl -L https://github.com/php/frankenphp/archive/refs/heads/main.tar.gz | tar x
 cd frankenphp-main/caddy/frankenphp
 CGO_CFLAGS=$(php-config --includes) CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" go build -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim
 ```
+
+Để build không kèm Brotli, thêm `nobrotli` vào danh sách `-tags` ở trên.
+Cách này cũng loại bỏ Brotli Caddy module được lệnh đi kèm import, nên không cần thư viện Brotli.

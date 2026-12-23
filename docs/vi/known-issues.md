@@ -12,7 +12,6 @@ Các extension sau đã được xác nhận không tương thích với Franken
 | Tên                                                                                                         | Lý do           | Giải pháp thay thế                                                                                                                                                              |
 | ----------------------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [imap](https://www.php.net/manual/imap.installation.php)                                                    | Không an toàn đa thread (Not thread-safe) | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
-| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/introduction-new-relic-php/) | Không an toàn đa thread (Not thread-safe) | -                                                                                                                                                                               |
 | [pcov](https://github.com/krakjoe/pcov)                                                                     | Không an toàn đa thread ([SIGSEGV ở chế độ cổ điển](https://github.com/krakjoe/pcov/issues/132)) | Thu thập độ phủ mã nguồn bằng CLI SAPI (chạy PHPUnit/Pest bên ngoài FrankenPHP) |
 
 ## Các PHP extension có lỗi khi dùng chung
@@ -21,9 +20,9 @@ Các extension sau có lỗi đã biết và hành vi bất thường khi sử d
 
 | Tên                                           | Vấn đề                                                                                                                                                                                                                                                 |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [datadog](https://github.com/DataDog)         | Gặp tình trạng mất ổn định khi profiling FrankenPHP. Lỗi này đang được [DataDog theo dõi xử lý](https://github.com/DataDog/dd-trace-php/issues/3729).                                                                                                   |
-| [blackfire](https://blackfire.io/)            | [Hỗ trợ FrankenPHP đang ở giai đoạn beta và chưa đầy đủ tính năng](https://docs.blackfire.io/php/integrations/frankenphp).                                                                                                                             |
+| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support) | Không hỗ trợ theo dõi tệp cho worker (`watch`) và hot reload (`hot_reload`). |
 | [imagick](https://github.com/Imagick/imagick) | Các thread OpenMP của ImageMagick xung đột với thread của FrankenPHP, gây mất ổn định và sập tiến trình. Khắc phục bằng cách tắt đa thread của ImageMagick qua `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` hoặc biên dịch ImageMagick với `--disable-openmp`. OpenMP đã được tắt sẵn trong các tệp nhị phân tĩnh và các gói `apt`/`apk`/`rpm` chính thức, do đó chỉ các Docker image và bản cài Homebrew bị ảnh hưởng. |
+| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Yêu cầu phiên bản beta dành cho FrankenPHP. [Bản beta cho FrankenPHP](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) hỗ trợ ZTS ở chế độ cổ điển và chế độ worker. [Yêu cầu quyền truy cập bản beta](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302). |
 
 ## Vượt giới hạn bộ nhớ cứng (hard memory limit) của PHP làm dừng toàn bộ máy chủ
 
@@ -123,7 +122,7 @@ do
     index=$((index+1))
 done
 
-/usr/local/bin/frankenphp php-cli ${args[@]}
+/usr/local/bin/frankenphp php-cli "${args[@]}"
 ```
 
 Sau đó đặt biến môi trường `PHP_BINARY` trỏ tới đường dẫn script `php` vừa tạo và chạy Composer:

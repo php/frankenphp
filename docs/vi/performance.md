@@ -1,6 +1,6 @@
 ---
 title: Hướng dẫn tối ưu hóa hiệu năng FrankenPHP
-description: Tinh chỉnh FrankenPHP để đạt thông lượng cao hơn và độ trễ thấp hơn thông qua số lượng thread, chế độ worker, glibc so với musl, Go runtime, OPcache và các tùy chọn Caddyfile.
+description: Tinh chỉnh FrankenPHP để đạt thông lượng cao hơn và độ trễ thấp hơn thông qua số lượng thread, chế độ worker, glibc so với musl, Go runtime, OPcache, JIT và các tùy chọn Caddyfile.
 ---
 
 # Hiệu năng
@@ -29,7 +29,10 @@ Chúng tôi khuyến nghị mạnh mẽ việc điều chỉnh các giá trị n
 Dù biết trước chính xác lưu lượng truy cập luôn là điều lý tưởng, các ứng dụng thực tế thường khó đoán định hơn.
 Tùy chọn [cấu hình](config.md#cấu-hình-caddyfile) `max_threads` cho phép FrankenPHP tự động tạo thêm thread trong quá trình chạy tới giới hạn đã định.
 `max_threads` giúp bạn xác định số lượng thread cần thiết cho lưu lượng thực tế và giúp máy chủ chịu đựng tốt hơn khi độ trễ tăng đột biến.
-Nếu đặt là `auto`, giới hạn sẽ được ước tính dựa trên `memory_limit` trong tệp `php.ini` của bạn. Nếu không thể ước tính,
+Nếu đặt là `auto`, giới hạn sẽ được ước tính bằng cách chia bộ nhớ khả dụng cho `memory_limit` trong tệp `php.ini` của bạn.
+Bộ nhớ khả dụng là bộ nhớ của hệ thống, nhưng không vượt quá giới hạn bộ nhớ của Go runtime: `frankenphp run` và `frankenphp php-server`
+đặt giới hạn này bằng 90% giới hạn bộ nhớ của container, hoặc của bộ nhớ hệ thống nếu container không có giới hạn (`AUTOMEMLIMIT` thay đổi tỷ lệ này),
+còn `GOMEMLIMIT` đặt giới hạn một cách tường minh. Nếu không thể ước tính, chẳng hạn khi chạy ngoài Linux mà không có `GOMEMLIMIT`,
 `auto` sẽ mặc định gấp đôi số thread khởi chạy lúc khởi động. Lưu ý rằng `auto` có thể ước tính thấp hơn đáng kể so với số thread thực sự cần thiết.
 `max_threads` tương tự như [pm.max_children](https://www.php.net/manual/install.fpm.configuration.php#pm.max-children) của PHP-FPM. Điểm khác biệt chính là FrankenPHP dùng thread thay vì
 tiến trình (process) và tự động điều phối chúng giữa các script worker khác nhau và chế độ cổ điển khi cần.
@@ -96,7 +99,7 @@ php_server {
 }
 ```
 
-Cách này có thể giảm đáng kể số lượng thao tác truy cập tệp không cần thiết.
+Cách này có thể giảm đáng kể số lượng thao tác truy cập tệp không cần thiết (giảm khoảng 6% thời gian CPU cho mỗi request với một ứng dụng Symfony ở chế độ worker).
 Cấu hình tương đương cho chế độ worker như sau:
 
 ```caddyfile
@@ -176,6 +179,71 @@ Cụ thể:
 
 Để biết thêm chi tiết, hãy đọc [tài liệu tối ưu hóa hiệu năng của Symfony](https://symfony.com/doc/current/performance.html)
 (hầu hết các mẹo đều hữu ích ngay cả khi bạn không dùng Symfony).
+
+### OPcache
+
+Các giới hạn mặc định của OPcache được thiết lập cho ứng dụng nhỏ.
+Với ứng dụng dựa trên framework chạy trên production, hãy tăng các giới hạn này:
+
+```caddyfile
+{
+	frankenphp {
+		php_ini {
+			opcache.memory_consumption 256
+			opcache.interned_strings_buffer 64
+			opcache.max_accelerated_files 32531
+			opcache.validate_timestamps 0
+		}
+	}
+}
+```
+
+Khi `opcache.validate_timestamps` được đặt thành `0`, PHP không bao giờ kiểm tra xem script có thay đổi hay không:
+hãy khởi động lại tiến trình FrankenPHP sau mỗi lần triển khai, vì việc tải lại cấu hình hoặc khởi động lại worker vẫn giữ nguyên các script đã lưu đệm.
+
+### JIT
+
+PHP đi kèm [trình biên dịch JIT](https://www.php.net/manual/opcache.configuration.php#ini.opcache.jit) nhưng mặc định tắt.
+Bật tracing JIT giúp tăng tốc hầu hết ứng dụng, đặc biệt ở chế độ worker:
+
+```caddyfile
+{
+	frankenphp {
+		php_ini {
+			opcache.jit tracing
+		}
+	}
+}
+```
+
+Kết quả đo trên Linux với PHP 8.6, tính theo thời gian CPU cho mỗi request:
+
+| Ứng dụng | Chế độ cổ điển | Chế độ worker         |
+| -------- | -------------- | --------------------- |
+| Symfony  | -5%            | -10% đến -15%         |
+| Laravel  | -6%            | -7% đến -13% (Octane) |
+
+Mặc định, JIT lưu mã đã biên dịch trong một bộ đệm 64 MB (`opcache.jit_buffer_size`).
+Nếu `opcache_get_status()['jit']['buffer_free']` giảm xuống `0`, JIT sẽ ngừng biên dịch mã mới: hãy tăng kích thước bộ đệm.
+
+Nếu gặp sự cố sập tiến trình khi dùng JIT, hãy tắt nó bằng `opcache.jit disable` và [báo cáo lỗi](https://github.com/php/php-src/issues).
+
+## Sử dụng tên HTTP header ở dạng chuẩn tắc
+
+FrankenPHP lưu các response header theo dạng chuẩn tắc (canonical) của Go:
+chữ cái đầu tiên và mọi chữ cái đứng sau dấu gạch nối được viết hoa, các chữ cái còn lại viết thường (`Content-Type`, `X-Request-Id`).
+Khi tên header được đặt bằng `header()`, hoặc thông qua framework như `$response->headers->set()` của Symfony, ở dạng chữ thường,
+Go sẽ cấp phát một bản sao dạng chuẩn tắc của tên đó cho mỗi response.
+
+```php
+header('x-request-id: '.$id); // bị sao chép thành "X-Request-Id" ở mỗi response
+header('X-Request-Id: '.$id); // được dùng nguyên trạng
+```
+
+Mỗi tên viết thường tốn khoảng 15 ns và một lần cấp phát bộ nhớ nhỏ cho mỗi response.
+Lợi ích tuy nhỏ nhưng không mất gì: tên header không phân biệt chữ hoa chữ thường, và Apache cũng như NGINX với PHP-FPM xử lý cả hai cách viết như nhau.
+
+Hãy giữ cách viết thông dụng của các tên chứa từ viết tắt, chẳng hạn `ETag` và `WWW-Authenticate`.
 
 ## Chia tách thread pool của FrankenPHP cho các endpoint chạy chậm
 
