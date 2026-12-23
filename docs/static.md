@@ -66,7 +66,7 @@ The defaults live in [`craft.yml`](https://github.com/php/frankenphp/blob/main/c
 
 To reduce the size of the binary and to reduce the attack surface, you can choose the list of extensions to build using the `PHP_EXTENSIONS` variable.
 
-For instance, run the following command to only build the `opcache` extension:
+For instance, run the following command to only build the `opcache` and `pdo_sqlite` extensions:
 
 ```console
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log -e PHP_EXTENSIONS=opcache,pdo_sqlite dunglas/frankenphp:static-builder-musl
