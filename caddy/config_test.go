@@ -390,6 +390,71 @@ func TestWorkerBackgroundVars(t *testing.T) {
 	require.Equal(t, []string{"redis", "feature_flags"}, module.Workers[0].Vars)
 }
 
+func TestWorkerBackgroundTasks(t *testing.T) {
+	d := caddyfile.NewTestDispenser(`
+	{
+		php_server {
+			worker {
+				file ../testdata/worker-with-env.php
+				type background
+				num 4
+				tasks image.resize image.thumbnail
+			}
+		}
+	}`)
+	module := &FrankenPHPModule{}
+
+	require.NoError(t, module.UnmarshalCaddyfile(d))
+	require.Equal(t, []string{"image.resize", "image.thumbnail"}, module.Workers[0].Tasks)
+}
+
+func TestWorkerTasksRequireBackground(t *testing.T) {
+	d := caddyfile.NewTestDispenser(`
+	{
+		php_server {
+			worker {
+				file ../testdata/worker-with-env.php
+				tasks jobs
+			}
+		}
+	}`)
+	module := &FrankenPHPModule{}
+
+	require.ErrorContains(t, module.UnmarshalCaddyfile(d), `"tasks" is only supported for background workers`)
+}
+
+func TestWorkerMaxQueuedTasks(t *testing.T) {
+	parse := func(directives string) (*FrankenPHPModule, error) {
+		module := &FrankenPHPModule{}
+		err := module.UnmarshalCaddyfile(caddyfile.NewTestDispenser(`
+	{
+		php_server {
+			worker {
+				file ../testdata/worker-with-env.php
+				` + directives + `
+			}
+		}
+	}`))
+
+		return module, err
+	}
+
+	module, err := parse("type background\ntasks jobs\nmax_queued_tasks 50")
+	require.NoError(t, err)
+	require.Equal(t, 50, *module.Workers[0].MaxQueuedTasks)
+
+	// zero means no limit
+	module, err = parse("type background\ntasks jobs\nmax_queued_tasks 0")
+	require.NoError(t, err)
+	require.Zero(t, *module.Workers[0].MaxQueuedTasks)
+
+	_, err = parse("type background\nmax_queued_tasks 50")
+	require.ErrorContains(t, err, `"max_queued_tasks" is only supported for workers with "tasks"`)
+
+	_, err = parse("type background\ntasks jobs\nmax_queued_tasks -1")
+	require.ErrorContains(t, err, "max_queued_tasks must be >= 0")
+}
+
 func TestWorkerVarsRequireBackground(t *testing.T) {
 	d := caddyfile.NewTestDispenser(`
 	{
@@ -536,4 +601,12 @@ func TestWorkerVarsReachTheCoreWithoutBackground(t *testing.T) {
 	require.NoError(t, err)
 
 	require.ErrorContains(t, frankenphp.Validate(frankenphp.WithWorkers("http", wc.FileName, 1, opts...)), "only background workers publish them")
+}
+
+func TestWorkerTasksReachTheCoreWithoutBackground(t *testing.T) {
+	wc := workerConfig{FileName: "../testdata/worker-with-env.php", Tasks: []string{"jobs"}}
+	opts, err := wc.toWorkerOptions()
+	require.NoError(t, err)
+
+	require.ErrorContains(t, frankenphp.Validate(frankenphp.WithWorkers("http", wc.FileName, 1, opts...)), "only background workers receive them")
 }

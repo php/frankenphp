@@ -70,6 +70,19 @@ namespace FrankenPHP {
      */
     function get_vars(string $namespace): array {}
 
+    /**
+     * EXPERIMENTAL: sends a task to the background worker that receives the
+     * namespace, resolved like the ones of get_vars(). It queues the task and
+     * returns, without waiting for a thread to pick it up: a thread has
+     * $pickupTimeout seconds to do so, without a limit when null. Values of
+     * the payload must be null, scalars, arrays or enums. Throws if no
+     * background worker receives the namespace, and a
+     * TaskQueueFullException once the queue of the worker is full, see
+     * max_queued_tasks.
+     */
+    #[\NoDiscard(message: "as dropping the task abandons it, call detach() to let it run on its own")]
+    function send_task(string $namespace, array $payload, ?float $pickupTimeout = 30.0): SentTask {}
+
     /** Thrown when the request body cannot be read entirely */
     class RequestBodyException extends \Exception {}
 
@@ -78,6 +91,21 @@ namespace FrankenPHP {
 
     /** Thrown when reading a request body that ended before its announced length, or timed out */
     class RequestBodyIncompleteException extends RequestBodyException {}
+
+    /** EXPERIMENTAL: what the failures of a task extend */
+    abstract class TaskException extends \RuntimeException {}
+
+    /** The queue of the worker is full: the task was not sent */
+    final class TaskQueueFullException extends TaskException {}
+
+    /** No thread picked the task up in time: it never started */
+    final class TaskPickupTimeoutException extends TaskException {}
+
+    /** The shutdown, or a restart of the sender's thread, ended the wait for a thread: the task never started */
+    final class TaskCancelledException extends TaskException {}
+
+    /** The worker let go of the task without completing it, by abort(), a dropped handle or a crash: it may have partly run */
+    final class TaskAbortedException extends TaskException {}
 
     /**
      * @strict-properties
@@ -146,7 +174,7 @@ namespace FrankenPHP {
          * its configuration, valid before ready() so that the bootstrap can
          * publish whatever the configuration assigns it.
          *
-         * @return array{vars: list<string>}
+         * @return array{vars: list<string>, tasks: list<string>}
          */
         public function getNamespaces(): array {}
 
@@ -159,5 +187,131 @@ namespace FrankenPHP {
          * readers never wait for a snapshot.
          */
         public function setVars(string $namespace, array $vars): void {}
+
+        /**
+         * Dequeues a task sent to this background worker, or null when there
+         * is none, before ready(), or once FrankenPHP drained the worker, so
+         * that a loop draining the queue ends. It never waits: each task sent
+         * wakes one thread of the worker, in wait() or through the worker's
+         * handle, so a script calls this once woken, until null; a wake-up is
+         * not a count, and null after one is expected in a pool. The null
+         * takes back the wake-ups of the handle and re-arms it.
+         */
+        public function receive(): ?ReceivedTask {}
+    }
+
+    /**
+     * EXPERIMENTAL: the sender's side of a task, handed out by send_task(),
+     * an Io\Poll\Handle. The task stays queued for as long as this
+     * object lives, or on its own once detached, until a thread picks it up:
+     * past the pickup timeout it leaves the queue and read() throws.
+     *
+     * @strict-properties
+     * @not-serializable
+     */
+    final class SentTask
+    {
+        private function __construct() {}
+
+        /**
+         * The next update published by the worker, waiting for it, or null
+         * once the task is complete. Throws a TaskException when it fails: no
+         * thread picked it up in time, the shutdown came first, or the worker
+         * let go of it without completing it.
+         * The wait has no timeout: one that must end goes through a poll
+         * context or stream_select() first, which take one.
+         */
+        public function read(): ?array {}
+
+        /**
+         * The stream to wait on, alone or with other tasks: it becomes
+         * readable when an update is there and reaches EOF when the task
+         * ends. Only waiting on it is supported: a read on it returns
+         * nothing, at once, the updates come through read(). Closing it is
+         * safe: the handle hands out a fresh one. Past the end of the task,
+         * the stream the script took last comes back closed, and asking for a
+         * first one throws.
+         *
+         * @return resource
+         */
+        public function getStream() {}
+
+        /**
+         * Gives up on the task: it leaves the queue if no thread picked it up
+         * yet, and the worker's next update() returns false otherwise.
+         * Dropping the handle does the same, unless the task is detached.
+         */
+        public function abandon(): void {}
+
+        /**
+         * Lets the task run without its sender: it outlives the handle and
+         * the request, has no pickup timeout anymore, and what the worker
+         * sends back is discarded. It waits for a thread in memory: a restart
+         * of the workers keeps it queued, the shutdown loses it, with a warning
+         * in the logs. Throws a TaskException when the task left the queue
+         * already without a thread to run it, on its pickup timeout notably.
+         * The other methods have no task to work on
+         * from there: read() throws and abandon() does nothing.
+         */
+        public function detach(): void {}
+    }
+
+    /**
+     * EXPERIMENTAL: the worker's side of a task, handed out by
+     * BackgroundWorker::receive(), an Io\Poll\Handle. Only complete()
+     * completes the task: abort(), dropping the handle or ending the run
+     * aborts it, which the sender is told about.
+     *
+     * @strict-properties
+     * @not-serializable
+     */
+    final class ReceivedTask
+    {
+        private function __construct() {}
+
+        /**
+         * The payload the sender passed.
+         */
+        public function getPayload(): array {}
+
+        /**
+         * The task namespace the sender addressed, one of those the worker
+         * declares.
+         */
+        public function getNamespace(): string {}
+
+        /**
+         * Publishes an update for the sender, which reads it with read().
+         * Values must be null, scalars, arrays or enums. It never waits:
+         * the updates the sender has not read yet are kept for it, without
+         * a bound. False when the sender gave up, for a long task to stop;
+         * true for a detached task, whose updates are discarded.
+         */
+        public function update(array $data): bool {}
+
+        /**
+         * Completes the task, with a last update when one is given: the
+         * sender's read() returns it, then null. It never waits. False when
+         * the sender gave up, not when it detached the task.
+         */
+        public function complete(?array $data = null): bool {}
+
+        /**
+         * Lets go of the task without completing it: the sender's read()
+         * throws. Dropping the handle does the same, once nothing holds it
+         * anymore.
+         */
+        public function abort(): void {}
+
+        /**
+         * The stream to wait on: it reaches EOF when the sender abandons the
+         * task, for stream_select() and feof(). Only waiting on it is
+         * supported. Closing it is safe: the handle hands out a fresh one.
+         * Past the end of the task, the stream the script took last comes
+         * back closed, and asking for a first one throws.
+         *
+         * @return resource
+         */
+        public function getStream() {}
     }
 }

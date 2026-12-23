@@ -212,6 +212,9 @@ typedef struct {
 
 void frankenphp_init_thread_metrics(int max_threads);
 void frankenphp_destroy_thread_metrics(void);
+void frankenphp_init_mailboxes(int max_threads, bool watch);
+void frankenphp_destroy_mailboxes(void);
+void frankenphp_mailbox_wake(uintptr_t index);
 size_t frankenphp_get_thread_memory_usage(uintptr_t thread_index);
 
 /* Best-effort force-kill primitives. The slot is populated by each PHP
@@ -244,10 +247,61 @@ typedef enum {
 
 /* Background worker primitives. */
 intptr_t frankenphp_set_background_worker_and_get_stop_sock(void);
+void frankenphp_close_sock(intptr_t s);
 void frankenphp_worker_close_stop_sock(intptr_t s);
+void frankenphp_worker_signal_task(intptr_t s);
+int frankenphp_task_chan_open(intptr_t fds[2]);
+void frankenphp_task_chan_signal(intptr_t fd0, intptr_t fd1, int side);
+void frankenphp_task_chan_consume(intptr_t fd);
 void frankenphp_vars_to_request(zval *return_value, HashTable *table);
 void frankenphp_vars_free(HashTable *table);
 void frankenphp_vars_release(HashTable *table);
+
+/* Results of go_frankenphp_read_task. */
+enum {
+  FRANKENPHP_TASK_READ_UPDATE,
+  /* the task is over: completed, unless the reason it failed for comes with
+   * it */
+  FRANKENPHP_TASK_READ_OVER,
+  FRANKENPHP_TASK_READ_PENDING,
+};
+
+/* How a side ends a task, see go_frankenphp_task_receiver_close: the receiver
+ * completes it, aborts it, or lets go of it without a word. The sender only
+ * abandons it, whatever it says. */
+enum {
+  FRANKENPHP_TASK_COMPLETE,
+  FRANKENPHP_TASK_ABORT,
+  FRANKENPHP_TASK_LET_GO,
+};
+
+/* What a task that can't be sent, or that failed, throws, see
+ * frankenphp_task_throw. */
+enum {
+  FRANKENPHP_TASK_THROW_MISUSE,
+  FRANKENPHP_TASK_THROW_NO_RECEIVER,
+  FRANKENPHP_TASK_THROW_QUEUE_FULL,
+  FRANKENPHP_TASK_THROW_PICKUP_TIMEOUT,
+  FRANKENPHP_TASK_THROW_CANCELLED,
+  FRANKENPHP_TASK_THROW_ABORTED,
+};
+
+/* Where a background worker parks its thread, see
+ * go_frankenphp_background_worker_park: on its handle, which ready() and a
+ * receive() returning null do for a script about to wait there, or on its
+ * mailbox, where BackgroundWorker::wait() waits itself. */
+enum {
+  FRANKENPHP_PARK_ON_HANDLE,
+  FRANKENPHP_PARK_ON_MAILBOX,
+};
+
+/* What it answers: the thread is parked, tasks are queued so it has nothing
+ * to wait for, or it is drained. */
+enum {
+  FRANKENPHP_PARK_PARKED,
+  FRANKENPHP_PARK_READY,
+  FRANKENPHP_PARK_DRAINED,
+};
 
 void register_extensions(zend_module_entry **m, int len);
 

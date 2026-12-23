@@ -50,6 +50,13 @@ type worker struct {
 	// the snapshot of each, see BackgroundWorker::setVars()
 	varsNamespaces []string
 	vars           map[string]*varsSlot
+	// the task namespaces the worker receives, in declaration order
+	taskNamespaces []string
+	// how many tasks may wait in the queue, no limit when zero
+	maxQueuedTasks int
+	// tasks holds the tasks sent with send_task() until a thread
+	// picks them up
+	tasks taskQueue
 }
 
 // markReady records that the background worker reached its ready point once
@@ -82,7 +89,7 @@ var (
 const defaultWorkerBootTimeout = 30 * time.Second
 
 func initWorkers(opts []workerOpt, fallback *Server) error {
-	varsOwners = newNamespaceOwners(fallback)
+	varsOwners, taskOwners = newNamespaceOwners(fallback), newNamespaceOwners(fallback)
 	if len(opts) == 0 {
 		return nil
 	}
@@ -105,6 +112,7 @@ func initWorkers(opts []workerOpt, fallback *Server) error {
 		workers = append(workers, w)
 		workersByName[w.name] = w
 		varsOwners.add(w, w.varsNamespaces)
+		taskOwners.add(w, w.taskNamespaces)
 		if w.isBackgroundWorker {
 			// background workers never serve requests, so they are not matched at all
 			continue
@@ -356,10 +364,11 @@ func namespaceScope(thread *phpThread) *Server {
 }
 
 // checkWorkerDeclaration holds the rules a set of workers must follow, so
-// Validate() and newWorker() answer the same way. varsOwner gives the name of
-// the worker that already publishes a vars namespace in the scope of this one,
-// its server or the global workers, empty when none does.
-func checkWorkerDeclaration(o workerOpt, nameTaken, pathTaken bool, varsOwner func(ns string) string) error {
+// Validate() and newWorker() answer the same way. varsOwner and tasksOwner give
+// the name of the worker that already publishes a vars namespace, or receives a
+// task namespace, in the scope of this one, its server or the global workers,
+// empty when none does.
+func checkWorkerDeclaration(o workerOpt, nameTaken, pathTaken bool, varsOwner, tasksOwner func(ns string) string) error {
 	if o.isBackgroundWorker {
 		// never matched against requests, so several may share a script
 		if o.matchRequest != nil {
@@ -418,6 +427,21 @@ func checkWorkerDeclaration(o workerOpt, nameTaken, pathTaken bool, varsOwner fu
 		}
 	}
 
+	if len(o.tasks) > 0 && !o.isBackgroundWorker {
+		return fmt.Errorf("worker %q declares tasks, only background workers receive them", o.name)
+	}
+	if o.maxQueuedTasksIsSet && len(o.tasks) == 0 {
+		return fmt.Errorf("worker %q limits its queued tasks but receives none", o.name)
+	}
+	for i, ns := range o.tasks {
+		if slices.Contains(o.tasks[:i], ns) {
+			return fmt.Errorf("worker %q declares the task namespace %q twice", o.name, ns)
+		}
+		if owner := tasksOwner(ns); owner != "" {
+			return fmt.Errorf("%s cannot receive the same task namespace: %q, declared by %q and %q", scope, ns, owner, o.name)
+		}
+	}
+
 	return nil
 }
 
@@ -428,7 +452,7 @@ func newWorker(o workerOpt, fallback *Server) (*worker, error) {
 	}
 
 	server := cmp.Or(o.server, fallback)
-	if err := checkWorkerDeclaration(o, workersByName[o.name] != nil, server.workersByPath[o.fileName] != nil, varsOwners.ownerIn(server)); err != nil {
+	if err := checkWorkerDeclaration(o, workersByName[o.name] != nil, server.workersByPath[o.fileName] != nil, varsOwners.ownerIn(server), taskOwners.ownerIn(server)); err != nil {
 		return nil, err
 	}
 
@@ -467,6 +491,11 @@ func newWorker(o workerOpt, fallback *Server) (*worker, error) {
 		bootTimeout = defaultWorkerBootTimeout
 	}
 
+	maxQueuedTasks := defaultMaxQueuedTasks
+	if o.maxQueuedTasksIsSet {
+		maxQueuedTasks = o.maxQueuedTasks
+	}
+
 	w := &worker{
 		name:                   o.name,
 		fileName:               o.fileName,
@@ -484,6 +513,8 @@ func newWorker(o workerOpt, fallback *Server) (*worker, error) {
 		isBackgroundWorker:     o.isBackgroundWorker,
 		readyOnce:              make(chan struct{}),
 		varsNamespaces:         o.vars,
+		taskNamespaces:         o.tasks,
+		maxQueuedTasks:         maxQueuedTasks,
 		vars:                   make(map[string]*varsSlot, len(o.vars)),
 	}
 	for _, ns := range o.vars {

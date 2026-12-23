@@ -55,6 +55,10 @@ type workerConfig struct {
 	Type string `json:"type,omitempty"`
 	// EXPERIMENTAL: Vars lists the namespaces a background worker publishes with BackgroundWorker::setVars(), read by FrankenPHP\get_vars().
 	Vars []string `json:"vars,omitempty"`
+	// EXPERIMENTAL: Tasks lists the namespaces a background worker receives, the ones FrankenPHP\send_task() sends to.
+	Tasks []string `json:"tasks,omitempty"`
+	// EXPERIMENTAL: MaxQueuedTasks limits how many tasks may wait for a thread of the background worker, FrankenPHP\send_task() throws past it (defaults to 1000, set to 0 for no limit)
+	MaxQueuedTasks *int `json:"max_queued_tasks,omitempty"`
 
 	options []frankenphp.WorkerOption
 }
@@ -188,8 +192,28 @@ func unmarshalWorker(d *caddyfile.Dispenser) (workerConfig, error) {
 				return wc, d.ArgErr()
 			}
 			wc.Vars = append(wc.Vars, namespaces...)
+		case "tasks":
+			namespaces := d.RemainingArgs()
+			if len(namespaces) == 0 {
+				return wc, d.ArgErr()
+			}
+			wc.Tasks = append(wc.Tasks, namespaces...)
+		case "max_queued_tasks":
+			if !d.NextArg() {
+				return wc, d.ArgErr()
+			}
+
+			v, err := strconv.Atoi(d.Val())
+			if err != nil {
+				return wc, d.WrapErr(err)
+			}
+			if v < 0 {
+				return wc, d.Errf("max_queued_tasks must be >= 0")
+			}
+
+			wc.MaxQueuedTasks = new(v)
 		default:
-			return wc, wrongSubDirectiveError("worker", "name, file, num, env, watch, match, max_consecutive_failures, max_threads, type, boot_timeout, vars", v)
+			return wc, wrongSubDirectiveError("worker", "name, file, num, env, watch, match, max_consecutive_failures, max_threads, type, boot_timeout, vars, tasks, max_queued_tasks", v)
 		}
 	}
 
@@ -207,6 +231,14 @@ func unmarshalWorker(d *caddyfile.Dispenser) (workerConfig, error) {
 
 	if !wc.isBackground() && len(wc.Vars) != 0 {
 		return wc, d.Err(`"vars" is only supported for background workers`)
+	}
+
+	if !wc.isBackground() && len(wc.Tasks) != 0 {
+		return wc, d.Err(`"tasks" is only supported for background workers`)
+	}
+
+	if len(wc.Tasks) == 0 && wc.MaxQueuedTasks != nil {
+		return wc, d.Err(`"max_queued_tasks" is only supported for workers with "tasks"`)
 	}
 
 	if frankenphp.EmbeddedAppPath != "" && filepath.IsLocal(wc.FileName) {
@@ -260,10 +292,19 @@ func (wc *workerConfig) toWorkerOptions() ([]frankenphp.WorkerOption, error) {
 		opts = append(opts, frankenphp.WithWorkerBootTimeout(time.Duration(*wc.BootTimeout)))
 	}
 
-	// whatever the kind of worker: the core refuses vars on an HTTP one, which
-	// a JSON config reaches without the Caddyfile check
+	// whatever the kind of worker: the core refuses vars and tasks on an HTTP
+	// one, which a JSON config reaches without the Caddyfile check
 	if len(wc.Vars) > 0 {
 		opts = append(opts, frankenphp.WithWorkerVars(wc.Vars...))
+	}
+
+	if len(wc.Tasks) > 0 {
+		opts = append(opts, frankenphp.WithWorkerTasks(wc.Tasks...))
+	}
+
+	// the core refuses it on a worker without tasks
+	if wc.MaxQueuedTasks != nil {
+		opts = append(opts, frankenphp.WithWorkerMaxQueuedTasks(*wc.MaxQueuedTasks))
 	}
 
 	// copy the caddy match logic and create a unique matcher function for this worker
