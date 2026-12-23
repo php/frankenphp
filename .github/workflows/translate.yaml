@@ -36,7 +36,10 @@ jobs:
         with:
           php-version: "8.5"
       - name: run translation script
+        id: translate
         if: steps.md_files.outputs.found == 'true'
+        # still open the PR for the pages that succeeded, the last step reports the failure
+        continue-on-error: true
         env:
           GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }}"
           MD_FILES: "${{ steps.md_files.outputs.files }}"
@@ -73,3 +76,8 @@ jobs:
             --body "Translation updates for: $MD_FILES_LIST." \
             --label "translations" \
             --label "bot"
+      - name: Report untranslated pages
+        if: steps.translate.outcome == 'failure'
+        run: |
+          echo "::error::Some pages were not translated, see the translation script logs."
+          exit 1
