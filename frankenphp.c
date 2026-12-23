@@ -1722,12 +1722,14 @@ void frankenphp_register_server_vars(zval *track_vars_array,
   if (UNEXPECTED(SG(request_info).auth_digest != NULL)) {
     total_vars++;
   }
-  size_t extra_env =
-      prepared_env != NULL ? zend_hash_num_elements(prepared_env) : 0;
-  if (worker_env != NULL && zend_hash_num_elements(worker_env) > extra_env) {
-    extra_env = zend_hash_num_elements(worker_env);
+  /* worker_env is only copied along with prepared_env */
+  if (prepared_env != NULL) {
+    size_t extra_env = zend_hash_num_elements(prepared_env);
+    if (worker_env != NULL && zend_hash_num_elements(worker_env) > extra_env) {
+      extra_env = zend_hash_num_elements(worker_env);
+    }
+    total_vars += extra_env;
   }
-  total_vars += extra_env;
   uint32_t base_size = main_thread_server_base->nTableSize;
   if (EXPECTED(zend_hash_num_elements(ht) == 0 && total_vars <= base_size &&
                total_vars > (base_size >> 1))) {
