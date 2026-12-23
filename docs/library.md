@@ -11,7 +11,7 @@ The compilation requirements are the same as for [building FrankenPHP from sourc
 
 ## Getting started
 
-Create a `Server`, register it while initializing FrankenPHP, and use it as an `http.Handler`:
+Create a `Server`, register it while initializing FrankenPHP, and use it as an `http.Handler`.
 
 For a minimal example see [https://pkg.go.dev](https://pkg.go.dev/github.com/dunglas/frankenphp#example-ServeHTTP)
 
