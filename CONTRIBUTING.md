@@ -35,7 +35,7 @@ If your Docker version is lower than 23.0, the build will fail due to dockerigno
 ## Running the test suite
 
 ```console
-export CGO_CFLAGS=-O0 -g $(php-config --includes) CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)"
+export CGO_CFLAGS="-O0 -g $(php-config --includes)" CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)"
 go test -race -v ./...
 ```
 
@@ -245,7 +245,7 @@ docker buildx bake -f docker-bake.hcl --pull --no-cache --push
 8. In the container, you can use GDB and the like:
 
    ```console
-   go test -tags -c -ldflags=-w
+   go test -tags nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim -c -ldflags=-w
    gdb --args frankenphp.test -test.run ^MyTest$
    ```
 
