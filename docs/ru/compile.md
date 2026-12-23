@@ -12,7 +12,7 @@ description: Сборка FrankenPHP из исходников на Linux, macOS
 
 > [!NOTE]
 >
-> Для компиляции FrankenPHP в Windows обратитесь к [разделу разработки под Windows в документации для контрибьюторов](https://frankenphp.dev/docs/contributing/#windows-development).
+> Для компиляции FrankenPHP в Windows обратитесь к [разделу разработки под Windows в документации для контрибьюторов](https://frankenphp.dev/docs/contributing/#разработка-в-windows).
 
 ## Установка PHP
 

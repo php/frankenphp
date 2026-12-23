@@ -1,6 +1,11 @@
+---
+title: Запуск Laravel с FrankenPHP (Docker, Octane, автономный бинарный файл)
+description: Как запустить приложение Laravel с FrankenPHP, используя образ Docker, локальную установку, Laravel Octane или встроенный автономный бинарный файл.
+---
+
 # Laravel
 
-## Docker
+## Запуск Laravel с Docker-образом FrankenPHP
 
 Запустить [Laravel](https://laravel.com) веб-приложение с FrankenPHP очень просто: достаточно смонтировать проект в директорию `/app` официального Docker-образа.
 
@@ -12,7 +17,7 @@ docker run -p 80:80 -p 443:443 -p 443:443/udp -v $PWD:/app dunglas/frankenphp
 
 И наслаждайтесь!
 
-## Локальная установка
+## Локальная установка Laravel с FrankenPHP
 
 Вы также можете запустить ваши Laravel-проекты с FrankenPHP на локальной машине:
 
@@ -20,6 +25,7 @@ docker run -p 80:80 -p 443:443 -p 443:443/udp -v $PWD:/app dunglas/frankenphp
 2. Добавьте следующую конфигурацию в файл с именем `Caddyfile` в корневой директории вашего Laravel-проекта:
 
    ```caddyfile
+   # Caddyfile
    {
    	frankenphp
    }
@@ -31,7 +37,9 @@ docker run -p 80:80 -p 443:443 -p 443:443/udp -v $PWD:/app dunglas/frankenphp
    	# Включите сжатие (опционально)
    	encode zstd br gzip
    	# Выполняйте PHP-файлы из директории public/ и обслуживайте статические файлы
-   	php_server
+   	php_server {
+   		try_files {path} index.php
+   	}
    }
    ```
 
@@ -69,10 +77,12 @@ php artisan octane:frankenphp
 - `--http-redirect`: Включить редирект с HTTP на HTTPS (включается только при передаче --https)
 - `--watch`: Автоматически перезагружать сервер при изменении приложения
 - `--poll`: Использовать опрос файловой системы для отслеживания изменений в файлах через сеть
-- `--log-level`: Установить уровень логирования, используя встроенный логгер Caddy
+- `--log-level`: Записывать сообщения с указанным уровнем логирования и выше, используя встроенный логгер Caddy
 
 > [!TIP]
 > Чтобы получить структурированные JSON-логи (полезно при использовании решений для анализа логов), явно укажите опцию `--log-level`.
+
+См. также, [как использовать Mercure с Octane](#поддержка-mercure).
 
 Подробнее о [Laravel Octane читайте в официальной документации](https://laravel.com/docs/octane).
 
@@ -85,6 +95,7 @@ php artisan octane:frankenphp
 1. Создайте файл с именем `static-build.Dockerfile` в репозитории вашего приложения:
 
    ```dockerfile
+   # static-build.Dockerfile
    FROM --platform=linux/amd64 dunglas/frankenphp:static-builder-gnu
    # Если вы планируете запускать бинарный файл на системах с musl-libc, используйте static-builder-musl
 
@@ -161,11 +172,50 @@ php artisan octane:frankenphp
 
 Установите переменную окружения `LARAVEL_STORAGE_PATH` (например, в вашем `.env` файле) или вызовите метод `Illuminate\Foundation\Application::useStoragePath()`, чтобы использовать директорию за пределами временной директории.
 
+### Поддержка Mercure
+
+[Mercure](https://mercure.rocks) отлично подходит для добавления возможностей реального времени в ваши Laravel-приложения.
+FrankenPHP включает [поддержку Mercure «из коробки»](mercure.md).
+
+Если вы не используете [Octane](#laravel-octane), см. [документацию по Mercure](mercure.md).
+
+Если вы используете Octane, вы можете включить поддержку Mercure, добавив следующие строки в файл `config/octane.php`:
+
+```php
+// config/octane.php
+// ...
+
+return [
+    // ...
+
+    'mercure' => [
+        'anonymous' => true,
+        // Издатель токенов доступа и ключи для их проверки
+        'issuer' => <<<'CADDYFILE'
+        https://localhost {
+            publisher {
+                jwt !ChangeThisMercureHubJWTSecretKey!
+            }
+            subscriber {
+                jwt !ChangeThisMercureHubJWTSecretKey!
+            }
+        }
+        CADDYFILE,
+    ],
+];
+```
+
+Octane записывает каждый элемент этого массива как строку `<key> <value>` блока `mercure` в `Caddyfile`, поэтому в нем можно использовать [все директивы, поддерживаемые Mercure](https://mercure.rocks/docs/hub/config#directives).
+Директивы `publisher_jwt` и `subscriber_jwt` хаба версии 0.x работают только в режиме совместимости: добавьте в массив `'protocol_version_compatibility' => 8`, чтобы продолжить использовать их во время миграции, см. [документацию по Mercure](mercure.md#включение-mercure).
+
+Для публикации обновлений и подписки на них мы рекомендуем использовать библиотеку [Laravel Mercure Broadcaster](https://github.com/mvanduijker/laravel-mercure-broadcaster).
+Также см. [документацию по Mercure](mercure.md), чтобы сделать это на чистом PHP и JavaScript.
+
 ### Запуск Octane как автономный бинарный файл
 
 Можно даже упаковать приложения Laravel Octane как автономный бинарный файл!
 
-Для этого [установите Octane правильно](#laravel-octane) и следуйте шагам, описанным в [предыдущем разделе](#laravel-приложения-как-автономные-бинарные-файлы).
+Для этого [установите Octane правильно](#laravel-octane) и следуйте шагам, описанным в [разделе о Laravel-приложениях как автономных бинарных файлах](#laravel-приложения-как-автономные-бинарные-файлы).
 
 Затем, чтобы запустить FrankenPHP в worker-режиме через Octane, выполните:
 
