@@ -1,3 +1,8 @@
+---
+title: Incrustar aplicaciones PHP como binarios autónomos con FrankenPHP
+description: Cómo empaquetar una aplicación PHP (incluidas Symfony o Laravel) como un binario estático autónomo con FrankenPHP, el intérprete de PHP, las extensiones PHP y Caddy.
+---
+
 # Aplicaciones PHP como binarios autónomos
 
 FrankenPHP tiene la capacidad de incrustar el código fuente y los activos de aplicaciones PHP en un binario estático y autónomo.
@@ -6,7 +11,7 @@ Gracias a esta característica, las aplicaciones PHP pueden distribuirse como bi
 
 Obtenga más información sobre esta característica [en la presentación realizada por Kévin en SymfonyCon 2023](https://dunglas.dev/2023/12/php-and-symfony-apps-as-standalone-binaries/).
 
-Para incrustar aplicaciones Laravel, [lea esta entrada específica de documentación](laravel.md#laravel-apps-as-standalone-binaries).
+Para incrustar aplicaciones Laravel, [lea esta entrada específica de documentación](laravel.md#aplicaciones-laravel-como-binarios-autónomos).
 
 ## Preparando su aplicación
 
@@ -54,6 +59,7 @@ La forma más fácil de crear un binario para Linux es usar el constructor basad
 1. Cree un archivo llamado `static-build.Dockerfile` en el repositorio de su aplicación:
 
    ```dockerfile
+   # static-build.Dockerfile
    FROM --platform=linux/amd64 dunglas/frankenphp:static-builder-gnu
    # Si tiene la intención de ejecutar el binario en sistemas musl-libc, use static-builder-musl en su lugar
 
@@ -140,5 +146,5 @@ Para personalizar las extensiones, use la variable de entorno `PHP_EXTENSIONS`.
 
 En Linux, el binario creado puede comprimirse usando [UPX](https://upx.github.io) estableciendo la variable de entorno `COMPRESS=1` en el momento de la compilación.
 
-En Mac, para reducir el tamaño del archivo antes de enviarlo, puede comprimirlo.
+En macOS, para reducir el tamaño del archivo antes de enviarlo, puede comprimirlo.
 Recomendamos `xz`.

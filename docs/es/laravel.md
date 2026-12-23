@@ -1,6 +1,11 @@
+---
+title: Ejecutar Laravel con FrankenPHP (Docker, Octane, binario autónomo)
+description: Cómo ejecutar una aplicación Laravel con FrankenPHP usando la imagen Docker, una instalación local, Laravel Octane o como un binario autónomo incrustado.
+---
+
 # Laravel
 
-## Docker
+## Ejecutar Laravel con la imagen Docker de FrankenPHP
 
 Servir una aplicación web [Laravel](https://laravel.com) con FrankenPHP es tan fácil como montar el proyecto en el directorio `/app` de la imagen Docker oficial.
 
@@ -12,7 +17,7 @@ docker run -p 80:80 -p 443:443 -p 443:443/udp -v $PWD:/app dunglas/frankenphp
 
 ¡Y listo!
 
-## Instalación local
+## Instalar Laravel con FrankenPHP localmente
 
 Alternativamente, puedes ejecutar tus proyectos Laravel con FrankenPHP desde tu máquina local:
 
@@ -20,6 +25,7 @@ Alternativamente, puedes ejecutar tus proyectos Laravel con FrankenPHP desde tu 
 2. Agrega la siguiente configuración a un archivo llamado `Caddyfile` en el directorio raíz de tu proyecto Laravel:
 
    ```caddyfile
+   # Caddyfile
    {
    	frankenphp
    }
@@ -66,11 +72,11 @@ El comando `octane:frankenphp` puede tomar las siguientes opciones:
 - `--admin-port`: El puerto en el que el servidor de administración debe estar disponible (por defecto: `2019`)
 - `--workers`: El número de workers que deben estar disponibles para manejar solicitudes (por defecto: `auto`)
 - `--max-requests`: El número de solicitudes a procesar antes de recargar el servidor (por defecto: `500`)
-- `--caddyfile`: La ruta al archivo `Caddyfile` de FrankenPHP (por defecto: [Caddyfile de plantilla en Laravel Octane](https://github.com/laravel/octane/blob/2.x/src/Commands/stubs/Caddyfile))
+- `--caddyfile`: La ruta al archivo `Caddyfile` de FrankenPHP (por defecto: [`Caddyfile` de plantilla en Laravel Octane](https://github.com/laravel/octane/blob/2.x/src/Commands/stubs/Caddyfile))
 - `--https`: Habilita HTTPS, HTTP/2 y HTTP/3, y genera y renueva certificados automáticamente
 - `--http-redirect`: Habilita la redirección de HTTP a HTTPS (solo se habilita si se pasa --https)
 - `--watch`: Recarga automáticamente el servidor cuando se modifica la aplicación
-- `--poll`: Usa la sondea del sistema de archivos mientras se observa para vigilar archivos a través de una red
+- `--poll`: Usa el sondeo del sistema de archivos mientras se observa para vigilar archivos a través de una red
 - `--log-level`: Registra mensajes en o por encima del nivel de registro especificado, usando el registrador nativo de Caddy
 
 > [!TIP]
@@ -90,6 +96,7 @@ Sigue estos pasos para empaquetar tu aplicación Laravel como un binario autóno
 1. Crea un archivo llamado `static-build.Dockerfile` en el repositorio de tu aplicación:
 
    ```dockerfile
+   # static-build.Dockerfile
    FROM --platform=linux/amd64 dunglas/frankenphp:static-builder-gnu
    # Si tienes intención de ejecutar el binario en sistemas musl-libc, usa static-builder-musl en su lugar
 
@@ -178,6 +185,7 @@ Si no estás usando [Octane](#laravel-octane), consulta [la entrada de documenta
 Si estás usando Octane, puedes habilitar el soporte para Mercure agregando las siguientes líneas a tu archivo `config/octane.php`:
 
 ```php
+// config/octane.php
 // ...
 
 return [
@@ -185,13 +193,23 @@ return [
 
     'mercure' => [
         'anonymous' => true,
-        'publisher_jwt' => '!CambiaEstaClaveSecretaJWTDelHubMercure!',
-        'subscriber_jwt' => '!CambiaEstaClaveSecretaJWTDelHubMercure!',
+        // El emisor de los tokens de acceso y las claves que los verifican
+        'issuer' => <<<'CADDYFILE'
+        https://localhost {
+            publisher {
+                jwt !ChangeThisMercureHubJWTSecretKey!
+            }
+            subscriber {
+                jwt !ChangeThisMercureHubJWTSecretKey!
+            }
+        }
+        CADDYFILE,
     ],
 ];
 ```
 
-Puedes usar [todas las directivas soportadas por Mercure](https://mercure.rocks/docs/hub/config#directives) en este array.
+Octane escribe cada entrada de este array como una línea `<key> <value>` del bloque `mercure` del `Caddyfile`, por lo que puedes usar en él [todas las directivas soportadas por Mercure](https://mercure.rocks/docs/hub/config#directives).
+Las directivas `publisher_jwt` y `subscriber_jwt` del hub 0.x solo funcionan en modo de compatibilidad: agrega `'protocol_version_compatibility' => 8` al array para seguir usándolas durante una migración, consulta [la documentación de Mercure](mercure.md#habilitando-mercure).
 
 Para publicar y suscribirte a actualizaciones, recomendamos usar la biblioteca [Laravel Mercure Broadcaster](https://github.com/mvanduijker/laravel-mercure-broadcaster).
 Alternativamente, consulta [la documentación de Mercure](mercure.md) para hacerlo en PHP y JavaScript puros.
@@ -200,7 +218,7 @@ Alternativamente, consulta [la documentación de Mercure](mercure.md) para hacer
 
 ¡Incluso es posible empaquetar aplicaciones Laravel Octane como binarios autónomos!
 
-Para hacerlo, [instala Octane correctamente](#laravel-octane) y sigue los pasos descritos en [la sección anterior](#aplicaciones-laravel-como-binarios-autónomos).
+Para hacerlo, [instala Octane correctamente](#laravel-octane) y sigue los pasos descritos en [la sección sobre aplicaciones Laravel como binarios autónomos](#aplicaciones-laravel-como-binarios-autónomos).
 
 Luego, para iniciar FrankenPHP en modo worker a través de Octane, ejecuta:
 

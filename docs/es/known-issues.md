@@ -1,21 +1,40 @@
+---
+title: Problemas conocidos de FrankenPHP, extensiones incompatibles y soluciones
+description: Referencia de las limitaciones de FrankenPHP, incluidas las extensiones PHP no soportadas, las particularidades de musl libc, la configuración TLS de Docker con 127.0.0.1 y los scripts @php de Composer.
+---
+
 # Problemas conocidos
 
 ## Extensiones PHP no soportadas
 
 Las siguientes extensiones se sabe que no son compatibles con FrankenPHP:
 
-| Nombre                                                                                                      | Razón             | Alternativas                                                                                                         |
-| ----------------------------------------------------------------------------------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------- |
-| [imap](https://www.php.net/manual/imap.installation.php)                                                 | No es thread-safe | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap) |
-| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/introduction-new-relic-php/) | No es thread-safe | -                                                                                                                    |
+| Nombre                                                   | Razón                                                                                       | Alternativas                                                                                                                                                                    |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [imap](https://www.php.net/manual/imap.installation.php) | No es thread-safe                                                                           | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
+| [pcov](https://github.com/krakjoe/pcov)                  | No es thread-safe ([SIGSEGV en modo clásico](https://github.com/krakjoe/pcov/issues/132)) | Recopila la cobertura con la SAPI CLI (ejecuta PHPUnit/Pest fuera de FrankenPHP)                                                                                                |
 
 ## Extensiones PHP con errores
 
 Las siguientes extensiones tienen errores conocidos y comportamientos inesperados cuando se usan con FrankenPHP:
 
-| Nombre                                                        | Problema                                                                                                                                                                                                                              |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [ext-openssl](https://www.php.net/manual/book.openssl.php) | Cuando se usa musl libc, la extensión OpenSSL puede fallar bajo cargas pesadas. El problema no ocurre cuando se usa la más popular GNU libc. Este error está [siendo rastreado por PHP](https://github.com/php/php-src/issues/13648). |
+| Nombre | Problema |
+| ------ | -------- |
+| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support) | La vigilancia de archivos de los workers (`watch`) y el hot reload (`hot_reload`) no están soportados. |
+| [imagick](https://github.com/Imagick/imagick) | Los hilos OpenMP de ImageMagick entran en conflicto con los hilos de FrankenPHP, lo que causa inestabilidad y caídas. Mitígalo deshabilitando los hilos de ImageMagick mediante `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` o compilando ImageMagick con `--disable-openmp`. OpenMP ya está deshabilitado en los binarios estáticos y en los paquetes oficiales `apt`/`apk`/`rpm`, por lo que solo se ven afectadas las imágenes Docker y las instalaciones con Homebrew. |
+| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Requiere la versión beta para FrankenPHP. La [beta para FrankenPHP](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) soporta ZTS en los modos clásico y worker. [Solicita acceso a la beta](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302). |
+
+## Superar el límite estricto de memoria de PHP detiene todo el servidor
+
+Desde PHP 8.2.35, 8.3.36, 8.4.27 y 8.5.12, superar `memory_limit` ya no detiene el script inmediatamente: el error fatal "Allowed memory size exhausted" se lanza en la siguiente llamada a función o iteración de bucle.
+Si el script asigna memoria por encima del límite estricto antes de eso, PHP termina el proceso.
+El límite estricto es por defecto el doble de `memory_limit` (o `memory_limit` más 1 GiB por encima de 1 GiB) y puede cambiarse con la opción INI `memory_hard_limit_percent`.
+
+El código que sigue ejecutándose tras superar `memory_limit` puede alcanzarlo, por ejemplo con una única asignación mayor que `memory_limit` (como `array_merge()` sobre arrays grandes) o con concatenaciones consecutivas de cadenas.
+
+PHP-FPM solo pierde un proceso hijo.
+FrankenPHP atiende todas las solicitudes desde hilos de un único proceso, por lo que se pierden todas las solicitudes en curso y el servidor se detiene hasta que se reinicia.
+Ejecuta FrankenPHP bajo un supervisor que lo reinicie, como una política de reinicio de Docker o `Restart=` de systemd (ya configurado en los paquetes `deb` y `rpm`).
 
 ## get_browser
 
@@ -91,6 +110,7 @@ Como solución alternativa, podemos crear un script de shell en `/usr/local/bin/
 
 ```bash
 #!/usr/bin/env bash
+# /usr/local/bin/php
 args=("$@")
 index=0
 for i in "$@"
@@ -102,7 +122,7 @@ do
     index=$((index+1))
 done
 
-/usr/local/bin/frankenphp php-cli ${args[@]}
+/usr/local/bin/frankenphp php-cli "${args[@]}"
 ```
 
 Luego, establece la variable de entorno `PHP_BINARY` a la ruta de nuestro script `php` y ejecuta Composer:
@@ -117,11 +137,11 @@ composer install
 Al usar los binarios estáticos, puedes encontrar los siguientes errores relacionados con TLS, por ejemplo, al enviar correos electrónicos usando STARTTLS:
 
 ```text
-No se puede conectar con STARTTLS: stream_socket_enable_crypto(): La operación SSL falló con el código 5. Mensajes de error de OpenSSL:
-error:80000002:librería del sistema::No existe el archivo o el directorio
-error:80000002:librería del sistema::No existe el archivo o el directorio
-error:80000002:librería del sistema::No existe el archivo o el directorio
-error:0A000086:rutinas de SSL::falló la verificación del certificado
+Unable to connect with STARTTLS: stream_socket_enable_crypto(): SSL operation failed with code 5. OpenSSL Error messages:
+error:80000002:system library::No such file or directory
+error:80000002:system library::No such file or directory
+error:80000002:system library::No such file or directory
+error:0A000086:SSL routines::certificate verify failed
 ```
 
 Dado que el binario estático no incluye certificados TLS, necesitas indicar a OpenSSL la ubicación de tu instalación local de certificados CA.
@@ -129,7 +149,7 @@ Dado que el binario estático no incluye certificados TLS, necesitas indicar a O
 Inspecciona la salida de [`openssl_get_cert_locations()`](https://www.php.net/manual/function.openssl-get-cert-locations.php),
 para encontrar dónde deben instalarse los certificados CA y guárdalos en esa ubicación.
 
-> [!CAUTION]
+> [!WARNING]
 >
 > Los contextos web y CLI pueden tener configuraciones diferentes.
 > Asegúrate de ejecutar `openssl_get_cert_locations()` en el contexto adecuado.

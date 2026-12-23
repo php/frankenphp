@@ -1,9 +1,18 @@
+---
+title: Compilar FrankenPHP desde las fuentes con libphp.so
+description: Compile FrankenPHP desde las fuentes en Linux, macOS, FreeBSD y Windows, enlazando PHP como biblioteca compartida mediante xcaddy o go build, y agregue módulos de Caddy y extensiones personalizados.
+---
+
 # Compilar desde fuentes
 
 Este documento explica cómo crear un binario de FrankenPHP que cargará PHP como una biblioteca dinámica.
 Esta es la forma recomendada.
 
 Alternativamente, también se pueden crear [compilaciones estáticas y mayormente estáticas](static.md).
+
+> [!NOTE]
+>
+> Para compilar FrankenPHP en Windows, siga [la sección Desarrollo en Windows de la documentación para contribuir](CONTRIBUTING.md#desarrollo-en-windows).
 
 ## Instalar PHP
 
@@ -36,7 +45,7 @@ cd php-*/
 Luego, ejecute el script `configure` con las opciones necesarias para su plataforma.
 Las siguientes banderas de `./configure` son obligatorias, pero puede agregar otras, por ejemplo, para compilar extensiones o características adicionales.
 
-#### Linux
+#### Linux y FreeBSD
 
 ```console
 ./configure \
@@ -96,7 +105,7 @@ La forma recomendada es usar [xcaddy](https://github.com/caddyserver/xcaddy) par
 
 ```console
 CGO_ENABLED=1 \
-XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
+XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
 CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
@@ -111,6 +120,11 @@ xcaddy build \
     # --with github.com/dunglas/frankenphp/caddy=$(pwd)/caddy
 
 ```
+
+Para compilar sin Brotli, agregue `nobrotli` a `XCADDY_GO_BUILD_FLAGS` y elimine
+`--with github.com/dunglas/caddy-cbrotli` del comando anterior.
+La etiqueta de compilación deshabilita el soporte de Brotli de FrankenPHP, pero no elimina los módulos de Caddy incluidos explícitamente.
+Mantener el módulo `caddy-cbrotli` sigue requiriendo la biblioteca Brotli, incluso con `nobrotli`.
 
 > [!TIP]
 >
@@ -129,5 +143,8 @@ Alternativamente, es posible compilar FrankenPHP sin `xcaddy` usando directament
 ```console
 curl -L https://github.com/php/frankenphp/archive/refs/heads/main.tar.gz | tar xz
 cd frankenphp-main/caddy/frankenphp
-CGO_CFLAGS=$(php-config --includes) CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" go build -tags=nobadger,nomysql,nopgx
+CGO_CFLAGS=$(php-config --includes) CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" go build -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim
 ```
+
+Para compilar sin Brotli, agregue `nobrotli` a la lista `-tags` anterior.
+Esto también excluye el módulo Brotli de Caddy importado por el comando incluido, por lo que la biblioteca Brotli no es necesaria.
