@@ -67,7 +67,7 @@ O primeiro passo para escrever uma extensão PHP em Go é criar um novo módulo 
 Você pode usar o seguinte comando para isso:
 
 ```console
-go mod init github.com/my-account/my-module
+go mod init example.com/myextension
 ```
 
 O segundo passo é
@@ -83,14 +83,14 @@ tar xf php-*
 ### Escrevendo a extensão
 
 Agora tudo está configurado para escrever sua função nativa em Go.
-Crie um novo arquivo chamado `my_extension.go`.
+Crie um novo arquivo chamado `myextension.go`.
 Nossa primeira função receberá uma string como argumento, o número de vezes que
 ela será repetida, um booleano para indicar se a string deve ser invertida e
 retornará a string resultante.
 Deve ficar assim:
 
 ```go
-// my_extension.go
+// myextension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -139,7 +139,7 @@ Vamos nos aprofundar no malabarismo de tipos mais adiante neste guia.
 Você pode executar o gerador com o seguinte comando:
 
 ```console
-GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extension.go
+GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init myextension.go
 ```
 
 > [!NOTE]
@@ -152,17 +152,17 @@ GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extensio
 Se tudo correu bem, o diretório do seu projeto deve conter os seguintes arquivos
 para sua extensão:
 
-- **`my_extension.go`** - Seu arquivo-fonte original (permanece inalterado)
-- **`my_extension_generated.go`** - Arquivo gerado com wrappers CGO que chamam
+- **`myextension.go`** - Seu arquivo-fonte original (permanece inalterado)
+- **`myextension_generated.go`** - Arquivo gerado com wrappers CGO que chamam
   suas funções
-- **`my_extension.stub.php`** - Arquivo stub do PHP para autocompletar em IDEs
-- **`my_extension_arginfo.h`** - Informações sobre os argumentos PHP
-- **`my_extension.h`** - Arquivo de cabeçalho C
-- **`my_extension.c`** - Arquivo de implementação C
+- **`myextension.stub.php`** - Arquivo stub do PHP para autocompletar em IDEs
+- **`myextension_arginfo.h`** - Informações sobre os argumentos PHP
+- **`myextension.h`** - Arquivo de cabeçalho C
+- **`myextension.c`** - Arquivo de implementação C
 - **`README.md`** - Documentação
 
 > [!IMPORTANT]
-> **Seu arquivo-fonte (`my_extension.go`) nunca é modificado.**
+> **Seu arquivo-fonte (`myextension.go`) nunca é modificado.**
 > O gerador cria um arquivo `_generated.go` separado contendo wrappers CGO que
 > chamam suas funções originais.
 > Isso significa que você pode versionar seu arquivo-fonte com segurança, sem se
@@ -183,7 +183,7 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 ### Testando sua extensão gerada
@@ -1134,7 +1134,7 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 Pronto!

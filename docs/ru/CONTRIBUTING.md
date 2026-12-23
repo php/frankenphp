@@ -245,7 +245,7 @@ docker buildx bake -f docker-bake.hcl --pull --no-cache --push
 8. В контейнере используйте GDB и другие инструменты:
 
    ```console
-   go test -c -ldflags=-w
+   go test -tags nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim -c -ldflags=-w
    gdb --args frankenphp.test -test.run ^MyTest$
    ```
 

@@ -38,7 +38,7 @@ Comme aussi couvert dans la section d'implémentation manuelle ci-dessous, vous 
 La première étape pour écrire une extension PHP en Go est de créer un nouveau module Go. Vous pouvez utiliser la commande suivante pour cela :
 
 ```console
-go mod init github.com/my-account/my-module
+go mod init example.com/myextension
 ```
 
 La seconde étape est [l'obtention des sources PHP](https://www.php.net/downloads.php) pour les étapes suivantes. Une fois que vous les avez, décompressez-les dans le répertoire de votre choix, mais pas à l'intérieur de votre module Go :
@@ -49,10 +49,10 @@ tar xf php-*
 
 ### Écrire l'extension
 
-Tout est maintenant configuré pour écrire votre fonction native en Go. Créez un nouveau fichier nommé `my_extension.go`. Notre première fonction prendra une chaîne comme argument, le nombre de fois à la répéter, un booléen pour indiquer s'il faut inverser la chaîne, et retournera la chaîne résultante. Cela devrait ressembler à ceci :
+Tout est maintenant configuré pour écrire votre fonction native en Go. Créez un nouveau fichier nommé `myextension.go`. Notre première fonction prendra une chaîne comme argument, le nombre de fois à la répéter, un booléen pour indiquer s'il faut inverser la chaîne, et retournera la chaîne résultante. Cela devrait ressembler à ceci :
 
 ```go
-// my_extension.go
+// myextension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -93,7 +93,7 @@ Alors que le premier point parle de lui-même, le second peut être plus diffici
 C'est là que la magie opère, et votre extension peut maintenant être générée. Vous pouvez exécuter le générateur avec la commande suivante :
 
 ```console
-GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extension.go
+GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init myextension.go
 ```
 
 > [!NOTE]
@@ -101,16 +101,16 @@ GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extensio
 
 Si tout s'est bien passé, le répertoire de votre projet devrait contenir les fichiers suivants pour votre extension :
 
-- **`my_extension.go`** - Votre fichier source d'origine (reste inchangé)
-- **`my_extension_generated.go`** - Fichier généré contenant les wrappers CGO qui appellent vos fonctions
-- **`my_extension.stub.php`** - Fichier stub PHP pour l'autocomplétion dans les IDE
-- **`my_extension_arginfo.h`** - Informations sur les arguments PHP
-- **`my_extension.h`** - Fichier d'en-tête C
-- **`my_extension.c`** - Fichier d'implémentation C
+- **`myextension.go`** - Votre fichier source d'origine (reste inchangé)
+- **`myextension_generated.go`** - Fichier généré contenant les wrappers CGO qui appellent vos fonctions
+- **`myextension.stub.php`** - Fichier stub PHP pour l'autocomplétion dans les IDE
+- **`myextension_arginfo.h`** - Informations sur les arguments PHP
+- **`myextension.h`** - Fichier d'en-tête C
+- **`myextension.c`** - Fichier d'implémentation C
 - **`README.md`** - Documentation
 
 > [!IMPORTANT]
-> **Votre fichier source (`my_extension.go`) n'est jamais modifié.** Le générateur crée un fichier `_generated.go` séparé contenant des wrappers CGO qui appellent vos fonctions d'origine. Vous pouvez donc versionner votre fichier source en toute sécurité sans craindre que du code généré ne le pollue.
+> **Votre fichier source (`myextension.go`) n'est jamais modifié.** Le générateur crée un fichier `_generated.go` séparé contenant des wrappers CGO qui appellent vos fonctions d'origine. Vous pouvez donc versionner votre fichier source en toute sécurité sans craindre que du code généré ne le pollue.
 
 ### Intégrer l'extension générée dans FrankenPHP
 
@@ -123,7 +123,7 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 ### Tester votre extension générée
@@ -904,7 +904,7 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 C'est tout ! Votre extension est maintenant intégrée dans FrankenPHP et peut être utilisée dans votre code PHP.

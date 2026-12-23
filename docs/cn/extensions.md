@@ -38,7 +38,7 @@ FrankenPHP 捆绑了一个工具，允许你**仅使用 Go 创建 PHP 扩展**�
 在 Go 中编写 PHP 扩展的第一步是创建一个新的 Go 模块。你可以使用以下命令：
 
 ```console
-go mod init github.com/my-account/my-module
+go mod init example.com/myextension
 ```
 
 第二步是为后续步骤[获取 PHP 源代码](https://www.php.net/downloads.php)。获取后，将它们解压到你选择的目录中，不要放在你的 Go 模块内：
@@ -49,10 +49,10 @@ tar xf php-*
 
 ### 编写扩展
 
-现在一切都设置好了，可以在 Go 中编写你的原生函数。创建一个名为 `my_extension.go` 的新文件。我们的第一个函数将接受一个字符串作为参数，重复次数，一个布尔值来指示是否反转字符串，并返回结果字符串。这应该看起来像这样：
+现在一切都设置好了，可以在 Go 中编写你的原生函数。创建一个名为 `myextension.go` 的新文件。我们的第一个函数将接受一个字符串作为参数，重复次数，一个布尔值来指示是否反转字符串，并返回结果字符串。这应该看起来像这样：
 
 ```go
-// my_extension.go
+// myextension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -93,7 +93,7 @@ func repeat_this(s *C.zend_string, count int64, reverse bool) unsafe.Pointer {
 这就是魔法发生的地方，现在可以生成你的扩展。你可以使用以下命令运行生成器：
 
 ```console
-GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extension.go
+GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init myextension.go
 ```
 
 > [!NOTE]
@@ -101,16 +101,16 @@ GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extensio
 
 如果一切顺利，你的项目目录应该包含以下扩展文件：
 
-- **`my_extension.go`** - 你的原始源文件（保持不变）
-- **`my_extension_generated.go`** - 生成的文件，包含调用你的函数的 CGO 包装器
-- **`my_extension.stub.php`** - 用于 IDE 自动补全的 PHP 存根文件
-- **`my_extension_arginfo.h`** - PHP 参数信息
-- **`my_extension.h`** - C 头文件
-- **`my_extension.c`** - C 实现文件
+- **`myextension.go`** - 你的原始源文件（保持不变）
+- **`myextension_generated.go`** - 生成的文件，包含调用你的函数的 CGO 包装器
+- **`myextension.stub.php`** - 用于 IDE 自动补全的 PHP 存根文件
+- **`myextension_arginfo.h`** - PHP 参数信息
+- **`myextension.h`** - C 头文件
+- **`myextension.c`** - C 实现文件
 - **`README.md`** - 文档
 
 > [!IMPORTANT]
-> **你的源文件（`my_extension.go`）从未被修改。** 生成器会创建一个单独的 `_generated.go` 文件，其中包含调用你的原始函数的 CGO 包装器。这意味着你可以安全地对源文件进行版本控制，而无需担心生成的代码污染它。
+> **你的源文件（`myextension.go`）从未被修改。** 生成器会创建一个单独的 `_generated.go` 文件，其中包含调用你的原始函数的 CGO 包装器。这意味着你可以安全地对源文件进行版本控制，而无需担心生成的代码污染它。
 
 ### 将生成的扩展集成到 FrankenPHP 中
 
@@ -123,7 +123,7 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 ### 测试你的生成扩展
@@ -907,7 +907,7 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 就是这样！你的扩展现在集成到 FrankenPHP 中，可以在你的 PHP 代码中使用。

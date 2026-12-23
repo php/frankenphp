@@ -38,7 +38,7 @@ FrankenPHPにはGoのみを使用して**PHP拡張モジュールを作成する
 GoでPHP拡張モジュールを書く最初のステップは、新しいGoモジュールの作成です。以下のコマンドを使用できます：
 
 ```console
-go mod init github.com/my-account/my-module
+go mod init example.com/myextension
 ```
 
 2番目のステップは、次のステップのために[PHPのソースを取得](https://www.php.net/downloads.php)することです。取得したら、Goモジュールのディレクトリ内ではなく、任意のディレクトリに展開します：
@@ -49,10 +49,10 @@ tar xf php-*
 
 ### 拡張モジュールの記述
 
-これでGoでネイティブ関数を書く準備が整いました。`my_extension.go`という名前の新しいファイルを作成します。最初の関数は文字列を引数として取り、それを指定された回数だけ繰り返し、文字列を逆転するかどうかを示すブール値を受け取り、結果の文字列を返します。これは以下のようになります：
+これでGoでネイティブ関数を書く準備が整いました。`myextension.go`という名前の新しいファイルを作成します。最初の関数は文字列を引数として取り、それを指定された回数だけ繰り返し、文字列を逆転するかどうかを示すブール値を受け取り、結果の文字列を返します。これは以下のようになります：
 
 ```go
-// my_extension.go
+// myextension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -93,7 +93,7 @@ func repeat_this(s *C.zend_string, count int64, reverse bool) unsafe.Pointer {
 ここでいよいよ、拡張モジュールを生成できるようになります。以下のコマンドでジェネレーターを実行できます：
 
 ```console
-GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extension.go
+GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init myextension.go
 ```
 
 > [!NOTE]
@@ -101,16 +101,16 @@ GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extensio
 
 すべてがうまくいけば、プロジェクトディレクトリに拡張モジュール用の以下のファイルが含まれるはずです：
 
-- **`my_extension.go`** - 元のソースファイル（変更なし）
-- **`my_extension_generated.go`** - Go関数を呼び出すCGOラッパーを含む生成ファイル
-- **`my_extension.stub.php`** - IDEのオートコンプリート用PHPスタブファイル
-- **`my_extension_arginfo.h`** - PHP引数情報
-- **`my_extension.h`** - Cヘッダーファイル
-- **`my_extension.c`** - C実装ファイル
+- **`myextension.go`** - 元のソースファイル（変更なし）
+- **`myextension_generated.go`** - Go関数を呼び出すCGOラッパーを含む生成ファイル
+- **`myextension.stub.php`** - IDEのオートコンプリート用PHPスタブファイル
+- **`myextension_arginfo.h`** - PHP引数情報
+- **`myextension.h`** - Cヘッダーファイル
+- **`myextension.c`** - C実装ファイル
 - **`README.md`** - ドキュメント
 
 > [!IMPORTANT]
-> **元のソースファイル（`my_extension.go`）は一切変更されません。** ジェネレーターは、元の関数を呼び出すCGOラッパーを含む`_generated.go`ファイルを別途作成します。これにより、生成されたコードがソースファイルを汚染する心配なく、安全にバージョン管理を行うことができます。
+> **元のソースファイル（`myextension.go`）は一切変更されません。** ジェネレーターは、元の関数を呼び出すCGOラッパーを含む`_generated.go`ファイルを別途作成します。これにより、生成されたコードがソースファイルを汚染する心配なく、安全にバージョン管理を行うことができます。
 
 ### 生成された拡張モジュールをFrankenPHPへ統合する
 
@@ -123,7 +123,7 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 ### 生成された拡張モジュールのテスト
@@ -907,7 +907,7 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 これで完了です！拡張モジュールがFrankenPHPに統合され、PHPコードで利用できるようになりました。

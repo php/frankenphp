@@ -38,7 +38,7 @@ FrankenPHP поставляется с инструментом, который 
 Первый шаг к написанию PHP-расширения на Go — это создание нового модуля Go. Вы можете использовать следующую команду для этого:
 
 ```console
-go mod init github.com/my-account/my-module
+go mod init example.com/myextension
 ```
 
 Второй шаг — [получить исходный код PHP](https://www.php.net/downloads.php) для следующих шагов. Как только вы их получите, распакуйте их в выбранную вами директорию, не внутрь вашего модуля Go:
@@ -49,10 +49,10 @@ tar xf php-*
 
 ### Написание расширения
 
-Теперь все настроено для написания вашей нативной функции на Go. Создайте новый файл с именем `my_extension.go`. Наша первая функция будет принимать строку в качестве аргумента, количество раз для ее повторения, булево значение для указания, нужно ли переворачивать строку, и возвращать результирующую строку. Это должно выглядеть так:
+Теперь все настроено для написания вашей нативной функции на Go. Создайте новый файл с именем `myextension.go`. Наша первая функция будет принимать строку в качестве аргумента, количество раз для ее повторения, булево значение для указания, нужно ли переворачивать строку, и возвращать результирующую строку. Это должно выглядеть так:
 
 ```go
-// my_extension.go
+// myextension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -93,7 +93,7 @@ func repeat_this(s *C.zend_string, count int64, reverse bool) unsafe.Pointer {
 Здесь происходит волшебство, и ваше расширение теперь может быть сгенерировано. Вы можете запустить генератор следующей командой:
 
 ```console
-GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extension.go
+GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init myextension.go
 ```
 
 > [!NOTE]
@@ -101,16 +101,16 @@ GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extensio
 
 Если все прошло хорошо, в вашей директории проекта должны содержаться следующие файлы для вашего расширения:
 
-- **`my_extension.go`** — Ваш исходный файл (остается без изменений)
-- **`my_extension_generated.go`** — Сгенерированный файл с обертками CGO, вызывающими ваши функции
-- **`my_extension.stub.php`** — PHP-файл-заглушка для автодополнения в IDE
-- **`my_extension_arginfo.h`** — Информация об аргументах PHP
-- **`my_extension.h`** — Заголовочный файл C
-- **`my_extension.c`** — Файл реализации C
+- **`myextension.go`** — Ваш исходный файл (остается без изменений)
+- **`myextension_generated.go`** — Сгенерированный файл с обертками CGO, вызывающими ваши функции
+- **`myextension.stub.php`** — PHP-файл-заглушка для автодополнения в IDE
+- **`myextension_arginfo.h`** — Информация об аргументах PHP
+- **`myextension.h`** — Заголовочный файл C
+- **`myextension.c`** — Файл реализации C
 - **`README.md`** — Документация
 
 > [!IMPORTANT]
-> **Ваш исходный файл (`my_extension.go`) никогда не изменяется.** Генератор создает отдельный файл `_generated.go`, содержащий обертки CGO, которые вызывают ваши исходные функции. Это означает, что вы можете безопасно управлять версиями вашего исходного файла, не беспокоясь о том, что сгенерированный код загрязняет его.
+> **Ваш исходный файл (`myextension.go`) никогда не изменяется.** Генератор создает отдельный файл `_generated.go`, содержащий обертки CGO, которые вызывают ваши исходные функции. Это означает, что вы можете безопасно управлять версиями вашего исходного файла, не беспокоясь о том, что сгенерированный код загрязняет его.
 
 ### Интеграция сгенерированного расширения в FrankenPHP
 
@@ -123,7 +123,7 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 ### Тестирование сгенерированного расширения
@@ -910,7 +910,7 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 Вот и все! Ваше расширение теперь интегрировано в FrankenPHP и может использоваться в вашем PHP-коде.

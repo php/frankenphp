@@ -38,7 +38,7 @@ Come spiegato anche nella sezione di implementazione manuale di seguito, è nece
 Il primo passo per scrivere un'estensione PHP in Go è creare un nuovo modulo Go. È possibile utilizzare il seguente comando per questo:
 
 ```console
-go mod init github.com/my-account/my-module
+go mod init example.com/myextension
 ```
 
 Il secondo passaggio consiste nel [recuperare i sorgenti PHP](https://www.php.net/downloads.php) per i passaggi successivi. Successivamente, basta decomprimerli nella cartella desiderata, non nel modulo Go:
@@ -49,10 +49,10 @@ tar xf php-*
 
 ### Scrivere l'estensione
 
-Ora tutto è impostato per scrivere una funzione nativa in Go. Creare un nuovo file denominato `my_extension.go`. La nostra prima funzione prenderà una stringa come argomento, il numero di volte per ripeterla, un booleano per indicare se invertire la stringa e restituirà la stringa risultante. Qualcosa come:
+Ora tutto è impostato per scrivere una funzione nativa in Go. Creare un nuovo file denominato `myextension.go`. La nostra prima funzione prenderà una stringa come argomento, il numero di volte per ripeterla, un booleano per indicare se invertire la stringa e restituirà la stringa risultante. Qualcosa come:
 
 ```go
-// my_extension.go
+// myextension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -93,7 +93,7 @@ Mentre il primo punto parla da solo, il secondo potrebbe essere più difficile d
 È qui che avviene la magia e ora è possibile generare l'estensione. È possibile eseguire il generatore con il seguente comando:
 
 ```console
-GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extension.go
+GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init myextension.go
 ```
 
 > [!NOTE]
@@ -101,16 +101,16 @@ GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extensio
 
 Se tutto è andato bene, la cartella del progetto dovrebbe contenere i seguenti file per l'estensione:
 
-- **`my_extension.go`** - Il file sorgente originale (rimane invariato)
-- **`my_extension_generated.go`** - File generato con wrapper CGO che chiamano le funzioni personalizzate
-- **`my_extension.stub.php`** - File stub PHP per il completamento automatico dell'IDE
-- **`my_extension_arginfo.h`** - Informazioni sull'argomento PHP
-- **`my_extension.h`** - File di intestazione C
-- **`my_extension.c`** - File di implementazione C
+- **`myextension.go`** - Il file sorgente originale (rimane invariato)
+- **`myextension_generated.go`** - File generato con wrapper CGO che chiamano le funzioni personalizzate
+- **`myextension.stub.php`** - File stub PHP per il completamento automatico dell'IDE
+- **`myextension_arginfo.h`** - Informazioni sull'argomento PHP
+- **`myextension.h`** - File di intestazione C
+- **`myextension.c`** - File di implementazione C
 - **`README.md`** - Documentazione
 
 > [!IMPORTANT]
-> **Il file sorgente (`my_extension.go`) non viene mai modificato.** Il generatore crea un file `_generated.go` separato, contenente wrapper CGO, che chiamano le funzioni originali. Ciò significa che si può controllare in sicurezza la versione del file sorgente senza preoccuparsi che il codice generato possa alterarlo.
+> **Il file sorgente (`myextension.go`) non viene mai modificato.** Il generatore crea un file `_generated.go` separato, contenente wrapper CGO, che chiamano le funzioni originali. Ciò significa che si può controllare in sicurezza la versione del file sorgente senza preoccuparsi che il codice generato possa alterarlo.
 
 ### Integrazione dell'estensione generata in FrankenPHP
 
@@ -123,7 +123,7 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 ### Test dell'estensione generata
@@ -912,7 +912,7 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 Questo è tutto! L'estensione è ora integrata in FrankenPHP e può essere utilizzata nel codice PHP.

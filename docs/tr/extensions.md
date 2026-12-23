@@ -38,7 +38,7 @@ Aşağıdaki manuel uygulama bölümünde de belirtildiği gibi, [PHP kaynaklar�
 Go'da bir PHP uzantısı yazmanın ilk adımı yeni bir Go modülü oluşturmaktır. Bunu aşağıdaki komutu kullanarak yapabilirsiniz:
 
 ```console
-go mod init github.com/my-account/my-module
+go mod init example.com/myextension
 ```
 
 İkinci adım, sonraki adımlar için [PHP kaynaklarını edinmektir](https://www.php.net/downloads.php). Bunları edindikten sonra, Go modülünüzün içine değil, istediğiniz dizine açın:
@@ -49,10 +49,10 @@ tar xf php-*
 
 ### Uzantıyı yazma
 
-Yerel işlevinizi Go'da yazmak için her şey hazır. `my_extension.go` adında yeni bir dosya oluşturun. İlk işlevimiz bir dizeyi argüman olarak, tekrar sayısını, dizeyi ters çevirip çevirmeyeceğini belirten bir boole değeri alacak ve sonuç dizeyi döndürecektir. Bu şöyle görünmelidir:
+Yerel işlevinizi Go'da yazmak için her şey hazır. `myextension.go` adında yeni bir dosya oluşturun. İlk işlevimiz bir dizeyi argüman olarak, tekrar sayısını, dizeyi ters çevirip çevirmeyeceğini belirten bir boole değeri alacak ve sonuç dizeyi döndürecektir. Bu şöyle görünmelidir:
 
 ```go
-// my_extension.go
+// myextension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -93,7 +93,7 @@ Burada dikkat edilmesi gereken iki önemli nokta var:
 İşte sihrin gerçekleştiği yer ve uzantınız artık oluşturulabilir. Oluşturucuyu aşağıdaki komutla çalıştırabilirsiniz:
 
 ```console
-GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extension.go
+GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init myextension.go
 ```
 
 > [!NOTE]
@@ -101,16 +101,16 @@ GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extensio
 
 Her şey yolunda giderse, projenizin dizini uzantınız için aşağıdaki dosyaları içermelidir:
 
-- **`my_extension.go`** - Orijinal kaynak dosyanız (değişmeden kalır)
-- **`my_extension_generated.go`** - İşlevlerinizi çağıran CGO sarıcılarıyla oluşturulan dosya
-- **`my_extension.stub.php`** - IDE otomatik tamamlama için PHP stub dosyası
-- **`my_extension_arginfo.h`** - PHP argüman bilgisi
-- **`my_extension.h`** - C başlık dosyası
-- **`my_extension.c`** - C uygulama dosyası
+- **`myextension.go`** - Orijinal kaynak dosyanız (değişmeden kalır)
+- **`myextension_generated.go`** - İşlevlerinizi çağıran CGO sarıcılarıyla oluşturulan dosya
+- **`myextension.stub.php`** - IDE otomatik tamamlama için PHP stub dosyası
+- **`myextension_arginfo.h`** - PHP argüman bilgisi
+- **`myextension.h`** - C başlık dosyası
+- **`myextension.c`** - C uygulama dosyası
 - **`README.md`** - Dokümantasyon
 
 > [!IMPORTANT]
-> **Kaynak dosyanız (`my_extension.go`) asla değiştirilmez.** Oluşturucu, orijinal işlevlerinizi çağıran CGO sarıcılarını içeren ayrı bir `_generated.go` dosyası oluşturur. Bu, kaynak dosyanızı oluşturulan kodun kirletmesi endişesi olmadan güvenle sürüm kontrolüne alabileceğiniz anlamına gelir.
+> **Kaynak dosyanız (`myextension.go`) asla değiştirilmez.** Oluşturucu, orijinal işlevlerinizi çağıran CGO sarıcılarını içeren ayrı bir `_generated.go` dosyası oluşturur. Bu, kaynak dosyanızı oluşturulan kodun kirletmesi endişesi olmadan güvenle sürüm kontrolüne alabileceğiniz anlamına gelir.
 
 ### Oluşturulan uzantıyı FrankenPHP'ye entegre etme
 
@@ -123,7 +123,7 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 ### Oluşturulan uzantınızı test etme
@@ -912,7 +912,7 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 İşte bu kadar! Uzantınız artık FrankenPHP'ye entegre edilmiştir ve PHP kodunuzda kullanılabilir.
