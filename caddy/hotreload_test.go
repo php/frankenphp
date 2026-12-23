@@ -49,6 +49,7 @@ func TestHotReload(t *testing.T) {
 					watch `+tmpDir+`/*.php
 				}
 			}
+		}
 		`, "caddyfile")
 
 	cx, cancel := context.WithCancel(t.Context())
