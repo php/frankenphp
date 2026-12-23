@@ -824,3 +824,44 @@ const (
 	assert.Equal(t, "LARGE", constants[2].Name)
 	assert.Equal(t, "2", constants[2].Value)
 }
+
+func TestConstantParserTrailingComments(t *testing.T) {
+	input := `package main
+
+//export_php:const
+const ANSWER = 42 // the answer
+
+//export_php:const
+const URL = "https://frankenphp.dev" // the website
+
+//export_php:const
+const (
+	FIRST = iota // first
+	SECOND       // second
+) // end
+`
+
+	tmpFile := filepath.Join(t.TempDir(), "comments.go")
+	require.NoError(t, os.WriteFile(tmpFile, []byte(input), 0644))
+
+	parser := &ConstantParser{}
+	constants, err := parser.parse(tmpFile)
+	require.NoError(t, err)
+	require.Len(t, constants, 4)
+
+	assert.Equal(t, "ANSWER", constants[0].Name)
+	assert.Equal(t, "42", constants[0].Value)
+	assert.Equal(t, phpInt, constants[0].PhpType)
+
+	assert.Equal(t, "URL", constants[1].Name)
+	assert.Equal(t, `"https://frankenphp.dev"`, constants[1].Value)
+	assert.Equal(t, phpString, constants[1].PhpType)
+
+	assert.Equal(t, "FIRST", constants[2].Name)
+	assert.Equal(t, "0", constants[2].Value)
+	assert.True(t, constants[2].IsIota)
+
+	assert.Equal(t, "SECOND", constants[3].Name)
+	assert.Equal(t, "1", constants[3].Value)
+	assert.True(t, constants[3].IsIota)
+}
