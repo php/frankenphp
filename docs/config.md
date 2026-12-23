@@ -318,7 +318,8 @@ and so do `UPLOAD_ERR_*` codes, input filters, `is_uploaded_file()` and `move_up
 Where PHP emits a warning and runs the script with partial data, the Go parsers reject the whole request and the script doesn't run:
 
 - `413 Content Too Large` when the body exceeds `post_max_size`, `max_input_vars`, `max_file_uploads` or `max_multipart_body_parts`, as with Caddy's `request_body` `max_size`
-- `400 Bad Request` when a multipart body breaks [RFC 7578](https://www.rfc-editor.org/rfc/rfc7578): missing boundary, truncated body, or a part without a `form-data` `Content-Disposition` header and a `name` parameter
+- `400 Bad Request` when a multipart body breaks [RFC 7578](https://www.rfc-editor.org/rfc/rfc7578): missing boundary, truncated body, or a part without a `form-data` `Content-Disposition` header and a `name` parameter.
+  `Content-Type` and `Content-Disposition` headers with more than 16 parameters are refused too
 
 `request_parse_body()` throws a `RequestParseBodyException` instead, with the reason.
 Set `debug` log level to log the reason of rejected requests.

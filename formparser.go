@@ -5,6 +5,7 @@ package frankenphp
 import "C"
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -28,6 +29,11 @@ const (
 	uploadErrNoTmpDir  = 6
 	uploadErrCantWrite = 7
 )
+
+// forms need at most name, filename and filename*
+const maxMediaTypeParams = 16
+
+var errTooManyMediaTypeParams = errors.New("too many media type parameters")
 
 type formEntry struct {
 	kind   C.frankenphp_form_entry_kind
@@ -103,6 +109,25 @@ func (b *formBuffers) bytes(parts ...string) []byte {
 	return b.data[start:len(b.data):len(b.data)]
 }
 
+// parseMediaType bounds mime.ParseMediaType(), which allocates about 50 times the size of headers full of parameters
+func parseMediaType(v string) (string, map[string]string, error) {
+	params, quoted := 0, false
+	for i := 0; i < len(v); i++ {
+		switch {
+		case v[i] == '"':
+			quoted = !quoted
+		case quoted && v[i] == '\\':
+			i++
+		case !quoted && v[i] == ';':
+			if params++; params > maxMediaTypeParams {
+				return "", nil, errTooManyMediaTypeParams
+			}
+		}
+	}
+
+	return mime.ParseMediaType(v)
+}
+
 // parseMultipart parses an RFC 7578 multipart/form-data body into b and stores uploaded files in limits.tmpDir.
 // On rejection, the caller must remove the uploaded files.
 func parseMultipart(b *formBuffers, body io.Reader, contentType string, contentLength int64, limits formLimits) (int64, *formRejection) {
@@ -110,7 +135,7 @@ func parseMultipart(b *formBuffers, body io.Reader, contentType string, contentL
 		return 0, tooLarge("POST Content-Length of %d bytes exceeds the limit of %d bytes", contentLength, limits.postMaxSize)
 	}
 
-	_, params, err := mime.ParseMediaType(contentType)
+	_, params, err := parseMediaType(contentType)
 	boundary := params["boundary"]
 	if err != nil || boundary == "" {
 		return 0, malformed("Missing boundary in multipart/form-data POST data")
@@ -160,7 +185,7 @@ func parseParts(b *formBuffers, reader *multipart.Reader, limits formLimits) *fo
 			return tooLarge("Multipart body parts limit exceeded %d. To increase the limit change max_multipart_body_parts in php.ini.", limits.maxMultipartBodyParts)
 		}
 
-		dispositionType, dispositionParams, err := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+		dispositionType, dispositionParams, err := parseMediaType(part.Header.Get("Content-Disposition"))
 		name, hasName := dispositionParams["name"]
 		if err != nil || dispositionType != "form-data" || !hasName {
 			return malformed("File Upload Mime headers garbled")

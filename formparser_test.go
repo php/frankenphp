@@ -87,6 +87,9 @@ func formParserCases() []formParserCase {
 			file("unix", "dir/sub/a.txt", "text/plain", "a"),
 			file("windows", `C:\dir\b.txt`, "text/plain", "b"),
 		)},
+		{name: "semicolons in file name", contentType: multipartType, body: multipartBody(
+			file("upload", strings.Repeat("&#12354;", 30)+`\";.txt`, "text/plain", "a"),
+		)},
 		{name: "content type parameters", contentType: multipartType, body: multipartBody(
 			file("upload", "a.txt", "text/plain; charset=utf-8", "a"),
 		)},
@@ -209,6 +212,13 @@ func TestGoFormParserRejections(t *testing.T) {
 		return parts
 	}
 
+	// RFC 2231 continuations, valid but expensive to parse
+	var b strings.Builder
+	for i := range 17 {
+		fmt.Fprintf(&b, "; a*%d=1", i)
+	}
+	continuations := b.String()
+
 	cases := []struct {
 		name, contentType, body string
 		status                  int
@@ -220,6 +230,8 @@ func TestGoFormParserRejections(t *testing.T) {
 		{"part without disposition", multipartType, multipartBody("Content-Type: text/plain\r\n\r\nignored"), http.StatusBadRequest, "File Upload Mime headers garbled"},
 		{"part without name", multipartType, multipartBody("Content-Disposition: form-data; filename=\"anon.txt\"\r\n\r\nanon"), http.StatusBadRequest, "File Upload Mime headers garbled"},
 		{"disposition other than form-data", multipartType, multipartBody("Content-Disposition: attachment; name=\"foo\"\r\n\r\nbar"), http.StatusBadRequest, "File Upload Mime headers garbled"},
+		{"content type with too many parameters", multipartType + continuations, multipartBody(field("foo", "bar")), http.StatusBadRequest, "Missing boundary in multipart/form-data POST data"},
+		{"disposition with too many parameters", multipartType, multipartBody(`Content-Disposition: form-data; name="foo"` + continuations + "\r\n\r\nbar"), http.StatusBadRequest, "File Upload Mime headers garbled"},
 		{"max_input_vars", multipartType, multipartBody(repeat(31, field("f[]", "v"))...), http.StatusRequestEntityTooLarge, "Input variables exceeded 30"},
 		{"max_file_uploads", multipartType, multipartBody(repeat(5, file("f[]", "a.txt", "text/plain", "a"))...), http.StatusRequestEntityTooLarge, "Maximum number of allowable file uploads has been exceeded"},
 		// files with names PHP never registers still count as parts
