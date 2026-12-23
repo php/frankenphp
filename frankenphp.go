@@ -784,23 +784,22 @@ func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (r
 // bodyReader reads the request body for PHP, bounding stalls with request_body_timeout
 type bodyReader struct {
 	fc  *frankenPHPContext
-	rc  *http.ResponseController
 	err error
 }
 
 func newBodyReader(fc *frankenPHPContext) *bodyReader {
-	r := &bodyReader{fc: fc}
-	if fc.requestBodyTimeout > 0 {
-		r.rc = http.NewResponseController(fc.responseWriter)
-	}
+	return &bodyReader{fc: fc}
+}
 
-	return r
+// setReadDeadline doesn't keep the controller, so it stays on the stack
+func (r *bodyReader) setReadDeadline(deadline time.Time) {
+	_ = http.NewResponseController(r.fc.responseWriter).SetReadDeadline(deadline)
 }
 
 func (r *bodyReader) Read(p []byte) (n int, err error) {
-	if r.rc != nil {
+	if r.fc.requestBodyTimeout > 0 {
 		// reset before each read: bound a stall, not a steady upload
-		_ = r.rc.SetReadDeadline(time.Now().Add(r.fc.requestBodyTimeout))
+		r.setReadDeadline(time.Now().Add(r.fc.requestBodyTimeout))
 	}
 
 	n, err = r.fc.request.Body.Read(p)
@@ -827,8 +826,8 @@ func (r *bodyReader) failed() bool {
 // PHP can't see read errors, don't expose a truncated body
 func (r *bodyReader) close() C.frankenphp_read_post_error {
 	// an expired deadline must stay: net/http drains the unread body before writing the response
-	if r.rc != nil && !errors.Is(r.err, os.ErrDeadlineExceeded) {
-		_ = r.rc.SetReadDeadline(time.Time{})
+	if r.fc.requestBodyTimeout > 0 && !errors.Is(r.err, os.ErrDeadlineExceeded) {
+		r.setReadDeadline(time.Time{})
 	}
 
 	if !r.failed() {
