@@ -1,6 +1,6 @@
 ---
 title: FrankenPHP performance tuning guide
-description: Tune FrankenPHP for higher throughput and lower latency: thread count, worker mode, glibc vs musl, Go runtime, OPcache, JIT, and Caddyfile options.
+description: "Tune FrankenPHP for higher throughput and lower latency: thread count, worker mode, glibc vs musl, Go runtime, OPcache, JIT, and Caddyfile options."
 ---
 
 # Performance

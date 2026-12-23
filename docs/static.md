@@ -1,5 +1,5 @@
 ---
-title: FrankenPHP static build: single-binary PHP app server
+title: "FrankenPHP static build: single-binary PHP app server"
 description: Create static or mostly static FrankenPHP binaries with embedded PHP and Caddy on Linux and macOS, customize extensions, and load dynamic modules with glibc.
 ---
 

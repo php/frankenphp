@@ -1,6 +1,6 @@
 ---
-title: FrankenPHP internals: threads, state machine, and CGO
-description: How FrankenPHP works inside: PHP ZTS thread pool, Go state machine, CGO boundary with the PHP SAPI, auto-scaling, and per-thread environment sandboxing.
+title: "FrankenPHP internals: threads, state machine, and CGO"
+description: "How FrankenPHP works inside: PHP ZTS thread pool, Go state machine, CGO boundary with the PHP SAPI, auto-scaling, and per-thread environment sandboxing."
 ---
 
 # Internals

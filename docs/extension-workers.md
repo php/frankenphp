@@ -1,5 +1,5 @@
 ---
-title: FrankenPHP extension workers: background PHP thread pools
+title: "FrankenPHP extension workers: background PHP thread pools"
 description: Use FrankenPHP Extension Workers to run a dedicated PHP thread pool from a Go extension for queues, schedulers, event listeners, and custom protocols.
 ---
 
