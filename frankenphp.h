@@ -242,6 +242,10 @@ typedef enum {
   FRANKENPHP_READ_POST_INCOMPLETE = 2,
 } frankenphp_read_post_error;
 
+/* Background worker primitives. */
+intptr_t frankenphp_set_background_worker_and_get_stop_sock(void);
+void frankenphp_worker_close_stop_sock(intptr_t s);
+
 void register_extensions(zend_module_entry **m, int len);
 
 // This function is exported for use by extensions, as proposed in PR #2305
