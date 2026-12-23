@@ -104,8 +104,8 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 
 	C.frankenphp_register_server_vars(trackVarsArray, C.frankenphp_server_vars{
 		// approximate total length to avoid array re-hashing:
-		// 29 CGI vars + headers + environment
-		total_num_vars: C.size_t(29 + len(request.Header) + len(fc.env) + lengthOfEnv),
+		// 29 CGI vars + headers + environment (prepared/worker env added in C)
+		total_num_vars: C.size_t(29 + len(request.Header) + lengthOfEnv),
 
 		// CGI vars with variable values
 		remote_addr:         toUnsafeChar(ip),
