@@ -12,7 +12,7 @@ Alternativement, [des builds entièrement ou partiellement statiques](static.md)
 
 > [!NOTE]
 >
-> Pour compiler FrankenPHP sur Windows, suivez [la section Développement Windows de la documentation de contribution](https://frankenphp.dev/docs/contributing/#windows-development).
+> Pour compiler FrankenPHP sur Windows, suivez [la section Développement Windows de la documentation de contribution](https://frankenphp.dev/docs/contributing/#développement-sous-windows).
 
 ## Installer PHP
 
