@@ -52,7 +52,6 @@ type threadHandler interface {
 func newPHPThread(threadIndex int) *phpThread {
 	return &phpThread{
 		threadIndex: threadIndex,
-		requestChan: make(chan *frankenPHPContext),
 		state:       state.NewThreadState(),
 	}
 }
@@ -144,15 +143,15 @@ func (thread *phpThread) releaseAfterFailedReboot(handler threadHandler) {
 	mt := mainThread
 	switch handler := handler.(type) {
 	case *regularThread:
-		detachRegularThread(thread)
-		go restoreThread(mt, numRegularThreads, regularThreadsSnapshot, addRegularThread)
+		regularThreads.detach(thread)
+		go restoreThread(mt, numRegularThreads, regularThreads.snapshot, addRegularThread)
 	case *workerThread:
 		w := handler.worker
 		if w.onThreadShutdown != nil {
 			w.onThreadShutdown(thread.threadIndex)
 		}
-		w.detachThread(thread)
-		go restoreThread(mt, w.num, w.threadsSnapshot, func() (*phpThread, error) { return addWorkerThread(w) })
+		w.threads.detach(thread)
+		go restoreThread(mt, w.num, w.threads.snapshot, func() (*phpThread, error) { return addWorkerThread(w) })
 	}
 
 	thread.state.Set(state.Reserved)
@@ -266,7 +265,7 @@ func (thread *phpThread) waitForExit(exitStates ...state.State) {
 
 // setHandler changes the thread handler safely
 // must be called from outside the PHP thread
-func (thread *phpThread) setHandler(handler threadHandler) {
+func (thread *phpThread) setHandler(handler threadHandler, pool *threadPool) {
 	thread.handlerMu.Lock()
 	defer thread.handlerMu.Unlock()
 
@@ -279,6 +278,13 @@ func (thread *phpThread) setHandler(handler threadHandler) {
 
 	thread.state.WaitFor(state.TransitionInProgress)
 	thread.handler = handler
+	// Change requestChan only after detach and before attach. publishLocked reads
+	// it while attached, and stale snapshots must never reach the new handler.
+	thread.requestChan = nil
+	if pool != nil {
+		thread.requestChan = make(chan *frankenPHPContext)
+		pool.attach(thread)
+	}
 	thread.drainChan = make(chan struct{})
 	thread.state.Set(state.TransitionComplete)
 }

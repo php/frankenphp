@@ -30,8 +30,7 @@ func convertToWorkerThread(thread *phpThread, worker *worker) {
 		state:  thread.state,
 		thread: thread,
 		worker: worker,
-	})
-	worker.attachThread(thread)
+	}, &worker.threads)
 }
 
 // beforeScriptExecution returns the name of the script or an empty string on shutdown
@@ -41,7 +40,7 @@ func (handler *workerThread) beforeScriptExecution() string {
 		if handler.worker.onThreadShutdown != nil {
 			handler.worker.onThreadShutdown(handler.thread.threadIndex)
 		}
-		handler.worker.detachThread(handler.thread)
+		handler.worker.threads.detach(handler.thread)
 		return handler.thread.transitionToNewHandler()
 	case state.Ready, state.TransitionComplete:
 		handler.thread.updateContext(true)
@@ -62,7 +61,7 @@ func (handler *workerThread) beforeScriptExecution() string {
 		if handler.worker.onThreadShutdown != nil {
 			handler.worker.onThreadShutdown(handler.thread.threadIndex)
 		}
-		handler.worker.detachThread(handler.thread)
+		handler.worker.threads.detach(handler.thread)
 
 		// signal to stop
 		return ""

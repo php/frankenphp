@@ -15,6 +15,7 @@ import (
 	"github.com/dunglas/frankenphp/internal/memory"
 	"github.com/dunglas/frankenphp/internal/state"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var testDataPath, _ = filepath.Abs("./testdata")
@@ -49,17 +50,19 @@ func TestTransitionRegularThreadToWorkerThread(t *testing.T) {
 	// transition to regular thread
 	convertToRegularThread(phpThreads[0])
 	assert.IsType(t, &regularThread{}, phpThreads[0].handler)
+	regular := regularThreads.requests.Load()
 
 	// transition to worker thread
 	worker := getDummyWorker(t, "transition-worker-1.php")
 	convertToWorkerThread(phpThreads[0], worker)
 	assert.IsType(t, &workerThread{}, phpThreads[0].handler)
-	assert.Len(t, worker.threads, 1)
+	assert.Len(t, worker.threads.snapshot(), 1)
+	assert.NotEqual(t, (*regular)[0], (*worker.threads.requests.Load())[0])
 
 	// transition back to inactive thread
 	convertToInactiveThread(phpThreads[0])
 	assert.IsType(t, &inactiveThread{}, phpThreads[0].handler)
-	assert.Len(t, worker.threads, 0)
+	assert.Len(t, worker.threads.snapshot(), 0)
 
 	drainPHPThreads()
 	assert.Nil(t, phpThreads)
@@ -77,18 +80,107 @@ func TestTransitionAThreadBetween2DifferentWorkers(t *testing.T) {
 	convertToWorkerThread(phpThreads[0], firstWorker)
 	firstHandler := phpThreads[0].handler.(*workerThread)
 	assert.Same(t, firstWorker, firstHandler.worker)
-	assert.Len(t, firstWorker.threads, 1)
-	assert.Len(t, secondWorker.threads, 0)
+	assert.Len(t, firstWorker.threads.snapshot(), 1)
+	assert.Len(t, secondWorker.threads.snapshot(), 0)
+	first := firstWorker.threads.requests.Load()
 
 	// convert to second worker thread
 	convertToWorkerThread(phpThreads[0], secondWorker)
 	secondHandler := phpThreads[0].handler.(*workerThread)
 	assert.Same(t, secondWorker, secondHandler.worker)
-	assert.Len(t, firstWorker.threads, 0)
-	assert.Len(t, secondWorker.threads, 1)
+	assert.Len(t, firstWorker.threads.snapshot(), 0)
+	assert.Len(t, secondWorker.threads.snapshot(), 1)
+	assert.NotEqual(t, (*first)[0], (*secondWorker.threads.requests.Load())[0])
 
 	drainPHPThreads()
 	assert.Nil(t, phpThreads)
+}
+
+func TestStaleDispatchSnapshotDoesNotReachReassignedThread(t *testing.T) {
+	setupGlobals(t)
+
+	worker1Path := filepath.Join(testDataPath, "transition-worker-1.php")
+	worker2Path := filepath.Join(testDataPath, "transition-worker-2.php")
+	require.NoError(t, Init(
+		WithNumThreads(1),
+		WithWorkers("worker-1", worker1Path, 1, WithWorkerMaxFailures(0)),
+		WithWorkers("worker-2", worker2Path, 1, WithWorkerMaxFailures(0)),
+	))
+
+	worker1 := globalWorkersByPath[worker1Path]
+	worker2 := globalWorkersByPath[worker2Path]
+
+	// Keep a single active thread so each target pool must serve requests on the reassigned thread.
+	convertToInactiveThread(regularThreads.snapshot()[0])
+	convertToInactiveThread(worker2.threads.snapshot()[0])
+	thread := worker1.threads.snapshot()[0]
+
+	waitUntilWaiting := func() {
+		t.Helper()
+		thread.state.WaitFor(state.Ready)
+		require.Eventually(t, thread.state.IsInWaitingState, 5*time.Second, time.Millisecond)
+	}
+	assertStaleChannelCannotDispatch := func(stale chan<- *frankenPHPContext, script string) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "http://localhost/"+script, nil)
+		fc, err := newContextFromRequest(r, httptest.NewRecorder(), fallbackServer, WithRequestDocumentRoot(testDataPath, false))
+		require.NoError(t, err)
+
+		select {
+		case stale <- fc:
+			<-fc.done
+			t.Fatal("stale dispatch channel delivered a request to a reassigned thread")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+
+	// Autoscaler path: worker-1 -> inactive -> worker-2
+	waitUntilWaiting()
+	staleW1 := worker1.threads.channels()
+	require.Len(t, staleW1, 1)
+
+	convertToInactiveThread(thread)
+	convertToWorkerThread(thread, worker2)
+	waitUntilWaiting()
+
+	assertStaleChannelCannotDispatch(staleW1[0], "transition-worker-1.php")
+	assertRequestBody(t, "http://localhost/transition-worker-2.php", "Hello from worker 2")
+
+	// worker-2 -> regular
+	waitUntilWaiting()
+	staleW2 := worker2.threads.channels()
+	require.Len(t, staleW2, 1)
+
+	convertToRegularThread(thread)
+	waitUntilWaiting()
+
+	assertStaleChannelCannotDispatch(staleW2[0], "transition-worker-2.php")
+	assertRequestBody(t, "http://localhost/transition-regular.php", "Hello from regular thread")
+
+	// regular -> worker-1
+	waitUntilWaiting()
+	staleRegular := regularThreads.channels()
+	require.Len(t, staleRegular, 1)
+
+	convertToWorkerThread(thread, worker1)
+	waitUntilWaiting()
+
+	assertStaleChannelCannotDispatch(staleRegular[0], "transition-regular.php")
+	assertRequestBody(t, "http://localhost/transition-worker-1.php", "Hello from worker 1")
+
+	// worker-1 -> inactive -> worker-1 (re-assigned to the same worker)
+	waitUntilWaiting()
+	staleW1Again := worker1.threads.channels()
+	require.Len(t, staleW1Again, 1)
+
+	convertToInactiveThread(thread)
+	assertStaleChannelCannotDispatch(staleW1Again[0], "transition-worker-1.php")
+
+	convertToWorkerThread(thread, worker1)
+	waitUntilWaiting()
+
+	assertStaleChannelCannotDispatch(staleW1Again[0], "transition-worker-1.php")
+	assertRequestBody(t, "http://localhost/transition-worker-1.php", "Hello from worker 1")
 }
 
 // try all possible handler transitions
@@ -484,8 +576,8 @@ func TestRebootThreadCreationFailure(t *testing.T) {
 		path   string
 		thread func() *phpThread
 	}{
-		{"regular", []Option{WithNumThreads(1)}, "hello.php", func() *phpThread { return regularThreads[0] }},
-		{"worker", []Option{WithNumThreads(2), WithWorkers("worker", workerPath, 1)}, "worker-with-counter.php", func() *phpThread { return workers[0].threads[0] }},
+		{"regular", []Option{WithNumThreads(1)}, "hello.php", func() *phpThread { return regularThreads.snapshot()[0] }},
+		{"worker", []Option{WithNumThreads(2), WithWorkers("worker", workerPath, 1)}, "worker-with-counter.php", func() *phpThread { return workers[0].threads.snapshot()[0] }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.NoError(t, Init(append(tc.opts, WithMaxRequests(1), WithMaxWaitTime(10*time.Second))...))
@@ -501,9 +593,9 @@ func TestRebootThreadCreationFailure(t *testing.T) {
 			assert.NotEmpty(t, serveTestRequest(t, tc.path))
 
 			thread.state.WaitFor(state.Reserved)
-			assert.NotContains(t, regularThreads, thread)
+			assert.NotContains(t, regularThreads.snapshot(), thread)
 			for _, w := range workers {
-				assert.NotContains(t, w.threads, thread)
+				assert.NotContains(t, w.threads.snapshot(), thread)
 			}
 
 			failing.Store(false)
@@ -532,7 +624,7 @@ func TestFailedRebootDoesNotBlockHandlerChange(t *testing.T) {
 	t.Cleanup(func() { newCThread = original })
 	t.Cleanup(Shutdown)
 
-	thread := regularThreads[0]
+	thread := regularThreads.snapshot()[0]
 	assert.NotEmpty(t, serveTestRequest(t, "hello.php"))
 	<-entered
 
