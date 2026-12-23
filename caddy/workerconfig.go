@@ -53,6 +53,8 @@ type workerConfig struct {
 	BootTimeout *caddy.Duration `json:"boot_timeout,omitempty"`
 	// EXPERIMENTAL: Type sets the kind of worker: "http" (the default) or "background", a worker that never receives requests.
 	Type string `json:"type,omitempty"`
+	// EXPERIMENTAL: Vars lists the namespaces a background worker publishes with BackgroundWorker::setVars(), read by FrankenPHP\get_vars().
+	Vars []string `json:"vars,omitempty"`
 
 	options []frankenphp.WorkerOption
 }
@@ -180,8 +182,14 @@ func unmarshalWorker(d *caddyfile.Dispenser) (workerConfig, error) {
 			if d.NextArg() {
 				return wc, d.ArgErr()
 			}
+		case "vars":
+			namespaces := d.RemainingArgs()
+			if len(namespaces) == 0 {
+				return wc, d.ArgErr()
+			}
+			wc.Vars = append(wc.Vars, namespaces...)
 		default:
-			return wc, wrongSubDirectiveError("worker", "name, file, num, env, watch, match, max_consecutive_failures, max_threads, type, boot_timeout", v)
+			return wc, wrongSubDirectiveError("worker", "name, file, num, env, watch, match, max_consecutive_failures, max_threads, type, boot_timeout, vars", v)
 		}
 	}
 
@@ -195,6 +203,10 @@ func unmarshalWorker(d *caddyfile.Dispenser) (workerConfig, error) {
 
 	if wc.isBackground() && len(wc.MatchPath) != 0 {
 		return wc, d.Err(`"match" is not supported for background workers`)
+	}
+
+	if !wc.isBackground() && len(wc.Vars) != 0 {
+		return wc, d.Err(`"vars" is only supported for background workers`)
 	}
 
 	if frankenphp.EmbeddedAppPath != "" && filepath.IsLocal(wc.FileName) {
@@ -246,6 +258,12 @@ func (wc *workerConfig) toWorkerOptions() ([]frankenphp.WorkerOption, error) {
 	// one, which a JSON config reaches without the Caddyfile check
 	if wc.BootTimeout != nil {
 		opts = append(opts, frankenphp.WithWorkerBootTimeout(time.Duration(*wc.BootTimeout)))
+	}
+
+	// whatever the kind of worker: the core refuses vars on an HTTP one, which
+	// a JSON config reaches without the Caddyfile check
+	if len(wc.Vars) > 0 {
+		opts = append(opts, frankenphp.WithWorkerVars(wc.Vars...))
 	}
 
 	// copy the caddy match logic and create a unique matcher function for this worker

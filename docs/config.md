@@ -113,6 +113,7 @@ You can also explicitly configure FrankenPHP using the [global option](https://c
 			max_consecutive_failures <num> # Sets the maximum number of consecutive failures before the worker is considered unhealthy, -1 means the worker will always restart. Default: 6.
 			type <http|background> # EXPERIMENTAL: the kind of worker: an HTTP worker serves requests, a background worker never receives any and its script calls FrankenPHP\BackgroundWorker::current()->ready(). Default: http.
 			boot_timeout <duration> # EXPERIMENTAL: how long a background worker may take to call BackgroundWorker::ready() before the start fails, 0 waits forever. Default: 30s.
+			vars <namespace...> # EXPERIMENTAL: the vars namespaces a background worker publishes, read with FrankenPHP\get_vars()
 		}
 	}
 }
@@ -206,6 +207,7 @@ php_server [<matcher>] {
 		match <path> # match the worker to a path pattern. Overrides try_files and can only be used in the php_server directive.
 		type <http|background> # EXPERIMENTAL: the kind of worker: an HTTP worker serves requests, a background worker never receives any and its script calls FrankenPHP\BackgroundWorker::current()->ready(). Default: http.
 		boot_timeout <duration> # EXPERIMENTAL: how long a background worker may take to call BackgroundWorker::ready() before the start fails, 0 waits forever. Default: 30s.
+		vars <namespace...> # EXPERIMENTAL: the vars namespaces a background worker publishes, read with FrankenPHP\get_vars()
 	}
 	worker <other_file> <num> # Can also use the short form like in the global frankenphp block.
 }
