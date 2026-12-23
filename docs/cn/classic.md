@@ -1,3 +1,8 @@
+---
+title: FrankenPHP 经典模式：PHP-FPM 的直接替代品
+description: 以经典模式运行 FrankenPHP，作为 PHP-FPM 或 Apache mod_php 的直接替代品，使用固定或自动扩展的线程池直接提供 PHP 文件服务。
+---
+
 # 使用经典模式
 
 在没有任何额外配置的情况下，FrankenPHP 以经典模式运行。在此模式下，FrankenPHP 的功能类似于传统的 PHP 服务器，直接提供 PHP 文件服务。这使其成为 PHP-FPM 或 Apache with mod_php 的无缝替代品。

@@ -1,10 +1,16 @@
+---
+title: FrankenPHP Docker 镜像：构建、配置和扩展
+description: 构建自定义 FrankenPHP Docker 镜像，安装 PHP 扩展和 Caddy 模块，以非 root 用户身份运行，使用 distroless 强化镜像，并默认启用 worker 模式。
+---
+
 # 构建自定义 Docker 镜像
 
 [FrankenPHP Docker 镜像](https://hub.docker.com/r/dunglas/frankenphp) 基于 [官方 PHP 镜像](https://hub.docker.com/_/php/)。
 提供适用于流行架构的 Debian 和 Alpine Linux 变体。
 推荐使用 Debian 变体。
 
-提供 PHP 8.2、8.3、8.4 和 8.5 的变体。
+提供 PHP 8.2、8.3、8.4、8.5 和 8.6 的变体。
+与官方镜像一样，PHP 8.6 变体不再附带 `mbstring` 扩展和 PECL：请使用 `install-php-extensions` [安装它们](#如何安装更多-php-扩展)。
 
 标签遵循此模式：`dunglas/frankenphp:<frankenphp-version>-php<php-version>-<os>`
 
@@ -13,7 +19,7 @@
 
 [浏览标签](https://hub.docker.com/r/dunglas/frankenphp/tags)。
 
-## 如何使用镜像
+## 如何使用 FrankenPHP Docker 镜像
 
 在项目中创建 `Dockerfile`：
 
@@ -30,13 +36,13 @@ docker build -t my-php-app .
 docker run -it --rm --name my-running-app my-php-app
 ```
 
-## 如何调整配置
+## 如何调整 FrankenPHP Docker 配置
 
 为了方便，镜像中提供了一个包含有用环境变量的[默认 `Caddyfile`](https://github.com/php/frankenphp/blob/main/caddy/frankenphp/Caddyfile)。
 
 ## 如何安装更多 PHP 扩展
 
-[`docker-php-extension-installer`](https://github.com/mlocati/docker-php-extension-installer) 脚本在基础镜像中提供。
+基础镜像中提供了 [`install-php-extensions`](https://github.com/mlocati/install-php-extensions) 工具。
 添加额外的 PHP 扩展很简单：
 
 ```dockerfile
@@ -66,7 +72,7 @@ COPY --from=caddy:builder /usr/bin/xcaddy /usr/bin/xcaddy
 # 必须启用 CGO 才能构建 FrankenPHP
 RUN CGO_ENABLED=1 \
     XCADDY_SETCAP=1 \
-    XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
+    XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
     CGO_CFLAGS=$(php-config --includes) \
     CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
     xcaddy build \
@@ -85,11 +91,12 @@ FROM dunglas/frankenphp AS runner
 COPY --from=builder /usr/local/bin/frankenphp /usr/local/bin/frankenphp
 ```
 
-FrankenPHP 提供的[构建器镜像](https://hub.docker.com/r/dunglas/frankenphp/tags?name=builder)适用于所有版本的 FrankenPHP 和 PHP，同时支持 Debian 和 Alpine。
+FrankenPHP 提供的 `builder` 镜像包含已编译的 `libphp`。
+[构建器镜像](https://hub.docker.com/r/dunglas/frankenphp/tags?name=builder)适用于所有版本的 FrankenPHP 和 PHP，同时支持 Debian 和 Alpine。
 
 > [!TIP]
 >
-> 如果你正在使用 Alpine Linux 和 Symfony，你可能需要[增加默认堆栈大小](compile.md#using-xcaddy)。
+> 如果你正在使用 Alpine Linux 和 Symfony，你可能需要[增加默认堆栈大小](compile.md#使用-xcaddy)。
 
 ## 默认启用 worker 模式
 
@@ -105,7 +112,7 @@ ENV FRANKENPHP_CONFIG="worker ./public/index.php"
 
 ## 在开发中使用卷
 
-要使用 FrankenPHP 轻松开发，请从包含应用程序源代码的主机挂载目录作为 Docker 容器中的卷：
+要使用 FrankenPHP 轻松开发，请将主机上包含应用程序源代码的目录作为卷挂载到 Docker 容器中：
 
 ```console
 docker run -v $PWD:/app/public -p 80:80 -p 443:443 -p 443:443/udp --tty my-php-app
@@ -135,7 +142,7 @@ services:
       - ./:/app/public
       - caddy_data:/data
       - caddy_config:/config
-    # 在生产环境中注释以下行，它允许在开发环境中使用易读日志
+    # 在生产环境中请注释掉以下行，它允许在开发环境中使用易读日志
     tty: true
 
 # Caddy 证书和配置所需的数据卷
@@ -155,13 +162,14 @@ FROM dunglas/frankenphp
 
 ARG USER=appuser
 
-RUN \
+RUN <<-EOF
 	# 在基于 Alpine 的发行版使用 "adduser -D ${USER}"
-	useradd ${USER}; \
+	useradd ${USER}
 	# 添加绑定到 80 和 443 端口的额外能力
-	setcap CAP_NET_BIND_SERVICE=+eip /usr/local/bin/frankenphp; \
+	setcap CAP_NET_BIND_SERVICE=+eip /usr/local/bin/frankenphp
 	# 赋予 /config/caddy 和 /data/caddy 目录的写入权限
 	chown -R ${USER}:${USER} /config/caddy /data/caddy
+EOF
 
 USER ${USER}
 ```
@@ -179,13 +187,14 @@ FROM dunglas/frankenphp
 
 ARG USER=appuser
 
-RUN \
+RUN <<-EOF
 	# 在基于 Alpine 的发行版使用 "adduser -D ${USER}"
-	useradd ${USER}; \
+	useradd ${USER}
 	# 移除默认能力
-	setcap -r /usr/local/bin/frankenphp; \
+	setcap -r /usr/local/bin/frankenphp
 	# 赋予 /config/caddy 和 /data/caddy 目录的写入权限
 	chown -R ${USER}:${USER} /config/caddy /data/caddy
+EOF
 
 USER ${USER}
 ```
@@ -193,12 +202,15 @@ USER ${USER}
 接下来，设置 `SERVER_NAME` 环境变量以使用非特权端口。
 示例：`:8000`
 
-## 更新
+## FrankenPHP Docker 镜像更新
 
 Docker 镜像会在以下情况下构建：
 
 - 发布新的版本后
 - 每日 UTC 时间上午 4 点，如果新的官方 PHP 镜像可用
+
+`latest` 或 `1-php8.6` 等标签会移动到新镜像，而摘要（digest）永远不会改变。
+要固定到某个确切的镜像，请通过摘要引用它。独立二进制文件遵循[类似的更新策略](production.md#独立二进制文件的更新)。
 
 ## 强化镜像
 
@@ -217,58 +229,44 @@ RUN install-php-extensions pdo_mysql pdo_pgsql #...
 
 # 将 frankenphp 和所有已安装扩展的共享库复制到临时位置
 # 你也可以通过分析 frankenphp 二进制文件和每个扩展 .so 文件的 ldd 输出手动执行此步骤
-RUN apt-get update && apt-get install -y libtree && \
-    EXT_DIR="$(php -r 'echo ini_get("extension_dir");')" && \
-    FRANKENPHP_BIN="$(which frankenphp)"; \
-    LIBS_TMP_DIR="/tmp/libs"; \
-    mkdir -p "$LIBS_TMP_DIR"; \
-    for target in "$FRANKENPHP_BIN" $(find "$EXT_DIR" -maxdepth 2 -type f -name "*.so"); do \
-        libtree -pv "$target" | sed 's/.*── \(.*\) \[.*/\1/' | grep -v "^$target" | while IFS= read -r lib; do \
-            [ -z "$lib" ] && continue; \
-            base=$(basename "$lib"); \
-            destfile="$LIBS_TMP_DIR/$base"; \
-            if [ ! -f "$destfile" ]; then \
-                cp "$lib" "$destfile"; \
-            fi; \
-        done; \
-    done
+RUN <<-EOF
+	apt-get update
+	apt-get install -y --no-install-recommends libtree
+	mkdir -p /tmp/libs
+	for target in $(which frankenphp) \
+		$(find "$(php -r 'echo ini_get("extension_dir");')" -maxdepth 2 -name "*.so"); do
+		libtree -pv "$target" 2>/dev/null | grep -oP '(?:── )\K/\S+(?= \[)' | while IFS= read -r lib; do
+			[ -f "$lib" ] && cp -n "$lib" /tmp/libs/
+		done
+	done
+EOF
 
 
-# Distroless debian 基础镜像，确保它与基础镜像使用相同的 debian 版本
+# Distroless Debian 基础镜像，确保它与构建器使用相同的 Debian 版本
 FROM gcr.io/distroless/base-debian13
 # Docker hardened 镜像替代方案
 # FROM dhi.io/debian:13
 
-# 你的应用程序和 Caddyfile 要复制到容器中的位置
-ARG PATH_TO_APP="."
-ARG PATH_TO_CADDYFILE="./Caddyfile"
-
-# 将你的应用程序复制到 /app
-# 为了进一步强化，请确保只有可写路径由非 root 用户拥有
-COPY --chown=nonroot:nonroot "$PATH_TO_APP" /app
-COPY "$PATH_TO_CADDYFILE" /etc/caddy/Caddyfile
-
-# 复制 frankenphp 和必要的库
 COPY --from=builder /usr/local/bin/frankenphp /usr/local/bin/frankenphp
 COPY --from=builder /usr/local/lib/php/extensions /usr/local/lib/php/extensions
 COPY --from=builder /tmp/libs /usr/lib
 
-# 复制 php.ini 配置文件
 COPY --from=builder /usr/local/etc/php/conf.d /usr/local/etc/php/conf.d
 COPY --from=builder /usr/local/etc/php/php.ini-production /usr/local/etc/php/php.ini
 
-# Caddy 数据目录——即使在只读根文件系统上，也必须对非 root 用户可写
-ENV XDG_CONFIG_HOME=/config \
-    XDG_DATA_HOME=/data
-COPY --from=builder --chown=nonroot:nonroot /data/caddy /data/caddy
-COPY --from=builder --chown=nonroot:nonroot /config/caddy /config/caddy
+# 配置和数据目录必须对 nonroot 用户可写，即使在只读根文件系统上也是如此
+ENV XDG_CONFIG_HOME=/config XDG_DATA_HOME=/data
+COPY --from=builder --chown=nonroot:nonroot /data /data
+COPY --from=builder --chown=nonroot:nonroot /config /config
+
+# 复制你的应用程序（保持由 root 拥有）和 Caddyfile
+COPY . /app
+COPY Caddyfile /etc/caddy/Caddyfile
 
 USER nonroot
-
 WORKDIR /app
 
-# 运行 frankenphp 并使用提供的 Caddyfile 的入口点
-ENTRYPOINT ["/usr/local/bin/frankenphp", "run", "-c", "/etc/caddy/Caddyfile"]
+ENTRYPOINT ["/usr/local/bin/frankenphp", "run", "--config", "/etc/caddy/Caddyfile"]
 ```
 
 ## 开发版本

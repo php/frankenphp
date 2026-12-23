@@ -1,3 +1,8 @@
+---
+title: FrankenPHP 扩展 worker：后台 PHP 线程池
+description: 使用 FrankenPHP 扩展 Worker 从 Go 扩展运行专用的 PHP 线程池，用于队列、调度器、事件监听器和自定义协议。
+---
+
 # 扩展 worker
 
 扩展 Worker 使您的 [FrankenPHP 扩展](https://frankenphp.dev/docs/extensions/) 能够管理专用的 PHP 线程池，用于执行后台任务、处理异步事件或实现自定义协议。适用于队列系统、事件监听器、调度器等。
@@ -9,6 +14,7 @@
 如果您的 worker 不需要用户配置（固定的脚本路径、固定的线程数），您可以直接在 `init()` 函数中注册 worker。
 
 ```go
+// FrankenPHP 扩展 worker 静态注册
 package myextension
 
 import (
@@ -35,7 +41,7 @@ func init() {
 
 ### 在 Caddy 模块中（用户可配置）
 
-如果您计划共享您的扩展（例如通用的队列或事件监听器），您应该将其封装在一个 Caddy 模块中。这允许用户通过 `Caddyfile` 配置脚本路径和线程数。这需要实现 `caddy.Provisioner` 接口并解析 Caddyfile ([查看示例](https://github.com/dunglas/frankenphp-queue/blob/989120d394d66dd6c8e2101cac73dd622fade334/caddy.go))。
+如果您计划共享您的扩展（例如通用的队列或事件监听器），您应该将其封装在一个 Caddy 模块中。这允许用户通过 `Caddyfile` 配置脚本路径和线程数。这需要实现 `caddy.Provisioner` 接口并解析 Caddyfile （[参见 frankenphp-queue Caddy 模块示例](https://github.com/dunglas/frankenphp-queue/blob/main/caddy.go)）。
 
 ### 在纯 Go 应用程序中（嵌入式）
 
@@ -43,15 +49,16 @@ func init() {
 
 ## 与 worker 交互
 
-一旦 worker 池激活，您就可以向其分派任务。这可以在 [导出到 PHP 的原生函数](https://frankenphp.dev/docs/extensions/#writing-the-extension) 中完成，也可以从任何 Go 逻辑中完成，例如 cron 调度器、事件监听器 (MQTT、Kafka) 或任何其他 goroutine。
+一旦 worker 池激活，您就可以向其分派任务。这可以在 [导出到 PHP 的原生函数](https://frankenphp.dev/docs/extensions/#编写扩展) 中完成，也可以从任何 Go 逻辑中完成，例如 cron 调度器、事件监听器 (MQTT、Kafka) 或任何其他 goroutine。
 
 ### 无头模式：`SendMessage`
 
 使用 `SendMessage` 将原始数据直接传递给您的 worker 脚本。这非常适合队列或简单命令。
 
-#### 示例：一个异步队列扩展
+#### 异步队列扩展示例
 
 ```go
+// FrankenPHP 扩展：通过 SendMessage 向 worker 分派原始消息
 // #include <Zend/zend_types.h>
 import "C"
 import (
@@ -78,11 +85,16 @@ func my_queue_push(data *C.zval) bool {
 }
 ```
 
+`zval` 属于创建它的 PHP 线程，因此 `SendMessage` 会使用 `GoValue()` 对其进行转换，worker 会收到属于自己的值。
+原始值仍归调用者所有。列表会重新编制索引，其他数组则使用字符串键。
+无法转换的类型（例如对象）会使 `SendMessage` 返回错误。
+
 ### HTTP 模拟：`SendRequest`
 
 如果您的扩展需要调用一个期望标准 Web 环境（填充 `$_SERVER`、`$_GET` 等）的 PHP 脚本，请使用 `SendRequest`。
 
 ```go
+// FrankenPHP 扩展：通过 SendRequest 调用 worker PHP 脚本（HTTP 模拟）
 // #include <Zend/zend_types.h>
 import "C"
 import (
@@ -115,7 +127,7 @@ PHP worker 脚本在一个循环中运行，可以处理原始消息和 HTTP 请
 
 ```php
 <?php
-// 在同一个循环中处理原始消息和 HTTP 请求
+// FrankenPHP 扩展 worker 脚本：处理原始消息和 HTTP 请求
 $handler = function ($payload = null) {
     // 情况 1：消息模式
     if ($payload !== null) {
@@ -145,6 +157,7 @@ FrankenPHP 提供了钩子，用于在生命周期的特定点执行 Go 代码�
 ### 示例
 
 ```go
+// 带有生命周期钩子的 FrankenPHP 扩展 worker
 package myextension
 
 import (
@@ -159,13 +172,13 @@ func init() {
 
         // 服务器启动（全局）
         frankenphp.WithWorkerOnServerStartup(func() {
-            fmt.Println("扩展：服务器正在启动...")
+            fmt.Println("Extension: Server starting up...")
         }),
 
         // 线程就绪（每线程）
         // 注意：此函数接受一个表示线程 ID 的整数
         frankenphp.WithWorkerOnReady(func(id int) {
-            fmt.Printf("扩展：Worker 线程 #%d 已就绪。\n", id)
+            fmt.Printf("Extension: Worker thread #%d is ready.\n", id)
         }),
     )
 }

@@ -1,8 +1,13 @@
+---
+title: 适用于 PHP、模板和资源的 FrankenPHP 热重载
+description: 使用 FrankenPHP 热重载在浏览器中更新 PHP 代码、模板和前端资源，无需手动刷新，并可选择通过 Idiomorph 进行 DOM 变形。
+---
+
 # 热重载
 
 FrankenPHP 包含一个内置的**热重载**功能，旨在极大改善开发者的体验。
 
-![Hot Reload](hot-reload.png)
+![Hot Reload](../hot-reload.png)
 
 此功能提供了类似于现代 JavaScript 工具（如 Vite 或 webpack）中的 **热模块替换 (HMR)** 的工作流程。
 无需在每次文件更改（PHP 代码、模板、JavaScript 和 CSS 文件等）后手动刷新浏览器，FrankenPHP 会实时更新页面内容。
@@ -17,7 +22,7 @@ FrankenPHP 包含一个内置的**热重载**功能，旨在极大改善开发�
 - 如果加载了 [Idiomorph](https://github.com/bigskysoftware/idiomorph)，则**修改 DOM**（保留滚动位置和输入状态）。
 - 如果 Idiomorph 不存在，则**重新加载页面**（标准实时重载）。
 
-## 配置
+## 启用 FrankenPHP 热重载
 
 要启用热重载，请先启用 Mercure，然后在 `Caddyfile` 的 `php_server` 指令中添加 `hot_reload` 子指令。
 
@@ -39,9 +44,12 @@ php_server {
 }
 ```
 
-默认情况下，FrankenPHP 会监控当前工作目录中匹配此全局模式的所有文件：`./**/*.{css,env,gif,htm,html,jpg,jpeg,js,mjs,php,png,svg,twig,webp,xml,yaml,yml}`
+默认情况下，FrankenPHP 会监控当前工作目录中匹配此 glob 模式的所有文件：`./**/*.{css,env,gif,htm,html,jpg,jpeg,js,mjs,php,png,svg,twig,webp,xml,yaml,yml}`
 
-可以通过全局语法显式设置要监控的文件：
+启用热重载时，`opcache.revalidate_freq` 默认为 `0`，因此 OPcache 会在每次请求时检查脚本是否已更改。
+在 `php.ini` 文件中或通过 `php_ini` 指令设置该值时，以所设置的值为准。
+
+可以使用 glob 语法显式设置要监控的文件：
 
 ```caddyfile
 localhost
@@ -77,7 +85,7 @@ php_server {
 }
 ```
 
-## 客户端集成
+## FrankenPHP 热重载的客户端集成
 
 尽管服务器检测到更改，但浏览器需要订阅这些事件才能更新页面。
 FrankenPHP 通过 `$_SERVER['FRANKENPHP_HOT_RELOAD']` 环境变量公开用于订阅文件更改的 Mercure Hub URL。
@@ -90,7 +98,7 @@ FrankenPHP 通过 `$_SERVER['FRANKENPHP_HOT_RELOAD']` 环境变量公开用于�
 <title>FrankenPHP Hot Reload</title>
 <?php if (isset($_SERVER['FRANKENPHP_HOT_RELOAD'])): ?>
 <meta name="frankenphp-hot-reload:url" content="<?=$_SERVER['FRANKENPHP_HOT_RELOAD']?>">
-<script src="https://cdn.jsdelivr.net/npm/idiomorph"></script>
+<script src="https://cdn.jsdelivr.net/npm/idiomorph/dist/idiomorph.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/frankenphp-hot-reload/+esm" type="module"></script>
 <?php endif ?>
 ```
@@ -110,17 +118,18 @@ FrankenPHP 通过 `$_SERVER['FRANKENPHP_HOT_RELOAD']` 环境变量公开用于�
 <div data-frankenphp-hot-reload-preserve><!-- 我的调试栏 --></div>
 ```
 
-## Worker 模式
+## 在 FrankenPHP worker 模式下使用热重载
 
 如果您的应用程序在 [Worker 模式](https://frankenphp.dev/docs/worker/)下运行，您的应用程序脚本会保留在内存中。
 这意味着即使浏览器重新加载，您对 PHP 代码的更改也不会立即反映。
 
-为了获得最佳的开发者体验，您应该将 `hot_reload` 与 [worker 指令中的 `watch` 子指令](config.md#watching-for-file-changes)结合使用。
+为了获得最佳的开发者体验，您应该将 `hot_reload` 与 [worker 指令中的 `watch` 子指令](config.md#监视文件更改)结合使用。
 
 - `hot_reload`：文件更改时刷新**浏览器**
 - `worker.watch`：文件更改时重启 worker
 
-```caddy
+```caddyfile
+# Caddyfile：将 FrankenPHP 热重载与 worker watch 结合，实现完整的开发工作流
 localhost
 
 mercure {
@@ -137,9 +146,9 @@ php_server {
 }
 ```
 
-## 工作原理
+## FrankenPHP 热重载的工作原理
 
-1. **监控**：FrankenPHP 使用底层 [e-dant/watcher 库](https://github.com/e-dant/watcher)（我们贡献了 Go 绑定）监控文件系统中的修改。
+1. **监控**：FrankenPHP 在底层使用 [`e-dant/watcher` 库](https://github.com/e-dant/watcher)（我们贡献了 Go 绑定）监控文件系统中的修改。
 2. **重启 (Worker 模式)**：如果 worker 配置中启用了 `watch`，PHP worker 将重新启动以加载新代码。
 3. **推送**：包含更改文件列表的 JSON 有效载荷被发送到内置的 [Mercure hub](https://mercure.rocks)。
 4. **接收**：浏览器通过 JavaScript 库监听，接收 Mercure 事件。

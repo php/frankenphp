@@ -58,6 +58,9 @@ frankenphp_log(
 {"level":"warn","ts":1704067200,"logger":"frankenphp","msg":"Memory usage high","current_usage":10485760,"peak_usage":12582912}
 ```
 
+`frankenphp_log()` 在 `frankenphp php-cli` 中同样可用，此时它会写入标准错误输出。
+`php-cli` 不会加载 `Caddyfile`，因此其中的 `log` 指令在此处不适用。
+
 ## `error_log()`
 
 FrankenPHP 还允许使用标准的 `error_log()` 函数记录日志。如果 `$message_type` 参数为 `4`（SAPI），

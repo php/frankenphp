@@ -12,7 +12,7 @@ description: 在 Linux、macOS、FreeBSD 和 Windows 上从源码构建 FrankenP
 
 > [!NOTE]
 >
-> 要在 Windows 上编译 FrankenPHP，请遵循[贡献文档中的 Windows 开发部分](https://frankenphp.dev/docs/contributing/#windows-development)。
+> 要在 Windows 上编译 FrankenPHP，请遵循[贡献文档中的 Windows 开发部分](https://frankenphp.dev/docs/contributing/#windows-开发)。
 
 ## 安装 PHP
 

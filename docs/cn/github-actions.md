@@ -1,3 +1,8 @@
+---
+title: 使用 GitHub Actions 构建 FrankenPHP Docker 镜像
+description: 使用 GitHub Actions 在拉取请求、合并到 main 以及打标签发布时自动构建 FrankenPHP Docker 镜像并将其发布到 registry。
+---
+
 # 使用 GitHub Actions
 
 此存储库构建 Docker 镜像并将其部署到 [Docker Hub](https://hub.docker.com/r/dunglas/frankenphp) 上
