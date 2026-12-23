@@ -1,3 +1,8 @@
+---
+title: FrankenPHP'yi bir Go kütüphanesi olarak kullanma
+description: FrankenPHP kütüphanesiyle PHP'yi herhangi bir Go programına gömün, PHP betiklerini net/http üzerinden sunun ve worker'ları sunucu örneklerine kapsamlandırın.
+---
+
 # FrankenPHP'yi bir Go kütüphanesi olarak kullanma
 
 FrankenPHP yalnızca bir Caddy modülü değildir: PHP betiklerini `net/http` ile çalıştırmak için herhangi bir Go programına kütüphane olarak gömülebilir.
@@ -6,13 +11,18 @@ Derleme gereksinimleri [FrankenPHP'yi kaynaktan derlemek](compile.md) ile aynıd
 
 ## Başlarken
 
-Bir `Server` oluşturun, FrankenPHP'yi başlatırken kaydedin ve bir `http.Handler` olarak kullanın:
+Bir `Server` oluşturun, FrankenPHP'yi başlatırken kaydedin ve bir `http.Handler` olarak kullanın.
 
 Minimal bir örnek için [https://pkg.go.dev](https://pkg.go.dev/github.com/dunglas/frankenphp#example-ServeHTTP) adresine bakın.
 
-`NewServer()`; worker'ları, metrikleri ve günlükleri bu sunucuya atamak için kullanılan insan tarafından okunabilir bir ad (boşsa kayıtta `server_<idx>` olur), belge kökü, yol ayırma sonekleri (varsayılan `[".php"]`), her isteğe sunulan ortam değişkenleri ve bir `*slog.Logger` (varsayılan olarak global logger) alır.
+`NewServer()`, belge kökünü ve ardından şu seçenekleri alır:
 
-`Init()` PHP çalışma zamanını başlatır ve istek sunulmadan önce tam olarak bir kez çağrılmalıdır; `Shutdown()` onu durdurur. `Init()` öncesi veya `Shutdown()` sonrası `Server.ServeHTTP()` çağrısı `ErrNotRunning` döndürür. Aynı `*Server`, örneğin yapılandırmayı yeniden yüklemek için, bir `Shutdown()` sonrasında yeniden `Init()`'e geçilebilir.
+- `WithServerName()`: worker'ları, metrikleri ve günlükleri bu sunucuya atamak için kullanılan insan tarafından okunabilir ad (kayıtta varsayılan `server_<idx>`)
+- `WithServerSplitPath()`: yol ayırma sonekleri (varsayılan `[".php"]`)
+- `WithServerEnv()`: her isteğe sunulan ortam değişkenleri
+- `WithServerLogger()`: kullanılacak `*slog.Logger` (varsayılan olarak global logger)
+
+`Init()` PHP çalışma zamanını başlatır ve istek sunulmadan önce tam olarak bir kez çağrılmalıdır; `Shutdown()` onu durdurur. `Validate()` aynı seçenekleri alır ve hiçbir şey başlatmadan `Init()`'in bunları kabul edip etmeyeceğini bildirir: `Init()` bir bildirim hatasını ancak önceki çalışma zamanı ortadan kalktıktan sonra bildirdiğinden, çalışan bir yapılandırmayı değiştiren ana program mevcut olanı durdurmadan önce `Validate()`'i çağırmalıdır. `Init()` öncesi veya `Shutdown()` sonrası `Server.ServeHTTP()` çağrısı `ErrNotRunning` döndürür. Aynı `*Server`, örneğin yapılandırmayı yeniden yüklemek için, bir `Shutdown()` sonrasında yeniden `Init()`'e geçilebilir.
 
 ## Birden fazla sunucu
 

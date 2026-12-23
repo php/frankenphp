@@ -9,25 +9,24 @@ description: FrankenPHP 限制的参考，包括不支持的 PHP 扩展、musl l
 
 已知以下扩展与 FrankenPHP 不兼容：
 
-| 名称                                                                                                        | 原因          | 替代方案                                                                                                                                                                    |
-| ----------------------------------------------------------------------------------------------------------- | ------------- |---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [imap](https://www.php.net/manual/imap.installation.php)                                                 | 非线程安全    | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
-| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/introduction-new-relic-php/) | 非线程安全    | -                                                                                                                                                                               |
-| [pcov](https://github.com/krakjoe/pcov)                                                                     | 非线程安全 ([经典模式下的 SIGSEGV](https://github.com/krakjoe/pcov/issues/132)) | 使用 CLI SAPI 收集覆盖率（在 FrankenPHP 外部运行 PHPUnit/Pest） |
+| 名称                                                     | 原因                                                                            | 替代方案                                                                                                                                                                        |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [imap](https://www.php.net/manual/imap.installation.php) | 非线程安全                                                                      | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
+| [pcov](https://github.com/krakjoe/pcov)                  | 非线程安全 ([经典模式下的 SIGSEGV](https://github.com/krakjoe/pcov/issues/132)) | 使用 CLI SAPI 收集覆盖率（在 FrankenPHP 外部运行 PHPUnit/Pest）                                                                                                                 |
 
 ## 有缺陷的 PHP 扩展
 
 以下扩展在与 FrankenPHP 一起使用时已知存在错误和意外行为：
 
-| 名称                                  | 问题                                                                                                                                         |
-|---------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
-| [datadog](https://github.com/DataDog) | 在分析 FrankenPHP 时存在不稳定性。此 bug [正由 DataDog 跟踪](https://github.com/DataDog/dd-trace-php/issues/3729)。 |
-| [blackfire](https://blackfire.io/) | [FrankenPHP 支持处于 Beta 阶段，尚未功能完善](https://docs.blackfire.io/php/integrations/frankenphp)。                            |
+| 名称 | 问题 |
+| ---- | ---- |
+| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support) | 不支持 worker 文件监视（`watch`）和热重载（`hot_reload`）。 |
 | [imagick](https://github.com/Imagick/imagick) | ImageMagick 的 OpenMP 线程与 FrankenPHP 的线程冲突，导致不稳定和崩溃。可以通过 `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` 禁用 ImageMagick 线程，或通过使用 `--disable-openmp` 编译 ImageMagick 来缓解。OpenMP 在静态二进制文件和官方 `apt`/`apk`/`rpm` 包中已禁用，因此仅 Docker 镜像和 Homebrew 安装受影响。 |
+| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | 需要 FrankenPHP beta 版本。[FrankenPHP beta](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) 在经典模式和 worker 模式下支持 ZTS。[申请 beta 访问权限](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302)。 |
 
 ## 超出 PHP 硬内存限制会停止整个服务器
 
-自 PHP 8.2.35、8.3.36、8.4.27 和 8.5.12 起，超出 `memory_limit` 不再立即停止脚本：在下一次函数调用或循环迭代时会引发“允许的内存大小耗尽”的致命错误。如果脚本在此之前分配超过硬内存限制，PHP 将退出进程。硬限制默认为 `memory_limit` 的两倍（或超过 1 GiB 时为 `memory_limit` 加 1 GiB），并且可以通过 `memory_hard_limit_percent` INI 设置进行更改。
+自 PHP 8.2.35、8.3.36、8.4.27 和 8.5.12 起，超出 `memory_limit` 不再立即停止脚本：在下一次函数调用或循环迭代时会引发“Allowed memory size exhausted”致命错误。如果脚本在此之前分配超过硬内存限制，PHP 将退出进程。硬限制默认为 `memory_limit` 的两倍（或超过 1 GiB 时为 `memory_limit` 加 1 GiB），并且可以通过 `memory_hard_limit_percent` INI 设置进行更改。
 
 超出 `memory_limit` 后仍在运行的代码可能会达到此限制，例如单个分配大于 `memory_limit`（如在大型数组上使用 `array_merge()`）或连续的字符串连接。
 
@@ -117,7 +116,7 @@ do
     index=$((index+1))
 done
 
-/usr/local/bin/frankenphp php-cli ${args[@]}
+/usr/local/bin/frankenphp php-cli "${args[@]}"
 ```
 
 然后将环境变量 `PHP_BINARY` 设置为我们 `php` 脚本的路径，并运行 Composer：
@@ -129,7 +128,7 @@ composer install
 
 ## 使用静态二进制文件排查 TLS/SSL 问题
 
-在使用静态二进制文件时，您可能会遇到以下与TLS相关的错误，例如在使用STARTTLS发送电子邮件时：
+在使用静态二进制文件时，您可能会遇到以下与 TLS 相关的错误，例如在使用 STARTTLS 发送电子邮件时：
 
 ```text
 Unable to connect with STARTTLS: stream_socket_enable_crypto(): SSL operation failed with code 5. OpenSSL Error messages:
@@ -156,7 +155,7 @@ error:0A000086:SSL routines::certificate verify failed
 还可以使用 `SSL_CERT_FILE` 和 `SSL_CERT_DIR` 来提示 OpenSSL 在哪里查找 CA 证书：
 
 ```console
-# Set TLS certificates environment variables
+# 设置 TLS 证书环境变量
 export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 export SSL_CERT_DIR=/etc/ssl/certs
 ```

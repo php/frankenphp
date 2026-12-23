@@ -1,3 +1,8 @@
+---
+title: frankenphp_log() ve Caddy ile FrankenPHP günlük kaydı
+description: FrankenPHP'de frankenphp_log() veya error_log() ile PHP'den yapılandırılmış günlükler üretin; günlükler Datadog, Loki veya Elastic için Caddy'nin günlük sistemi üzerinden JSON olarak yönlendirilir.
+---
+
 # Günlük kaydı
 
 > [!TIP]
@@ -51,6 +56,9 @@ Günlükler görüntülendiğinde (ör. `docker compose logs` ile) çıktı yap�
 {"level":"info","ts":1704067200,"logger":"frankenphp","msg":"Hello from FrankenPHP!"}
 {"level":"warn","ts":1704067200,"logger":"frankenphp","msg":"Memory usage high","current_usage":10485760,"peak_usage":12582912}
 ```
+
+`frankenphp_log()`, `frankenphp php-cli` içinde de kullanılabilir; burada standart hata çıktısına yazar.
+`php-cli`, `Caddyfile` dosyasını yüklemez, bu nedenle içindeki `log` yönergeleri orada geçerli değildir.
 
 ## `error_log()`
 

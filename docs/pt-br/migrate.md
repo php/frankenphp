@@ -13,9 +13,9 @@ Este guia abrange uma migração básica para uma aplicação PHP típica.
 | Configuração PHP-FPM              | Equivalente FrankenPHP                                   |
 | --------------------------------- | -------------------------------------------------------- |
 | Nginx/Apache + PHP-FPM            | Único binário `frankenphp`                               |
-| Configurações de pool do `php-fpm.conf`      | [`frankenphp` opção global](config.md#caddyfile-config) |
+| Configurações de pool do `php-fpm.conf`      | [`frankenphp` opção global](config.md#configuração-do-caddyfile) |
 | Bloco `server {}` do Nginx           | Bloco de site do `Caddyfile`                                   |
-| `php_value` / `php_admin_value`   | [`php_ini` diretiva do Caddyfile](config.md#php-config)    |
+| `php_value` / `php_admin_value`   | [`php_ini` diretiva do Caddyfile](config.md#configuração-do-php)    |
 | `pm = static` / `pm.max_children` | `num_threads`                                            |
 | `pm = dynamic`                    | [`max_threads auto`](performance.md#max_threads)         |
 | Filtragem de requisições do servidor web      | Rotas e matchers do Caddy                                |
@@ -135,7 +135,7 @@ services:
   nginx:
     image: nginx:1
     volumes:
-      # mount Nginx config into the container
+      # monta a configuração do Nginx no contêiner
       - ./config:/etc/nginx/conf.d
       - .:/var/www/app
     ports:
@@ -157,7 +157,7 @@ services:
     image: dunglas/frankenphp:1-php8.5
     volumes:
       - .:/var/www/app
-      # mount the Caddyfile into the container
+      # monta o Caddyfile no contêiner
       - ./config:/etc/frankenphp
       - caddy_data:/data
       - caddy_config:/config
@@ -171,9 +171,9 @@ volumes:
   caddy_config:
 ```
 
-Se precisar de extensões PHP adicionais, consulte [Construindo imagem Docker personalizada](docker.md#how-to-install-more-php-extensions).
+Se precisar de extensões PHP adicionais, consulte [Construindo imagem Docker personalizada](docker.md#como-instalar-mais-extensões-php).
 
-Para configurações Docker específicas de frameworks, consulte [Symfony Docker](https://github.com/dunglas/symfony-docker) e [executando Laravel com a imagem Docker do FrankenPHP](laravel.md#running-laravel-with-the-frankenphp-docker-image).
+Para configurações Docker específicas de frameworks, consulte [Symfony Docker](https://github.com/dunglas/symfony-docker) e [executando Laravel com a imagem Docker do FrankenPHP](laravel.md#executando-laravel-com-a-imagem-docker-do-frankenphp).
 
 ## Passo 5: considere o modo worker (opcional)
 
@@ -194,7 +194,7 @@ example.com {
 
 > [!CAUTION]
 >
-> O modo worker mantém sua aplicação em memória entre as requisições. Certifique-se de que seu código não depende do estado global sendo redefinido entre as requisições. Frameworks como [Symfony](worker.md#worker-mode-for-symfony), [Laravel](laravel.md#laravel-octane) e [API Platform](https://api-platform.com) possuem suporte nativo para este modo.
+> O modo worker mantém sua aplicação em memória entre as requisições. Certifique-se de que seu código não depende do estado global sendo redefinido entre as requisições. Frameworks como [Symfony](worker.md#modo-worker-para-symfony), [Laravel](laravel.md#laravel-octane) e [API Platform](https://api-platform.com) possuem suporte nativo para este modo.
 
 ## O que você pode remover
 

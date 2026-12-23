@@ -4,7 +4,7 @@
 
 **FrankenPHP** — это современный сервер приложений для PHP, построенный на базе веб-сервера [Caddy](https://caddyserver.com/).
 
-FrankenPHP добавляет новые возможности вашим PHP-приложениям благодаря следующим функциям: [_Early Hints_](https://frankenphp.dev/docs/early-hints/), [Worker режим](https://frankenphp.dev/docs/worker/), [Real-time режим](https://frankenphp.dev/docs/mercure/), автоматическая поддержка HTTPS, HTTP/2 и HTTP/3.
+FrankenPHP добавляет новые возможности вашим PHP-приложениям благодаря следующим функциям: [_Early Hints_](https://frankenphp.dev/docs/early-hints/), [Worker режим](https://frankenphp.dev/docs/worker/), [Real-time режим](https://frankenphp.dev/docs/mercure/), [горячая перезагрузка](https://frankenphp.dev/docs/hot-reload/), автоматическая поддержка HTTPS, HTTP/2 и HTTP/3...
 
 FrankenPHP совместим с любыми PHP-приложениями и значительно ускоряет ваши проекты на Laravel и Symfony благодаря их официальной поддержке в worker режиме.
 
@@ -16,23 +16,32 @@ FrankenPHP также может использоваться как автон�
 
 ## Начало работы
 
-В Windows используйте [WSL](https://learn.microsoft.com/windows/wsl/) для запуска FrankenPHP.
-
 ### Скрипт установки
 
-Скопируйте и выполните эту команду в терминале, чтобы автоматически установить подходящую версию для вашей платформы:
+В Linux и macOS скопируйте и выполните эту команду в терминале, чтобы автоматически установить подходящую версию для вашей платформы:
 
 ```console
 curl https://frankenphp.dev/install.sh | sh
 ```
 
+В Windows выполните в PowerShell:
+
+```powershell
+irm https://frankenphp.dev/install.ps1 | iex
+```
+
 ### Автономный бинарный файл
 
-Если вы предпочитаете не использовать Docker, мы предоставляем автономные статические бинарные файлы FrankenPHP для Linux и macOS, включающие [PHP 8.4](https://www.php.net/releases/8.4/en.php) и большинство популярных PHP‑расширений.
+Мы предоставляем бинарные файлы FrankenPHP для Linux, macOS (Apple Silicon) и Windows,
+включающие [PHP 8.5](https://www.php.net/releases/8.5/).
+
+Бинарные файлы для Linux скомпонованы статически, поэтому их можно использовать в любом дистрибутиве Linux без установки зависимостей. Бинарные файлы для macOS также самодостаточны.
+Они содержат большинство популярных PHP‑расширений.
+Архивы для Windows содержат официальный бинарный файл PHP для Windows.
 
 [Скачать FrankenPHP](https://github.com/php/frankenphp/releases)
 
-**Установка расширений:** Наиболее распространенные расширения уже включены. Устанавливать дополнительные расширения невозможно.
+Бинарные файлы последнего релиза пересобираются ежедневно, чтобы включать исправления безопасности PHP. См. [как проверить их и закрепить версию](https://frankenphp.dev/docs/production/#обновления-автономных-бинарных-файлов).
 
 ### Пакеты rpm
 
@@ -40,7 +49,7 @@ curl https://frankenphp.dev/install.sh | sh
 
 ```console
 sudo dnf install https://rpm.henderkes.com/static-php-1-0.noarch.rpm
-sudo dnf module enable php-zts:static-8.4 # доступны 8.2–8.5
+sudo dnf module enable php-zts:static-8.5 # доступны 8.2-8.5
 sudo dnf install frankenphp
 ```
 
@@ -58,8 +67,9 @@ sudo pie-zts install asgrim/example-pie-extension
 Наши мейнтейнеры предлагают deb‑пакеты для всех систем с `apt`. Для установки выполните:
 
 ```console
-sudo curl -fsSL https://key.henderkes.com/static-php.gpg -o /usr/share/keyrings/static-php.gpg && \
-echo "deb [signed-by=/usr/share/keyrings/static-php.gpg] https://deb.henderkes.com/ stable main" | sudo tee /etc/apt/sources.list.d/static-php.list && \
+VERSION=85 # доступны 82-85
+sudo curl https://pkg.henderkes.com/api/packages/${VERSION}/debian/repository.key -o /etc/apt/keyrings/static-php${VERSION}.asc
+echo "deb [signed-by=/etc/apt/keyrings/static-php${VERSION}.asc] https://pkg.henderkes.com/api/packages/${VERSION}/debian php-zts main" | sudo tee -a /etc/apt/sources.list.d/static-php${VERSION}.list
 sudo apt update
 sudo apt install frankenphp
 ```
@@ -73,20 +83,27 @@ sudo apt install pie-zts
 sudo pie-zts install asgrim/example-pie-extension
 ```
 
-### Docker
+### Пакеты apk
+
+Наши мейнтейнеры предлагают apk‑пакеты для всех систем с `apk`. Для установки выполните:
 
 ```console
-docker run -v .:/app/public \
-    -p 80:80 -p 443:443 -p 443:443/udp \
-    dunglas/frankenphp
+VERSION=85 # доступны 82-85
+echo "https://pkg.henderkes.com/api/packages/${VERSION}/alpine/main/php-zts" | sudo tee -a /etc/apk/repositories
+KEYFILE=$(curl -sJOw '%{filename_effective}' https://pkg.henderkes.com/api/packages/${VERSION}/alpine/key)
+sudo mv ${KEYFILE} /etc/apk/keys/ &&
+sudo apk update &&
+sudo apk add frankenphp
 ```
 
-Перейдите по адресу `https://localhost` и наслаждайтесь!
+**Установка расширений:** `sudo apk add php-zts-<extension>`
 
-> [!TIP]
->
-> Не используйте `https://127.0.0.1`. Используйте `https://localhost` и настройте самоподписанный сертификат.  
-> Чтобы изменить используемый домен, настройте переменную окружения [`SERVER_NAME`](config.md#переменные-окружения).
+Для расширений, недоступных по умолчанию, используйте [PIE](https://github.com/php/pie):
+
+```console
+sudo apk add pie-zts
+sudo pie-zts install asgrim/example-pie-extension
+```
 
 ### Homebrew
 
@@ -112,37 +129,69 @@ frankenphp php-server
 frankenphp php-cli /path/to/your/script.php
 ```
 
-Для пакетов deb и rpm можно запустить сервис systemd:
+Для пакетов deb и rpm можно также запустить сервис systemd:
 
 ```console
 sudo systemctl start frankenphp
 ```
 
+### Docker
+
+Также доступны [Docker-образы](https://frankenphp.dev/docs/docker/):
+
+```console
+docker run -v .:/app/public \
+    -p 80:80 -p 443:443 -p 443:443/udp \
+    dunglas/frankenphp
+```
+
+Перейдите по адресу `https://localhost` и наслаждайтесь!
+
+> [!TIP]
+>
+> Не используйте `https://127.0.0.1`. Используйте `https://localhost` и примите самоподписанный сертификат.
+> Чтобы изменить используемый домен, настройте [переменную окружения `SERVER_NAME`](config.md#переменные-окружения).
+
 ## Документация
 
+- [Классический режим](https://frankenphp.dev/docs/classic/)
 - [Worker режим](https://frankenphp.dev/docs/worker/)
+- [Переход с Nginx/PHP-FPM](https://frankenphp.dev/docs/migrate/)
 - [Поддержка Early Hints (103 HTTP статус код)](https://frankenphp.dev/docs/early-hints/)
 - [Real-time режим](https://frankenphp.dev/docs/mercure/)
+- [Логирование](https://frankenphp.dev/docs/logging/)
+- [Горячая перезагрузка](https://frankenphp.dev/docs/hot-reload/)
+- [Эффективное обслуживание больших статических файлов](https://frankenphp.dev/docs/x-sendfile/)
 - [Конфигурация](https://frankenphp.dev/docs/config/)
+- [Написание PHP-расширений на Go](https://frankenphp.dev/docs/extensions/)
 - [Docker-образы](https://frankenphp.dev/docs/docker/)
 - [Деплой в продакшен](https://frankenphp.dev/docs/production/)
 - [Оптимизация производительности](https://frankenphp.dev/docs/performance/)
-- [Создание автономных PHP-приложений](https://frankenphp.dev/docs/embed/)
+- [Создание **автономных** самоисполняемых PHP-приложений](https://frankenphp.dev/docs/embed/)
 - [Создание статических бинарных файлов](https://frankenphp.dev/docs/static/)
 - [Компиляция из исходников](https://frankenphp.dev/docs/compile/)
+- [Наблюдаемость](https://frankenphp.dev/docs/observability/)
+- [Интеграция с WordPress](https://frankenphp.dev/docs/wordpress/)
+- [Интеграция с Symfony](https://frankenphp.dev/docs/symfony/)
 - [Интеграция с Laravel](https://frankenphp.dev/docs/laravel/)
+- [Интеграция с Yii3](https://frankenphp.dev/docs/yii3/)
 - [Известные проблемы](https://frankenphp.dev/docs/known-issues/)
 - [Демо-приложение (Symfony) и бенчмарки](https://github.com/dunglas/frankenphp-demo)
+- [Использование как библиотеки Go](https://frankenphp.dev/docs/library/)
 - [Документация Go-библиотеки](https://pkg.go.dev/github.com/dunglas/frankenphp)
 - [Участие в проекте и отладка](https://frankenphp.dev/docs/contributing/)
+- [Внутреннее устройство (обзор архитектуры)](internals.md)
 
 ## Примеры и шаблоны
 
-- [Symfony](https://github.com/dunglas/symfony-docker)
+- [Symfony](https://frankenphp.dev/docs/symfony/)
 - [API Platform](https://api-platform.com/docs/symfony)
 - [Laravel](https://frankenphp.dev/docs/laravel/)
+- [Yii3](https://frankenphp.dev/docs/yii3/)
 - [Sulu](https://sulu.io/blog/running-sulu-with-frankenphp)
 - [WordPress](https://github.com/StephenMiracle/frankenwp)
 - [Drupal](https://github.com/dunglas/frankenphp-drupal)
 - [Joomla](https://github.com/alexandreelise/frankenphp-joomla)
 - [TYPO3](https://github.com/ochorocho/franken-typo3)
+- [Magento2](https://github.com/ekino/frankenphp-magento2)
+- [WoltLab Suite](https://github.com/SoftCreatRMedia/frankenphp-woltlab-suite)

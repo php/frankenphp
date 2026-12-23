@@ -1,3 +1,8 @@
+---
+title: Написание PHP-расширений на Go с FrankenPHP
+description: Создавайте PHP-расширения на Go с помощью FrankenPHP, используя генератор расширений для шаблонного кода, API типов для преобразования между PHP и Go и поддержку горутин.
+---
+
 # Написание PHP-расширений на Go
 
 С FrankenPHP вы можете **писать PHP-расширения на Go**, что позволяет создавать **высокопроизводительные нативные функции**, которые могут быть вызваны непосредственно из PHP. Ваши приложения могут использовать любые существующие или новые библиотеки Go, а также знаменитую модель параллелизма **горутин прямо из вашего PHP-кода**.
@@ -33,7 +38,7 @@ FrankenPHP поставляется с инструментом, который 
 Первый шаг к написанию PHP-расширения на Go — это создание нового модуля Go. Вы можете использовать следующую команду для этого:
 
 ```console
-go mod init example.com/example
+go mod init example.com/myextension
 ```
 
 Второй шаг — [получить исходный код PHP](https://www.php.net/downloads.php) для следующих шагов. Как только вы их получите, распакуйте их в выбранную вами директорию, не внутрь вашего модуля Go:
@@ -44,9 +49,10 @@ tar xf php-*
 
 ### Написание расширения
 
-Теперь все настроено для написания вашей нативной функции на Go. Создайте новый файл с именем `stringext.go`. Наша первая функция будет принимать строку в качестве аргумента, количество раз для ее повторения, булево значение для указания, нужно ли переворачивать строку, и возвращать результирующую строку. Это должно выглядеть так:
+Теперь все настроено для написания вашей нативной функции на Go. Создайте новый файл с именем `myextension.go`. Наша первая функция будет принимать строку в качестве аргумента, количество раз для ее повторения, булево значение для указания, нужно ли переворачивать строку, и возвращать результирующую строку. Это должно выглядеть так:
 
 ```go
+// myextension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -87,7 +93,7 @@ func repeat_this(s *C.zend_string, count int64, reverse bool) unsafe.Pointer {
 Здесь происходит волшебство, и ваше расширение теперь может быть сгенерировано. Вы можете запустить генератор следующей командой:
 
 ```console
-GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extension.go
+GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init myextension.go
 ```
 
 > [!NOTE]
@@ -95,16 +101,16 @@ GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extensio
 
 Если все прошло хорошо, в вашей директории проекта должны содержаться следующие файлы для вашего расширения:
 
-- **`my_extension.go`** — Ваш исходный файл (остается без изменений)
-- **`my_extension_generated.go`** — Сгенерированный файл с обертками CGO, вызывающими ваши функции
-- **`my_extension.stub.php`** — PHP-файл-заглушка для автодополнения в IDE
-- **`my_extension_arginfo.h`** — Информация об аргументах PHP
-- **`my_extension.h`** — Заголовочный файл C
-- **`my_extension.c`** — Файл реализации C
+- **`myextension.go`** — Ваш исходный файл (остается без изменений)
+- **`myextension_generated.go`** — Сгенерированный файл с обертками CGO, вызывающими ваши функции
+- **`myextension.stub.php`** — PHP-файл-заглушка для автодополнения в IDE
+- **`myextension_arginfo.h`** — Информация об аргументах PHP
+- **`myextension.h`** — Заголовочный файл C
+- **`myextension.c`** — Файл реализации C
 - **`README.md`** — Документация
 
 > [!IMPORTANT]
-> **Ваш исходный файл (`my_extension.go`) никогда не изменяется.** Генератор создает отдельный файл `_generated.go`, содержащий обертки CGO, которые вызывают ваши исходные функции. Это означает, что вы можете безопасно управлять версиями вашего исходного файла, не беспокоясь о том, что сгенерированный код загрязняет его.
+> **Ваш исходный файл (`myextension.go`) никогда не изменяется.** Генератор создает отдельный файл `_generated.go`, содержащий обертки CGO, которые вызывают ваши исходные функции. Это означает, что вы можете безопасно управлять версиями вашего исходного файла, не беспокоясь о том, что сгенерированный код загрязняет его.
 
 ### Интеграция сгенерированного расширения в FrankenPHP
 
@@ -112,15 +118,13 @@ GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extensio
 
 ```console
 CGO_ENABLED=1 \
-XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
+XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
 CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module/build
+    --with example.com/myextension
 ```
-
-Обратите внимание, что вы указываете на поддиректорию `/build`, которая была создана на этапе генерации. Однако это не является обязательным: вы также можете скопировать сгенерированные файлы в директорию вашего модуля и указать на нее напрямую.
 
 ### Тестирование сгенерированного расширения
 
@@ -180,6 +184,7 @@ FrankenPHP предоставляет нативную поддержку PHP-м
 **Создание и манипулирование массивами в Go:**
 
 ```go
+// Преобразование между PHP-массивами и картами/срезами Go
 package example
 
 // #include <Zend/zend_types.h>
@@ -239,7 +244,7 @@ func process_data_unordered_map(arr *C.zend_array) unsafe.Pointer {
 // export_php:function process_data_packed(array $input): array
 func process_data_packed(arr *C.zend_array) unsafe.Pointer {
 	// Преобразование упакованного массива PHP в Go
-	goSlice, err := frankenphp.GoPackedArray(unsafe.Pointer(arr))
+	goSlice, err := frankenphp.GoPackedArray[any](unsafe.Pointer(arr))
     if err != nil {
         // обработать ошибку
     }
@@ -264,13 +269,13 @@ func process_data_packed(arr *C.zend_array) unsafe.Pointer {
 
 ##### Доступные методы: packed и associative
 
-- `frankenphp.PHPAssociativeArray(arr frankenphp.AssociativeArray) unsafe.Pointer` — Преобразует в упорядоченный PHP-массив с парами ключ-значение
-- `frankenphp.PHPMap(arr map[string]any) unsafe.Pointer` — Преобразует карту в неупорядоченный PHP-массив с парами ключ-значение
-- `frankenphp.PHPPackedArray(slice []any) unsafe.Pointer` — Преобразует срез в упакованный PHP-массив только с индексированными значениями
-- `frankenphp.GoAssociativeArray(arr unsafe.Pointer, ordered bool) frankenphp.AssociativeArray` — Преобразует PHP-массив в упорядоченный Go `AssociativeArray` (карта с порядком)
-- `frankenphp.GoMap(arr unsafe.Pointer) map[string]any` — Преобразует PHP-массив в неупорядоченную Go-карту
-- `frankenphp.GoPackedArray(arr unsafe.Pointer) []any` — Преобразует PHP-массив в Go-срез
-- `frankenphp.IsPacked(zval *C.zend_array) bool` — Проверяет, является ли PHP-массив упакованным (только индексированным) или ассоциативным (пары ключ-значение)
+- `frankenphp.PHPAssociativeArray[T any](arr frankenphp.AssociativeArray[T]) unsafe.Pointer` — Преобразует в упорядоченный PHP-массив с парами ключ-значение
+- `frankenphp.PHPMap[T any](arr map[string]T) unsafe.Pointer` — Преобразует карту в неупорядоченный PHP-массив с парами ключ-значение
+- `frankenphp.PHPPackedArray[T any](slice []T) unsafe.Pointer` — Преобразует срез в упакованный PHP-массив только с индексированными значениями
+- `frankenphp.GoAssociativeArray[T any](arr unsafe.Pointer) (frankenphp.AssociativeArray[T], error)` — Преобразует PHP-массив в упорядоченный Go `AssociativeArray` (карта с порядком)
+- `frankenphp.GoMap[T any](arr unsafe.Pointer) (map[string]T, error)` — Преобразует PHP-массив в неупорядоченную Go-карту
+- `frankenphp.GoPackedArray[T any](arr unsafe.Pointer) ([]T, error)` — Преобразует PHP-массив в Go-срез
+- `frankenphp.IsPacked(arr unsafe.Pointer) bool` — Проверяет, является ли PHP-массив упакованным (только индексированным) или ассоциативным (пары ключ-значение)
 
 ### Работа с вызываемыми объектами
 
@@ -279,6 +284,7 @@ FrankenPHP предоставляет способ работы с PHP-вызы�
 Чтобы продемонстрировать это, давайте создадим нашу собственную функцию `array_map()`, которая принимает вызываемый объект и массив, применяет вызываемый объект к каждому элементу массива и возвращает новый массив с результатами:
 
 ```go
+// Вызов вызываемого объекта PHP из функции расширения, определенной на Go
 // export_php:function my_array_map(array $data, callable $callback): array
 func my_array_map(arr *C.zend_array, callback *C.zval) unsafe.Pointer {
 	goSlice, err := frankenphp.GoPackedArray[any](unsafe.Pointer(arr))
@@ -313,12 +319,14 @@ $result = my_array_map(['hello', 'world'], 'strtoupper');
 Генератор поддерживает объявление **непрозрачных классов** как Go-структур, которые могут использоваться для создания PHP-объектов. Вы можете использовать директиву `//export_php:class` для определения PHP-класса. Например:
 
 ```go
+// Объявление PHP-класса на основе Go-структуры
 package example
 
 //export_php:class User
 type UserStruct struct {
-    Name string
-    Age  int
+    Name   string
+    Age    int
+    Active bool
 }
 ```
 
@@ -339,6 +347,7 @@ type UserStruct struct {
 Поскольку свойства недоступны напрямую, вы **должны определить методы** для взаимодействия с вашими непрозрачными классами. Используйте директиву `//export_php:method` для определения поведения:
 
 ```go
+// Определение методов PHP-класса на основе Go
 package example
 
 // #include <Zend/zend_types.h>
@@ -351,8 +360,9 @@ import (
 
 //export_php:class User
 type UserStruct struct {
-    Name string
-    Age  int
+    Name   string
+    Age    int
+    Active bool
 }
 
 //export_php:method User::getName(): string
@@ -381,6 +391,7 @@ func (us *UserStruct) SetNamePrefix(prefix *C.zend_string) {
 Генератор поддерживает нулевые параметры с использованием префикса `?` в PHP-сигнатурах. Когда параметр является нулевым, он становится указателем в вашей Go-функции, что позволяет вам проверять, было ли значение `null` в PHP:
 
 ```go
+// Обработка параметров PHP, допускающих null, в методе Go
 package example
 
 // #include <Zend/zend_types.h>
@@ -455,6 +466,7 @@ $user->updateInfo(null, 25, null);          // Имя и активность nu
 Используйте директиву `//export_php:const` для создания глобальных PHP-констант:
 
 ```go
+// Экспорт глобальных PHP-констант из Go
 package example
 
 //export_php:const
@@ -478,6 +490,7 @@ const (
 Используйте директиву `//export_php:classconst ClassName` для создания констант, принадлежащих конкретному PHP-классу:
 
 ```go
+// Экспорт констант PHP-класса из Go
 package example
 
 //export_php:classconst User
@@ -520,6 +533,7 @@ echo Order::STATE_PENDING;   // 0
 Вы можете использовать константы так же, как вы привыкли в Go-коде. Например, давайте возьмем функцию `repeat_this()`, которую мы объявили ранее, и изменим последний аргумент на целое число:
 
 ```go
+// Объединение функций, классов, методов и констант в одном расширении
 package example
 
 // #include <Zend/zend_types.h>
@@ -588,6 +602,7 @@ func (sp *StringProcessorStruct) Process(input *C.zend_string, mode int64) unsaf
 Используйте директиву `//export_php:namespace` в начале вашего Go-файла, чтобы разместить все экспортируемые символы в определенном пространстве имен:
 
 ```go
+// Размещение экспортируемых символов в пространстве имен PHP
 //export_php:namespace My\Extension
 package example
 
@@ -651,8 +666,10 @@ echo My\Extension\STATUS_ACTIVE; // 1
 В вашем модуле вам нужно определить новую нативную функцию, которая будет вызываться из PHP. Для этого создайте файл с нужным вам именем, например, `extension.go`, и добавьте следующий код:
 
 ```go
+// extension.go
 package example
 
+// #cgo linux CFLAGS: -D_GNU_SOURCE
 // #include "extension.h"
 import "C"
 import (
@@ -684,6 +701,7 @@ func go_print_something() {
 
 ```php
 <?php
+// extension.stub.php
 
 /** @generate-class-entries */
 
@@ -705,6 +723,7 @@ php ../php-src/build/gen_stub.php extension.stub.php
 Теперь нам нужно написать мост между Go и C. Создайте файл с именем `extension.h` в директории вашего модуля со следующим содержимым:
 
 ```c
+// extension.h
 #ifndef _EXTENSION_H
 #define _EXTENSION_H
 
@@ -724,6 +743,7 @@ extern zend_module_entry ext_module_entry;
 Начнем с включения необходимых заголовков:
 
 ```c
+// extension.c
 #include <php.h>
 #include "extension.h"
 #include "extension_arginfo.h"
@@ -772,6 +792,7 @@ zend_module_entry ext_module_entry = {
 
 ```php
 <?php
+// extension.stub.php
 
 /** @generate-class-entries */
 
@@ -790,6 +811,7 @@ function go_upper(string $string): string {}
 После повторной генерации файла заглушки с помощью скрипта `gen_stub.php` файл `extension_arginfo.h` должен выглядеть так:
 
 ```c
+// extension_arginfo.h (сгенерирован)
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_go_upper, 0, 1, IS_STRING, 0)
     ZEND_ARG_TYPE_INFO(0, string, IS_STRING, 0)
 ZEND_END_ARG_INFO()
@@ -811,6 +833,7 @@ static const zend_function_entry ext_functions[] = {
 Заголовочный файл остается простым:
 
 ```c
+// extension.h
 #ifndef _EXTENSION_H
 #define _EXTENSION_H
 
@@ -846,6 +869,7 @@ PHP_FUNCTION(go_upper)
 Наша Go-функция будет принимать `*C.zend_string` в качестве параметра, преобразовывать его в Go-строку с помощью вспомогательной функции FrankenPHP, обрабатывать ее и возвращать результат в виде новой `*C.zend_string`. Вспомогательные функции обрабатывают все сложности управления памятью и преобразования для нас.
 
 ```go
+// extension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -881,12 +905,12 @@ func go_upper(s *C.zend_string) *C.zend_string {
 
 ```console
 CGO_ENABLED=1 \
-XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
+XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
 CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 Вот и все! Ваше расширение теперь интегрировано в FrankenPHP и может использоваться в вашем PHP-коде.

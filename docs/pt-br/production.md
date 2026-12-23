@@ -1,3 +1,8 @@
+---
+title: Implantando o FrankenPHP em produção
+description: Implante uma aplicação PHP em produção com o FrankenPHP e o Docker Compose em um único servidor Linux, incluindo TLS, proxy reverso e configurações com múltiplos nós, ou nativamente no Windows.
+---
+
 # Implantando em produção
 
 Neste tutorial, aprenderemos como implantar uma aplicação PHP em um único
@@ -44,6 +49,7 @@ certifique-se de incluí-lo na imagem Docker e instalar suas dependências.
 Em seguida, adicione um arquivo `compose.yaml`:
 
 ```yaml
+# compose.yaml
 services:
   php:
     image: dunglas/frankenphp
@@ -80,7 +86,7 @@ Para implantar sua aplicação em produção, você precisa de um servidor.
 Neste tutorial, usaremos uma máquina virtual fornecida pela DigitalOcean, mas
 qualquer servidor Linux pode ser usado.
 Se você já possui um servidor Linux com o Docker instalado, pode pular direto
-para [a próxima seção](#configurando-um-nome-de-domínio).
+para [Configurando um nome de domínio](#configurando-um-nome-de-domínio).
 
 Caso contrário, use [este link de afiliado](https://m.do.co/c/5d8aabe3ab80) para
 obter US$ 200 em créditos gratuitos, crie uma conta e clique em "Create a
@@ -94,7 +100,7 @@ Para fins de teste, os planos mais baratos serão suficientes.
 Para uso real em produção, você provavelmente escolherá um plano na seção
 "General Purpose" que atenda às suas necessidades.
 
-![Implantando o FrankenPHP na DigitalOcean com Docker](digitalocean-droplet.png)
+![Implantando o FrankenPHP na DigitalOcean com Docker](../digitalocean-droplet.png)
 
 Você pode manter os padrões para outras configurações ou ajustá-los de acordo
 com suas necessidades.
@@ -118,12 +124,12 @@ Em seguida, crie um registro DNS do tipo `A` para o seu nome de domínio,
 apontando para o endereço IP do seu servidor:
 
 ```dns
-seu-nome-de-dominio.example.com.  IN  A     <ip-do-seu-servidor>
+your-domain-name.example.com.  IN  A     207.154.233.113
 ```
 
 Exemplo com o serviço DigitalOcean Domains ("Networking" > "Domains"):
 
-![Configurando DNS na DigitalOcean](digitalocean-dns.png)
+![Configurando DNS na DigitalOcean](../digitalocean-dns.png)
 
 > [!NOTE]
 >
@@ -131,7 +137,7 @@ Exemplo com o serviço DigitalOcean Domains ("Networking" > "Domains"):
 > automaticamente um certificado TLS, não suporta o uso de endereços IP.
 > O uso de um nome de domínio é obrigatório para usar o Let's Encrypt.
 
-## Implantando
+## Implantando o FrankenPHP com Docker Compose
 
 Copie seu projeto para o servidor usando `git clone`, `scp` ou qualquer outra
 ferramenta que atenda às suas necessidades.
@@ -142,10 +148,10 @@ Chaves de implantação também são [suportadas pelo GitLab](https://docs.gitla
 Exemplo com Git:
 
 ```console
-git clone git@github.com:<usuario>/<nome-do-projeto>.git
+git clone git@github.com:<username>/<project-name>.git
 ```
 
-Acesse o diretório que contém seu projeto (`<nome-do-projeto>`) e inicie a
+Acesse o diretório que contém seu projeto (`<project-name>`) e inicie a
 aplicação em modo de produção:
 
 ```console
@@ -154,7 +160,7 @@ docker compose up --wait
 
 Seu servidor está funcionando e um certificado HTTPS foi gerado automaticamente
 para você.
-Acesse `https://seu-nome-de-dominio.example.com` e divirta-se!
+Acesse `https://your-domain-name.example.com` e divirta-se!
 
 > [!CAUTION]
 >
@@ -180,7 +186,7 @@ Substitua `<your-IPs>` pelos intervalos de IP reais do seu proxy, se necessário
 
 Além disso, seu framework PHP também deve ser configurado para confiar no proxy.
 Por exemplo, defina a [variável de ambiente `TRUSTED_PROXIES`](https://symfony.com/doc/current/deployment/proxies.html) para o Symfony,
-ou o [middleware `trustedproxies`](https://laravel.com/docs/trustedproxy) para o Laravel.
+ou o [middleware `trustedproxies`](https://laravel.com/docs/requests#configuring-trusted-proxies) para o Laravel.
 
 Sem ambas as configurações, cabeçalhos como `X-Forwarded-For` e `X-Forwarded-Proto` serão ignorados,
 o que pode causar problemas como detecção incorreta de HTTPS ou endereços IP de cliente errados.
@@ -193,3 +199,88 @@ compatível com os arquivos Compose fornecidos.
 Para implantar no Kubernetes, consulte o
 [chart do Helm fornecido com a API Platform](https://api-platform.com/docs/deployment/kubernetes/),
 que usa FrankenPHP.
+
+## Implantando no macOS
+
+O FrankenPHP também é executado nativamente no macOS.
+
+Instale-o com o [Homebrew](https://brew.sh):
+
+```console
+brew install dunglas/frankenphp/frankenphp
+```
+
+Para executar o FrankenPHP em segundo plano e iniciá-lo automaticamente na inicialização do sistema, use o [`brew services`](https://github.com/Homebrew/homebrew-services):
+
+```console
+brew services start dunglas/frankenphp/frankenphp
+```
+
+O serviço executa o FrankenPHP com o arquivo de configuração localizado em `$(brew --prefix)/etc/Caddyfile`.
+
+## Implantando no Windows
+
+O FrankenPHP é executado nativamente no Windows, com suporte completo ao [modo worker](worker.md) e ao [recarregamento instantâneo](hot-reload.md).
+
+Para instalá-lo, execute isto no PowerShell:
+
+```powershell
+irm https://frankenphp.dev/install.ps1 | iex
+```
+
+Como alternativa, [baixe o pacote para Windows na página de versões](https://github.com/php/frankenphp/releases).
+Ele contém o executável do FrankenPHP, bem como o binário oficial do PHP para Windows.
+
+Para executar o FrankenPHP em segundo plano e iniciá-lo automaticamente na inicialização do sistema, registre-o como um serviço do Windows.
+Conforme [recomendado pela documentação do Caddy](https://caddyserver.com/docs/running#windows-service), use o [WinSW](https://github.com/winsw/winsw):
+
+1. Baixe [a versão mais recente do WinSW](https://github.com/winsw/winsw/releases) como `frankenphp-service.exe` no diretório que contém `frankenphp.exe`
+2. No mesmo diretório, crie um arquivo `frankenphp-service.xml`:
+
+   ```xml
+   <service>
+     <id>frankenphp</id>
+     <name>FrankenPHP</name>
+     <description>The modern PHP app server (https://frankenphp.dev)</description>
+     <executable>%BASE%\frankenphp.exe</executable>
+     <arguments>run --config %BASE%\Caddyfile</arguments>
+     <log mode="roll-by-time">
+       <pattern>yyyy-MM-dd</pattern>
+     </log>
+   </service>
+   ```
+
+3. Instale e inicie o serviço:
+
+   ```powershell
+   .\frankenphp-service.exe install
+   .\frankenphp-service.exe start
+   ```
+
+Os serviços do Windows não podem ser recarregados. Para aplicar alterações de configuração de forma graciosa, sem reiniciar o serviço, execute:
+
+```powershell
+.\frankenphp.exe reload --config Caddyfile
+```
+
+## Atualizações do binário independente
+
+Para entregar correções de segurança do PHP e das bibliotecas sem esperar por uma nova versão do FrankenPHP, os binários anexados à versão mais recente são recompilados todos os dias
+(à meia-noite UTC para Linux e macOS, às 8h UTC para Windows) e substituem os anteriores com o mesmo nome.
+Portanto, seus checksums mudam de um dia para o outro. Os binários anexados a versões mais antigas não são recompilados.
+
+Para descobrir qual versão do PHP um binário contém, execute:
+
+```console
+frankenphp version
+```
+
+Cada binário é assinado com um [atestado de artefato do GitHub](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations).
+Para verificar se um binário foi compilado pela CI do FrankenPHP, independentemente do dia em que foi baixado, use a [CLI do GitHub](https://cli.github.com):
+
+```console
+gh attestation verify frankenphp-linux-x86_64 --repo php/frankenphp
+```
+
+Se suas implantações precisam de um binário reproduzível byte a byte (por exemplo, para fixar seu checksum), não o baixe da página de versões no momento da implantação.
+Em vez disso, armazene uma cópia verificada no seu próprio repositório de artefatos ou use [as imagens Docker](docker.md) fixadas pelo digest (`dunglas/frankenphp@sha256:...`).

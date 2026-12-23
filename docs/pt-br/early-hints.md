@@ -1,3 +1,8 @@
+---
+title: Enviando HTTP 103 Early Hints a partir do PHP com FrankenPHP
+description: O FrankenPHP suporta nativamente o código de status HTTP 103 Early Hints, permitindo que aplicações PHP pré-carreguem assets antes que a resposta final esteja pronta.
+---
+
 # Early Hints
 
 O FrankenPHP suporta nativamente o
@@ -15,7 +20,7 @@ headers_send(103);
 
 echo <<<'HTML'
 <!DOCTYPE html>
-<title>Olá FrankenPHP</title>
+<title>Hello FrankenPHP</title>
 <link rel="stylesheet" href="style.css">
 HTML;
 ```

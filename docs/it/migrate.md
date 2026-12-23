@@ -13,9 +13,9 @@ Questa guida copre una migrazione di base per una tipica applicazione PHP.
 | Configurazione PHP-FPM            | Equivalente FrankenPHP                                   |
 | --------------------------------- | -------------------------------------------------------- |
 | Nginx/Apache + PHP-FPM            | Singolo binario `frankenphp`                             |
-| Impostazioni pool `php-fpm.conf`  | [`frankenphp` opzione globale](config.md#caddyfile-config) |
+| Impostazioni pool `php-fpm.conf`  | [Opzione globale `frankenphp`](config.md#configurazione-caddyfile) |
 | Blocco `server {}` di Nginx       | Blocco sito `Caddyfile`                                  |
-| `php_value` / `php_admin_value`   | [`php_ini` direttiva Caddyfile](config.md#php-config)    |
+| `php_value` / `php_admin_value`   | [Direttiva Caddyfile `php_ini`](config.md#configurazione-php)    |
 | `pm = static` / `pm.max_children` | `num_threads`                                            |
 | `pm = dynamic`                    | [`max_threads auto`](performance.md#max_threads)         |
 | Filtraggio richieste server web   | Route e matcher di Caddy                                 |
@@ -81,7 +81,7 @@ Questo è tutto. La direttiva `php_server` gestisce il routing PHP, il comportam
 Il tuo `php.ini` esistente funziona così com'è. Vedi [Configurazione](config.md) per sapere dove posizionarlo a seconda del tuo metodo di installazione.
 
 Un'impostazione cambia significato: `max_execution_time` conta il tempo reale ("wall time") in FrankenPHP, mentre le build non-ZTS di PHP-FPM su Linux contano il tempo CPU.
-L'attesa di una query di database, una chiamata HTTP, `sleep()` o il blocco di un file di sessione ora contano ai fini del limite, quindi un valore ottimizzato per PHP-FPM potrebbe essere troppo basso.
+L'attesa di una query di database, una chiamata HTTP, `sleep()` o il lock di un file di sessione ora contano ai fini del limite, quindi un valore ottimizzato per PHP-FPM potrebbe essere troppo basso.
 
 Puoi anche impostare le direttive direttamente nel `Caddyfile`:
 
@@ -171,9 +171,9 @@ volumes:
   caddy_config:
 ```
 
-Se hai bisogno di estensioni PHP aggiuntive, consulta [Creare un'immagine Docker personalizzata](docker.md#how-to-install-more-php-extensions).
+Se hai bisogno di estensioni PHP aggiuntive, consulta [Creare un'immagine Docker personalizzata](docker.md#come-installare-altre-estensioni-php).
 
-Per configurazioni Docker specifiche per framework, consulta [Symfony Docker](https://github.com/dunglas/symfony-docker) e [eseguire Laravel con l'immagine Docker di FrankenPHP](laravel.md#running-laravel-with-the-frankenphp-docker-image).
+Per configurazioni Docker specifiche per framework, consulta [Symfony Docker](https://github.com/dunglas/symfony-docker) e [eseguire Laravel con l'immagine Docker di FrankenPHP](laravel.md#esecuzione-di-laravel-con-limmagine-docker-di-frankenphp).
 
 ## Passo 5: considerare la modalità worker (opzionale)
 
@@ -193,7 +193,7 @@ example.com {
 
 > [!CAUTION]
 >
-> La modalità worker mantiene la tua applicazione in memoria tra le richieste. Assicurati che il tuo codice non si basi sullo stato globale che viene resettato tra le richieste. Framework come [Symfony](worker.md#worker-mode-for-symfony), [Laravel](laravel.md#laravel-octane) e [API Platform](https://api-platform.com) hanno un supporto nativo per questa modalità.
+> La modalità worker mantiene la tua applicazione in memoria tra le richieste. Assicurati che il tuo codice non si basi sul fatto che lo stato globale venga resettato tra le richieste. Framework come [Symfony](worker.md#modalità-worker-per-symfony), [Laravel](laravel.md#laravel-octane) e [API Platform](https://api-platform.com) hanno un supporto nativo per questa modalità.
 
 ## Cosa puoi rimuovere
 

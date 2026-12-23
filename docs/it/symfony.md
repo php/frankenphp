@@ -1,14 +1,19 @@
+---
+title: Eseguire Symfony con FrankenPHP (Docker, modalità worker, ricarica a caldo)
+description: Come eseguire un'applicazione Symfony con FrankenPHP usando Symfony Docker, un'installazione locale, la modalità worker, la ricarica a caldo, AssetMapper e X-Sendfile.
+---
+
 # Symfony
 
 ## Eseguire Symfony con Symfony Docker
 
-Per i progetti [Symfony](https://symfony.com), raccomandiamo l'uso di [Symfony Docker](https://github.com/dunglas/symfony-docker), un progetto ufficiale gestito dall'autore di FrankenPHP. Fornisce un ambiente completo basato su Docker con FrankenPHP, automatizzando HTTPS, HTTP/2, HTTP/3 e supporto ai worker.
+Per i progetti [Symfony](https://symfony.com), raccomandiamo l'uso di [Symfony Docker](https://github.com/dunglas/symfony-docker), la configurazione Docker ufficiale di Symfony, gestita dall'autore di FrankenPHP. Fornisce un ambiente completo basato su Docker con FrankenPHP, HTTPS automatico, HTTP/2, HTTP/3 e supporto alla modalità worker già pronti all'uso.
 
 ## Installare Symfony e FrankenPHP in locale
 
 In alternativa, si possono eseguire progetti Symfony con FrankenPHP da una macchina locale:
 
-1. [Installare FrankenPHP](../#getting-started)
+1. [Installare FrankenPHP](../#per-iniziare)
 2. Aggiungere la configurazione seguente a un file chiamato `Caddyfile` nella cartella principale del progetto Symfony:
 
    ```caddyfile
@@ -18,6 +23,8 @@ In alternativa, si possono eseguire progetti Symfony con FrankenPHP da una macch
 
    root public/
    php_server {
+   	# Evita la ricerca degli indici di cartella, Symfony instrada tutto attraverso index.php
+   	try_files {path} index.php
    	# Opzionale: abilita la modalità worker per prestazioni migliori
    	worker ./public/index.php
    }
@@ -31,7 +38,7 @@ In alternativa, si possono eseguire progetti Symfony con FrankenPHP da una macch
 
 A partire da Symfony 7.4, la modalità worker di FrankenPHP è supportata nativamente.
 
-Per versioni precedenti, installare il pacchetto [PHP Runtime](https://github.com/php-runtime/runtime):
+Per versioni precedenti, installare il pacchetto FrankenPHP di [PHP Runtime](https://github.com/php-runtime/runtime):
 
 ```console
 composer require runtime/frankenphp-symfony
@@ -52,7 +59,7 @@ Per approfondire, si veda [la modalità worker](worker.md).
 
 ### Verificare la compatibilità dei worker
 
-[Igor PHP](https://github.com/igor-php/igor-php) è un linter statico che analizza progetti Symfony cercando violazioni statiche prima che si verifichino in produzione: servizi senza `ResetInterface`, proprietà con stato che non vengono reimpostate, variabili mutabili locali, chiamate a `exit()` o `die()`, scritture superglobali. Verifica sia il codice dell'applicazione sia i servizi dichiarati in `vendor/`.
+[Igor PHP](https://github.com/igor-php/igor-php) è un linter statico che analizza progetti Symfony cercando perdite di stato prima che causino problemi in produzione: servizi senza `ResetInterface`, proprietà con stato che non vengono reimpostate, variabili statiche locali mutabili, chiamate a `exit()`/`die()` e scritture sui superglobali. Verifica sia il codice dell'applicazione sia i servizi dichiarati in `vendor/`.
 
 ```console
 composer require --dev igor-php/igor-php
@@ -61,7 +68,7 @@ vendor/bin/igor-php .
 
 ## Ricarica a caldo con Symfony
 
-È abilitato per impostazione predefinita in [Symfony Docker](https://github.com/dunglas/symfony-docker).
+La ricarica a caldo è abilitata per impostazione predefinita in [Symfony Docker](https://github.com/dunglas/symfony-docker).
 
 Per usare la funzionalità di [ricarica a caldo](hot-reload.md) senza Symfony Docker, abilitare [Mercure](mercure.md) e aggiungere la sotto-direttiva `hot_reload` alla direttiva `php_server` in `Caddyfile`:
 
@@ -85,7 +92,7 @@ Aggiungere quindi il codice seguente al file `templates/base.html.twig`:
 {# templates/base.html.twig #}
 {% if app.request.server.has('FRANKENPHP_HOT_RELOAD') %}
     <meta name="frankenphp-hot-reload:url" content="{{ app.request.server.get('FRANKENPHP_HOT_RELOAD') }}">
-    <script src="https://cdn.jsdelivr.net/npm/idiomorph"></script>
+    <script src="https://cdn.jsdelivr.net/npm/idiomorph/dist/idiomorph.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/frankenphp-hot-reload/+esm" type="module"></script>
 {% endif %}
 ```
@@ -94,7 +101,7 @@ Infine, eseguire `frankenphp run` dalla cartella principale del progetto Symfony
 
 ## Asset pre-compressi
 
-Il componente [AssetMapper](https://symfony.com/doc/current/frontend/asset_mapper.html) può comprimere gli asset con Brotli e Zstandard durante il deploy. FrankenPHP (attraverso `file_server` di Caddy) può servire direttamente questi file compressi direttamente, evitando la complessità di una compressione al volo.
+Il componente [AssetMapper](https://symfony.com/doc/current/frontend/asset_mapper.html) può comprimere gli asset con Brotli e Zstandard durante il deploy. FrankenPHP (attraverso `file_server` di Caddy) può servire direttamente questi file pre-compressi, evitando il costo della compressione al volo.
 
 1. Compilare e comprimere gli asset:
 
@@ -121,14 +128,14 @@ Il componente [AssetMapper](https://symfony.com/doc/current/frontend/asset_mappe
    }
    ```
 
-La direttiva `precompressed` dice a Caddy di cercare versioni compresse del file richiesto (come `app.css.zst`, `app.css.br`) e li serve direttamente ai client che li supportano.
+La direttiva `precompressed` dice a Caddy di cercare versioni compresse del file richiesto (ad esempio `app.css.zst`, `app.css.br`) e di servirle direttamente se il client le supporta.
 
 ## Servire grandi file statici (`X-Sendfile`)
 
 FrankenPHP può servire in modo efficiente [grandi file statici](x-sendfile.md) dopo l'esecuzione di codice PHP (per controllo di accessi, statistiche, eccetera).
 
 Symfony HttpFoundation supporta nativamente la [funzionalità](https://symfony.com/doc/current/components/http_foundation.html#serving-files).
-Dopo aver configurato [Caddyfile](x-sendfile.md#configurazione-di-x-accel-redirect-in-caddyfile), troverà automaticamente il valore corretto dell'header `X-Accel-Redirect` da aggiungere alla risposta:
+Dopo aver configurato [Caddyfile](x-sendfile.md#configurazione-di-x-accel-redirect-nel-caddyfile-di-frankenphp), troverà automaticamente il valore corretto dell'header `X-Accel-Redirect` da aggiungere alla risposta:
 
 ```php
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -187,7 +194,7 @@ Seguire questi passi per preparare e impacchettare l'app Symfony:
 
    > [!CAUTION]
    >
-   > Alcuni file `.dockerignore`
+   > Alcuni file `.dockerignore` (ad es. il [`.dockerignore` predefinito di Symfony Docker](https://github.com/dunglas/symfony-docker/blob/main/.dockerignore))
    > ignorano la cartella `vendor/` e i file `.env`. Assicurarsi di modificare o rimuovere il file `.dockerignore` prima della compilazione.
 
 3. Build:

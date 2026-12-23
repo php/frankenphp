@@ -1,3 +1,8 @@
+---
+title: FrankenPHPでPHPからHTTP 103 Early Hintsを送信する
+description: FrankenPHPはHTTP 103 Early Hintsステータスコードをネイティブサポートしており、PHPアプリケーションは最終的なレスポンスの準備が整う前にアセットをプリロードできます。
+---
+
 # Early Hints
 
 FrankenPHPは[103 Early Hints ステータスコード](https://developer.chrome.com/blog/early-hints/)をネイティブサポートしています。

@@ -1,19 +1,26 @@
-# Binary dosyası olarak PHP uygulamaları
+---
+title: FrankenPHP ile PHP uygulamalarını bağımsız binary dosyalarına gömme
+description: Bir PHP uygulamasının (Symfony veya Laravel dahil) FrankenPHP, PHP yorumlayıcısı, PHP eklentileri ve Caddy ile birlikte kendi kendine yeten statik bir binary olarak nasıl paketleneceği.
+---
+
+# Bağımsız binary dosyaları olarak PHP uygulamaları
 
 FrankenPHP, PHP uygulamalarının kaynak kodunu ve varlıklarını statik, kendi kendine yeten bir binary dosyaya yerleştirme yeteneğine sahiptir.
 
-Bu özellik sayesinde PHP uygulamaları, uygulamanın kendisini, PHP yorumlayıcısını ve üretim düzeyinde bir web sunucusu olan Caddy'yi içeren bağımsız bir binary dosyalar olarak çıktısı alınabilir ve dağıtılabilir.
+Bu özellik sayesinde PHP uygulamaları, uygulamanın kendisini, PHP yorumlayıcısını ve üretim düzeyinde bir web sunucusu olan Caddy'yi içeren bağımsız binary dosyalar olarak dağıtılabilir.
 
 Bu özellik hakkında daha fazla bilgi almak için [Kévin tarafından SymfonyCon 2023'te yapılan sunuma](https://dunglas.dev/2023/12/php-and-symfony-apps-as-standalone-binaries/) göz atabilirsiniz.
 
-## Preparing your app
+Laravel uygulamalarını gömmek için [bu özel belge bölümünü okuyun](laravel.md#laravel-uygulamalarını-bağımsız-çalıştırılabilir-dosyalar-olarak-dağıtma).
+
+## Uygulamanızı hazırlama
 
 Bağımsız binary dosyayı oluşturmadan önce uygulamanızın gömülmeye hazır olduğundan emin olun.
 
 Örneğin muhtemelen şunları yapmak istersiniz:
 
 - Uygulamanın üretim bağımlılıklarını yükleyin
-- Otomatik yükleyiciyi boşaltın
+- Otomatik yükleyiciyi (autoloader) oluşturun
 - Uygulamanızın üretim modunu etkinleştirin (varsa)
 - Nihai binary dosyanızın boyutunu küçültmek için `.git` veya testler gibi gerekli olmayan dosyaları çıkarın
 
@@ -29,7 +36,8 @@ cd $TMPDIR/my-prepared-app
 echo APP_ENV=prod > .env.local
 echo APP_DEBUG=0 >> .env.local
 
-# Testleri kaldırın
+# Yer kazanmak için testleri ve diğer gereksiz dosyaları kaldırın
+# Alternatif olarak, bu dosyaları .gitattributes dosyanıza export-ignore özniteliğiyle ekleyin
 rm -Rf tests/
 
 # Bağımlılıkları yükleyin
@@ -39,13 +47,19 @@ composer install --ignore-platform-reqs --no-dev -a
 composer dump-env prod
 ```
 
+### Yapılandırmayı özelleştirme
+
+[Yapılandırmayı](config.md) özelleştirmek için, gömülecek uygulamanın ana dizinine
+(önceki örnekte `$TMPDIR/my-prepared-app`) bir `Caddyfile` ve bir `php.ini` dosyası koyabilirsiniz.
+
 ## Linux binary'si oluşturma
 
 Bir Linux binary çıktısı almanın en kolay yolu, sağladığımız Docker tabanlı derleyiciyi kullanmaktır.
 
-1. Hazırladığınız uygulamanın deposunda `static-build.Dockerfile` adlı bir dosya oluşturun:
+1. Uygulamanızın deposunda `static-build.Dockerfile` adlı bir dosya oluşturun:
 
    ```dockerfile
+   # static-build.Dockerfile
    FROM --platform=linux/amd64 dunglas/frankenphp:static-builder-gnu
    # İkili dosyayı musl-libc sistemlerinde çalıştırmayı düşünüyorsanız static-builder-musl kullanın
 
@@ -53,10 +67,9 @@ Bir Linux binary çıktısı almanın en kolay yolu, sağladığımız Docker ta
    WORKDIR /go/src/app/dist/app
    COPY . .
 
-   # Statik binary dosyasını oluşturun, yalnızca istediğiniz PHP eklentilerini seçtiğinizden emin olun
+   # Statik binary dosyasını oluşturun
    WORKDIR /go/src/app/
-   RUN EMBED=dist/app/ \
-       ./build-static.sh
+   RUN EMBED=dist/app/ ./build-static.sh
    ```
 
    > [!CAUTION]
@@ -85,8 +98,7 @@ Docker kullanmak istemiyorsanız veya bir macOS binary dosyası oluşturmak isti
 ```console
 git clone https://github.com/php/frankenphp
 cd frankenphp
-EMBED=/path/to/your/app \
-    ./build-static.sh
+EMBED=/path/to/your/app ./build-static.sh
 ```
 
 Elde edilen binary dosyası `dist/` dizinindeki `frankenphp-<os>-<arch>` adlı dosyadır.
@@ -119,13 +131,20 @@ Ayrıca binary dosyanıza gömülü PHP CLI betiklerini de çalıştırabilirsin
 ./my-app php-cli bin/console
 ```
 
-## Yapıyı özelleştirme
+## PHP eklentileri
 
-Binary dosyasının nasıl özelleştirileceğini (uzantılar, PHP sürümü...) görmek için [Statik derleme dokümanını okuyun](static.md).
+Varsayılan olarak betik, varsa projenizin `composer.json` dosyasının gerektirdiği eklentileri derler.
+`composer.json` dosyası yoksa, [statik derlemeler belgesinde](static.md) açıklandığı gibi varsayılan eklentiler derlenir.
+
+Eklentileri özelleştirmek için `PHP_EXTENSIONS` ortam değişkenini kullanın.
+
+## Derlemeyi özelleştirme
+
+Binary dosyasının nasıl özelleştirileceğini (eklentiler, PHP sürümü...) görmek için [statik derleme belgesini okuyun](static.md).
 
 ## Binary dosyasının dağıtılması
 
 Linux'ta, oluşturulan ikili dosya derleme sırasında `COMPRESS=1` ortam değişkeni ayarlanarak [UPX](https://upx.github.io) ile sıkıştırılabilir.
 
-Mac'te, göndermeden önce dosyanın boyutunu küçültmek için sıkıştırabilirsiniz.
+macOS'te, göndermeden önce dosyanın boyutunu küçültmek için sıkıştırabilirsiniz.
 Biz `xz` öneririz.

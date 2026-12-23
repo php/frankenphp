@@ -1,4 +1,12 @@
+---
+title: Registro de actividad en FrankenPHP con frankenphp_log() y Caddy
+description: Emita registros estructurados desde PHP con frankenphp_log() o error_log() en FrankenPHP, enviados a través del sistema de registro de Caddy como JSON para Datadog, Loki o Elastic.
+---
+
 # Registro de actividad
+
+> [!TIP]
+> El registro de actividad es una parte de la observabilidad de FrankenPHP. Consulte la página [Observabilidad](observability.md) para obtener una visión completa, incluidos el monitoreo en tiempo real y las métricas.
 
 FrankenPHP se integra perfectamente con [el sistema de registro de Caddy](https://caddyserver.com/docs/logging).
 Puede registrar mensajes usando funciones estándar de PHP o aprovechar la función dedicada `frankenphp_log()` para capacidades avanzadas de registro estructurado.
@@ -28,15 +36,15 @@ function frankenphp_log(string $message, int $level = FRANKENPHP_LOG_LEVEL_INFO,
 <?php
 
 // Registrar un mensaje informativo simple
-frankenphp_log("¡Hola desde FrankenPHP!");
+frankenphp_log("Hello from FrankenPHP!");
 
 // Registrar una advertencia con datos de contexto
 frankenphp_log(
-    "Uso de memoria alto",
+    "Memory usage high",
     FRANKENPHP_LOG_LEVEL_WARN,
     [
-        'uso_actual' => memory_get_usage(),
-        'uso_pico' => memory_get_peak_usage(),
+        'current_usage' => memory_get_usage(),
+        'peak_usage' => memory_get_peak_usage(),
     ],
 );
 
@@ -45,9 +53,12 @@ frankenphp_log(
 Al ver los registros (por ejemplo, mediante `docker compose logs`), la salida aparecerá como JSON estructurado:
 
 ```json
-{"level":"info","ts":1704067200,"logger":"frankenphp","msg":"¡Hola desde FrankenPHP!"}
-{"level":"warn","ts":1704067200,"logger":"frankenphp","msg":"Uso de memoria alto","uso_actual":10485760,"uso_pico":12582912}
+{"level":"info","ts":1704067200,"logger":"frankenphp","msg":"Hello from FrankenPHP!"}
+{"level":"warn","ts":1704067200,"logger":"frankenphp","msg":"Memory usage high","current_usage":10485760,"peak_usage":12582912}
 ```
+
+`frankenphp_log()` también está disponible en `frankenphp php-cli`, donde escribe en la salida de error estándar.
+`php-cli` no carga el `Caddyfile`, por lo que sus directivas `log` no se aplican ahí.
 
 ## `error_log()`
 
@@ -57,10 +68,10 @@ estos mensajes se redirigen al registrador de Caddy.
 Por omisión, los mensajes enviados a través de `error_log()` se tratan como texto no estructurado.
 Son útiles para la compatibilidad con aplicaciones o bibliotecas existentes que dependen de la biblioteca estándar de PHP.
 
-### Uso
+### Ejemplo con error_log()
 
 ```php
-error_log("Fallo en la conexión a la base de datos", 4);
+error_log("Database connection failed", 4);
 ```
 
 Esto aparecerá en los registros de Caddy, a menudo con un prefijo que indica que se originó desde PHP.

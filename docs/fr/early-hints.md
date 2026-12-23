@@ -1,3 +1,8 @@
+---
+title: Envoyer des Early Hints HTTP 103 depuis PHP avec FrankenPHP
+description: FrankenPHP prend nativement en charge le code de statut HTTP 103 Early Hints, qui permet aux applications PHP de précharger des assets avant que la réponse finale soit prête.
+---
+
 # Early Hints
 
 FrankenPHP prend nativement en charge le code de statut [103 Early Hints](https://developer.chrome.com/blog/early-hints/).

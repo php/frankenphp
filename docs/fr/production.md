@@ -1,3 +1,8 @@
+---
+title: Déployer FrankenPHP en production
+description: Déployez une application PHP en production avec FrankenPHP et Docker Compose sur un serveur Linux unique, y compris TLS, reverse proxy et configurations multi-nœuds, ou nativement sous Windows.
+---
+
 # Déploiement en production
 
 Dans ce tutoriel, nous apprendrons comment déployer une application PHP sur un serveur unique en utilisant Docker Compose.
@@ -38,6 +43,7 @@ Si votre projet utilise Composer, assurez-vous de l'inclure dans l'image Docker 
 Ensuite, ajoutez un fichier `compose.yaml` :
 
 ```yaml
+# compose.yaml
 services:
   php:
     image: dunglas/frankenphp
@@ -71,14 +77,14 @@ Pour finir, si vous utilisez Git, commitez ces fichiers et poussez-les.
 
 Pour déployer votre application en production, vous avez besoin d'un serveur.
 Dans ce tutoriel, nous utiliserons une machine virtuelle fournie par DigitalOcean, mais n'importe quel serveur Linux peut fonctionner.
-Si vous avez déjà un serveur Linux avec Docker installé, vous pouvez passer directement à [la section suivante](#configurer-un-nom-de-domaine).
+Si vous avez déjà un serveur Linux avec Docker installé, vous pouvez passer directement à [Configurer un nom de domaine](#configurer-un-nom-de-domaine).
 
-Sinon, utilisez [ce lien affilié](https://m.do.co/c/5d8aabe3ab80) pour obtenir 200 $ de crédit gratuit, créez un compte, puis cliquez sur "Créer un Droplet".
+Sinon, utilisez [ce lien affilié DigitalOcean](https://m.do.co/c/5d8aabe3ab80) pour obtenir 200 $ de crédit gratuit, créez un compte, puis cliquez sur "Créer un Droplet".
 Ensuite, cliquez sur l'onglet "Marketplace" sous la section "Choisir une image" et recherchez l'application nommée "Docker".
 Cela provisionnera un serveur Ubuntu avec les dernières versions de Docker et Docker Compose déjà installées !
 
 Pour des fins de test, les plans les moins chers seront suffisants.
-Pour une utilisation en production réelle, vous voudrez probablement choisir un plan dans la section "General Usage" pour répondre à vos besoins.
+Pour une utilisation en production réelle, vous voudrez probablement choisir un plan dans la section "general purpose" pour répondre à vos besoins.
 
 ![Déployer FrankenPHP sur DigitalOcean avec Docker](../digitalocean-droplet.png)
 
@@ -111,7 +117,7 @@ Exemple avec le service DigitalOcean Domains ("Networking" > "Domains") :
 >
 > Let's Encrypt, le service utilisé par défaut par FrankenPHP pour générer automatiquement un certificat TLS, ne prend pas en charge l'utilisation d'adresses IP nues. L'utilisation d'un nom de domaine est obligatoire pour utiliser Let's Encrypt.
 
-## Déploiement
+## Déployer FrankenPHP avec Docker Compose
 
 Copiez votre projet sur le serveur en utilisant `git clone`, `scp`, ou tout autre outil qui pourrait répondre à votre besoin.
 Si vous utilisez GitHub, vous voudrez peut-être utiliser [une clé de déploiement](https://docs.github.com/en/free-pro-team@latest/developers/overview/managing-deploy-keys#deploy-keys).
@@ -154,7 +160,7 @@ Remplacez `<your-IPs>` par les plages d'adresses IP réelles de votre proxy si n
 
 De plus, votre framework PHP doit également être configuré pour faire confiance au proxy.
 Par exemple, définissez la [variable d'environnement `TRUSTED_PROXIES`](https://symfony.com/doc/current/deployment/proxies.html) pour Symfony,
-ou le [middleware `trustedproxies`](https://laravel.com/docs/trustedproxy) pour Laravel.
+ou le [middleware `trustedproxies`](https://laravel.com/docs/requests#configuring-trusted-proxies) pour Laravel.
 
 Sans ces deux configurations, les en-têtes tels que `X-Forwarded-For` et `X-Forwarded-Proto` seront ignorés,
 ce qui peut entraîner des problèmes tels qu'une détection HTTPS incorrecte ou des adresses IP client erronées.
@@ -163,3 +169,88 @@ ce qui peut entraîner des problèmes tels qu'une détection HTTPS incorrecte ou
 
 Si vous souhaitez déployer votre application sur un cluster de machines, vous pouvez utiliser [Docker Swarm](https://docs.docker.com/engine/swarm/stack-deploy/), qui est compatible avec les fichiers Compose fournis.
 Pour un déploiement sur Kubernetes, jetez un œil au [Helm chart fourni avec API Platform](https://api-platform.com/docs/deployment/kubernetes/), qui utilise FrankenPHP.
+
+## Déploiement sur macOS
+
+FrankenPHP fonctionne aussi nativement sur macOS.
+
+Installez-le avec [Homebrew](https://brew.sh) :
+
+```console
+brew install dunglas/frankenphp/frankenphp
+```
+
+Pour exécuter FrankenPHP en arrière-plan et le démarrer automatiquement au démarrage du système, utilisez [`brew services`](https://github.com/Homebrew/homebrew-services) :
+
+```console
+brew services start dunglas/frankenphp/frankenphp
+```
+
+Le service exécute FrankenPHP avec le fichier de configuration situé dans `$(brew --prefix)/etc/Caddyfile`.
+
+## Déploiement sous Windows
+
+FrankenPHP fonctionne nativement sous Windows, avec une prise en charge complète du [mode worker](worker.md) et du [rechargement à chaud](hot-reload.md).
+
+Pour l'installer, exécutez ceci dans PowerShell :
+
+```powershell
+irm https://frankenphp.dev/install.ps1 | iex
+```
+
+Vous pouvez également [télécharger l'archive Windows depuis la page des releases](https://github.com/php/frankenphp/releases).
+Elle contient l'exécutable FrankenPHP ainsi que le binaire PHP officiel pour Windows.
+
+Pour exécuter FrankenPHP en arrière-plan et le démarrer automatiquement au démarrage du système, enregistrez-le comme service Windows.
+Comme [le recommande la documentation de Caddy](https://caddyserver.com/docs/running#windows-service), utilisez [WinSW](https://github.com/winsw/winsw) :
+
+1. Téléchargez [la dernière version de WinSW](https://github.com/winsw/winsw/releases) sous le nom `frankenphp-service.exe` dans le répertoire contenant `frankenphp.exe`
+2. Dans le même répertoire, créez un fichier `frankenphp-service.xml` :
+
+   ```xml
+   <service>
+     <id>frankenphp</id>
+     <name>FrankenPHP</name>
+     <description>The modern PHP app server (https://frankenphp.dev)</description>
+     <executable>%BASE%\frankenphp.exe</executable>
+     <arguments>run --config %BASE%\Caddyfile</arguments>
+     <log mode="roll-by-time">
+       <pattern>yyyy-MM-dd</pattern>
+     </log>
+   </service>
+   ```
+
+3. Installez et démarrez le service :
+
+   ```powershell
+   .\frankenphp-service.exe install
+   .\frankenphp-service.exe start
+   ```
+
+Les services Windows ne peuvent pas être rechargés. Pour appliquer les changements de configuration en douceur, sans redémarrer le service, exécutez :
+
+```powershell
+.\frankenphp.exe reload --config Caddyfile
+```
+
+## Mises à jour des binaires autonomes
+
+Pour livrer les correctifs de sécurité de PHP et des bibliothèques sans attendre une nouvelle version de FrankenPHP, les binaires attachés à la dernière version sont recompilés chaque jour
+(à minuit UTC pour Linux et macOS, à 8 h UTC pour Windows) et remplacent les précédents sous le même nom.
+Leurs sommes de contrôle changent donc d'un jour à l'autre. Les binaires attachés aux versions plus anciennes ne sont pas recompilés.
+
+Pour savoir quelle version de PHP un binaire contient, exécutez :
+
+```console
+frankenphp version
+```
+
+Chaque binaire est signé avec une [attestation d'artefact GitHub](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations).
+Pour vérifier qu'un binaire a été construit par la CI de FrankenPHP, quel que soit le jour de son téléchargement, utilisez la [CLI GitHub](https://cli.github.com) :
+
+```console
+gh attestation verify frankenphp-linux-x86_64 --repo php/frankenphp
+```
+
+Si vos déploiements nécessitent un binaire reproductible à l'octet près (par exemple, pour épingler sa somme de contrôle), ne le téléchargez pas depuis la page des releases au moment du déploiement.
+Stockez plutôt une copie vérifiée dans votre propre dépôt d'artefacts, ou utilisez [les images Docker](docker.md) épinglées par digest (`dunglas/frankenphp@sha256:...`).

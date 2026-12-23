@@ -194,7 +194,7 @@ php_server [<matcher>] {
 	file_server { # Configura a diretiva integrada file_server. Aceita todas as opções do file_server exceto root, por exemplo `precompressed zstd br gzip`.
 		<options...>
 	}
-	request_body_timeout <duration> # Define um tempo limite de inatividade nas leituras do corpo da requisição: um cliente parado (POST lento) é desconectado enquanto um upload constante de qualquer tamanho é bem-sucedido. Padrão: 60s. Defina como 0 para desativar.
+	request_body_timeout <duration> # Define um tempo limite de inatividade nas leituras do corpo da requisição: um cliente parado (POST lento) é desconectado com um 408 e o script não é executado sobre o corpo parcial, enquanto um upload constante de qualquer tamanho é bem-sucedido. Padrão: 60s. Defina como 0 para desativar.
 	worker { # Cria um worker específico para este servidor. Pode ser especificada mais de uma vez para múltiplos workers.
 		file <path> # Define o caminho para o script do worker, pode ser relativo à raiz do php_server
 		num <num> # Define o número de threads PHP a serem iniciadas, o padrão é 2x o número de CPUs disponíveis
@@ -226,7 +226,7 @@ Isso é útil para ambientes de desenvolvimento.
 }
 ```
 
-Esta funcionalidade é frequentemente usada em combinação com [recarregamento a quente](hot-reload.md).
+Esta funcionalidade é frequentemente usada em combinação com [recarregamento instantâneo](hot-reload.md).
 
 Se o diretório `watch` não for especificado, ele usará o valor padrão `./**/*.{env,php,twig,yaml,yml}`,
 que monitora todos os arquivos `.env`, `.php`, `.twig`, `.yaml` e `.yml` no diretório e subdiretórios
@@ -333,7 +333,7 @@ Você também pode alterar a configuração do PHP usando a diretiva `php_ini` n
 ### Desabilitando HTTPS
 
 Por padrão, o FrankenPHP habilitará automaticamente o HTTPS para todos os nomes de host, incluindo `localhost`.
-Se você quiser desabilitar o HTTPS (por exemplo, em um ambiente de desenvolvimento), você pode definir a variável de ambiente `SERVER_NAME` para `http://` ou `:80`:
+Se você quiser desabilitar o HTTPS (por exemplo, em um ambiente de desenvolvimento), você pode definir a variável de ambiente `SERVER_NAME` para `http://` ou `:80`.
 
 Alternativamente, você pode usar todos os outros métodos descritos na [documentação do Caddy](https://caddyserver.com/docs/automatic-https#activation).
 
@@ -357,7 +357,8 @@ Esta é uma configuração opcional que precisa ser adicionada às opções glob
 > [!CAUTION]
 >
 > Habilitar esta opção pode fazer com que clientes HTTP/1.x antigos que não suportam full-duplex fiquem em impasse (deadlock).
-> Isso também pode ser configurado usando a configuração de ambiente `CADDY_GLOBAL_OPTIONS`:
+
+Isso também pode ser configurado usando a configuração de ambiente `CADDY_GLOBAL_OPTIONS`:
 
 ```sh
 CADDY_GLOBAL_OPTIONS="servers {
@@ -380,6 +381,13 @@ request_body {
 Requisições com um corpo maior recebem uma resposta `413 Request Entity Too Large`.
 Se o PHP lê o corpo antes do script iniciar (requisições `POST` com um `Content-Type`, como formulários e uploads de arquivos), o script não é executado.
 Se o script lê o corpo por conta própria, através de `php://input` ou `request_parse_body()`, a leitura lança uma exceção `FrankenPHP\RequestBodyTooLargeException` assim que o limite é atingido, portanto, um corpo truncado nunca é confundido com um completo.
+
+### Corpos de requisição incompletos
+
+Se o corpo não puder ser lido por inteiro (o cliente fecha a conexão antes do fim do corpo, o corpo termina antes do `Content-Length` anunciado, um corpo em chunks não é terminado, um stream HTTP/2 ou HTTP/3 é reiniciado ou `request_body_timeout` expira), o FrankenPHP rejeita a requisição com uma resposta `400 Bad Request`, ou `408 Request Timeout` em caso de tempo limite esgotado.
+Se o PHP lê o corpo antes do script iniciar, o script não é executado.
+Se o script lê o corpo por conta própria, através de `php://input` ou `request_parse_body()`, a leitura lança uma exceção `FrankenPHP\RequestBodyIncompleteException`, portanto, um corpo truncado nunca é confundido com um completo. Se nenhum cabeçalho tiver sido enviado ainda, a resposta 400 ou 408 substitui a saída do script.
+`FrankenPHP\RequestBodyIncompleteException` e `FrankenPHP\RequestBodyTooLargeException` estendem `FrankenPHP\RequestBodyException`, portanto um único `catch` trata as duas. Depois de qualquer uma delas, `php://input` é lido como uma string vazia.
 
 ## Habilitar o modo de depuração
 

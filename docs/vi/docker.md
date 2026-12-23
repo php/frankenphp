@@ -43,7 +43,7 @@ các biến môi trường hữu ích đã được đính kèm trong image.
 
 ## Cách cài đặt thêm PHP extension
 
-Script [`docker-php-extension-installer`](https://github.com/mlocati/docker-php-extension-installer) đã được tích hợp sẵn trong base image.
+Công cụ [`install-php-extensions`](https://github.com/mlocati/install-php-extensions) đã được tích hợp sẵn trong base image.
 Việc cài đặt thêm PHP extension rất đơn giản:
 
 ```dockerfile

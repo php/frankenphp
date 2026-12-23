@@ -11,11 +11,16 @@ Các yêu cầu biên dịch tương tự như khi [biên dịch FrankenPHP từ
 
 ## Bắt đầu nhanh
 
-Tạo một `Server`, đăng ký nó khi khởi tạo FrankenPHP và sử dụng nó như một `http.Handler`:
+Tạo một `Server`, đăng ký nó khi khởi tạo FrankenPHP và sử dụng nó như một `http.Handler`.
 
 Để xem ví dụ tối giản, hãy tham khảo [https://pkg.go.dev](https://pkg.go.dev/github.com/dunglas/frankenphp#example-ServeHTTP)
 
-`NewServer()` nhận một tên dễ đọc dùng để gắn nhãn worker, metrics và log cho máy chủ (mặc định là `server_<idx>` lúc đăng ký nếu để trống), đường dẫn thư mục gốc (document root), các hậu tố tách đường dẫn (mặc định là `[".php"]`), các biến môi trường cung cấp cho mọi request và một `*slog.Logger` (mặc định dùng logger toàn cục).
+`NewServer()` nhận đường dẫn thư mục gốc (document root), theo sau là các tùy chọn:
+
+- `WithServerName()`: tên dễ đọc dùng để gắn nhãn worker, metrics và log cho máy chủ (mặc định là `server_<idx>` lúc đăng ký)
+- `WithServerSplitPath()`: các hậu tố tách đường dẫn (mặc định là `[".php"]`)
+- `WithServerEnv()`: các biến môi trường cung cấp cho mọi request
+- `WithServerLogger()`: `*slog.Logger` sẽ dùng (mặc định dùng logger toàn cục)
 
 `Init()` khởi chạy PHP runtime và bắt buộc chỉ được gọi đúng một lần trước khi phục vụ request; `Shutdown()` dừng runtime. `Validate()` nhận cùng các tùy chọn và kiểm tra xem `Init()` có chấp nhận chúng hay không mà không khởi chạy gì: một tiến trình chủ muốn thay thế cấu hình đang chạy nên gọi hàm này trước khi dừng cấu hình hiện tại, vì `Init()` chỉ báo lỗi khai báo sau khi runtime cũ đã dừng. Gọi `Server.ServeHTTP()` trước `Init()` hoặc sau `Shutdown()` sẽ trả về lỗi `ErrNotRunning`. Cùng một `*Server` có thể được truyền lại cho `Init()` sau khi gọi `Shutdown()`, chẳng hạn để nạp lại cấu hình.
 

@@ -12,7 +12,7 @@ In alternativa, è possibile creare anche [build completamente e prevalentemente
 
 > [!NOTE]
 >
-> Per compilare FrankenPHP su Windows, segui [la sezione sullo sviluppo per Windows nella documentazione di contribuzione](https://frankenphp.dev/docs/contributing/#windows-development).
+> Per compilare FrankenPHP su Windows, segui [la sezione sullo sviluppo per Windows nella documentazione di contribuzione](https://frankenphp.dev/docs/contributing/#sviluppo-su-windows).
 
 ## Installare PHP
 

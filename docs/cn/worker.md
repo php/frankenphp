@@ -33,7 +33,7 @@ frankenphp php-server --worker /path/to/your/worker/script.php
 如果你的 PHP 应用程序已[嵌入到二进制文件中](embed.md)，你可以在应用程序的根目录中添加自定义的 `Caddyfile`。
 它将被自动使用。
 
-还可以使用 `--watch` 选项在[文件更改时重启 worker](config.md#watching-for-file-changes)。
+还可以使用 `--watch` 选项在[文件更改时重启 worker](config.md#监视文件更改)。
 如果 `/path/to/your/app/` 目录或子目录中任何以 `.php` 结尾的文件被修改，以下命令将触发重启：
 
 ```bash
@@ -44,7 +44,7 @@ frankenphp php-server --worker /path/to/your/worker/script.php --watch="/path/to
 
 ## 适用于 Symfony 的 Worker 模式
 
-请参阅[FrankenPHP Symfony worker 模式文档](symfony.md#symfony-worker-mode-with-frankenphp)。
+请参阅[FrankenPHP Symfony worker 模式文档](symfony.md#使用-frankenphp-的-symfony-worker-模式)。
 
 ## 适用于 Laravel Octane 的 Worker 模式
 
@@ -72,7 +72,7 @@ $handler = static function () use ($myApp) {
         echo $myApp->handle($_GET, $_POST, $_COOKIE, $_FILES, $_SERVER);
     } catch (\Throwable $exception) {
         // `set_exception_handler` 仅在 worker 脚本结束时调用，
-        // 这可能不是您所期望的，因此在此处捕获并处理异常
+        // 这可能不是你所期望的，因此在此处捕获并处理异常
         (new \MyCustomExceptionHandler)->handleException($exception);
     }
 };
@@ -88,7 +88,7 @@ for ($nbRequests = 0; !$maxRequests || $nbRequests < $maxRequests; ++$nbRequests
     gc_collect_cycles();
 
     if (!$keepRunning) break;
-};
+}
 
 // 清理
 $myApp->shutdown();
@@ -132,7 +132,7 @@ require __DIR__.'/vendor/autoload.php';
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7Server\ServerRequestCreator;
 
-$myApp = new \App\Kernel(); // implements Psr\Http\Server\RequestHandlerInterface
+$myApp = new \App\Kernel(); // 实现 Psr\Http\Server\RequestHandlerInterface
 $myApp->boot();
 
 $psr17Factory = new Psr17Factory();
@@ -172,7 +172,7 @@ for ($nbRequests = 0; !$maxRequests || $nbRequests < $maxRequests; ++$nbRequests
 
 ### 手动重启 workers
 
-虽然可以在[文件更改时重启 workers](config.md#watching-for-file-changes)，但也可以通过 [Caddy admin API](https://caddyserver.com/docs/api) 优雅地重启所有 workers。如果在你的 [Caddyfile](config.md#caddyfile-config) 中启用了 admin，你可以通过简单的 POST 请求 ping 重启端点，如下所示：
+虽然可以在[文件更改时重启 workers](config.md#监视文件更改)，但也可以通过 [Caddy admin API](https://caddyserver.com/docs/api) 优雅地重启所有 workers。如果在你的 [Caddyfile](config.md#caddyfile-配置) 中启用了 admin，你可以通过简单的 POST 请求 ping 重启端点，如下所示：
 
 ```bash
 curl -X POST http://localhost:2019/frankenphp/workers/restart
@@ -186,7 +186,7 @@ curl -X POST http://localhost:2019/frankenphp/workers/restart
 但是，如果 worker 脚本在短时间内继续以非零退出代码失败
 （例如，脚本中有拼写错误），FrankenPHP 将崩溃并出现错误：`too many consecutive failures`。
 
-可以在你的 [Caddyfile](config.md#caddyfile-config) 中使用 `max_consecutive_failures` 选项配置连续失败的次数：
+可以在你的 [Caddyfile](config.md#caddyfile-配置) 中使用 `max_consecutive_failures` 选项配置连续失败的次数：
 
 ```caddyfile
 frankenphp {
@@ -199,9 +199,9 @@ frankenphp {
 
 ### 线程数
 
-Worker 线程建立在 `num_threads` 之上，后者计算留给没有 worker 服务的请求的线程数，而 `max_threads` 限制整个进程，包括 worker。
+Worker 线程在 `num_threads` 之外另行计算，后者是留给不由 worker 服务的请求的线程数，而 `max_threads` 限制整个进程，包括 worker。
 
-当未设置时，`num_threads` 默认值为：在为 worker 分配了线程后（至少每个 worker 一个线程），剩余的 2 倍可用 CPU 数量；默认 `num` 的 worker 为其他请求留下一个线程。
+当未设置时，`num_threads` 默认为 2 倍可用 CPU 数量减去 worker 占用的线程后剩余的数量，至少为一个：使用默认 `num` 的 worker 会为其他请求留下一个线程。
 
 ## 超全局变量行为
 
@@ -243,7 +243,7 @@ $handler = static function () use ($workerServer) {
 - **运行时引擎设置**：使用 `ini_set()`、`stream_context_set_default()`、`date_default_timezone_set()`、`chdir()`、`stream_wrapper_register()`、`set_error_handler()` 或 `set_exception_handler()` 进行的更改对后续请求仍然有效。切勿在此处存储与请求或用户相关的特定值，例如默认流上下文中的凭据：请为每个调用传递一个显式上下文。
 - **引擎和扩展状态**：`error_get_last()`、`libxml_get_errors()` 和 `libxml_get_last_error()` 会返回前一个请求留下的错误。`http_get_last_response_headers()` 会返回线程上进行的最后一次 HTTP 调用的响应标头，甚至是前一个请求进行的调用。`strtok()` 会继续处理前一个请求传给它的字符串。`mt_rand()`、`rand()`、`shuffle()`、`str_shuffle()` 和 `array_rand()` 共享一个生成器，该生成器在首次使用时或通过 `mt_srand()` 或 `srand()` 设置种子，且在请求之间不会重新设置种子：后续请求会延续其序列。`lcg_value()` 也使用每个线程设置一次种子的生成器，PHP 代码无法重新设置其种子。错误、标头和字符串可能包含其他客户端的数据，客户端看到的随机值可能会让它预测到同一线程上随后为其他客户端生成的值，请如下所示重置它们。
 - **引用循环中的对象**：垃圾回收器会在 PHP 触发它时销毁它们，可能在处理后续请求期间，因此它们的析构函数会在该请求中运行，其输出也会发送给该请求的客户端。在 `frankenphp_handle_request()` 返回后调用 `gc_collect_cycles()`，如上面的示例所示。
-- **关闭函数**：使用 `register_shutdown_function()` 注册的回调会在 worker 脚本停止时运行，而不是在注册它们的请求结束时运行，并且会一直保留在内存中直到那时。如果某个请求停止了脚本（`exit()`、致命错误、超时），它们会在该请求内部运行，其输出和标头将发送给该请求的客户端。请在处理器外部注册一次，并在处理器结束时或在 `frankenphp_handle_request()` 返回后运行每个请求的工作。
+- **关闭函数**：使用 `register_shutdown_function()` 注册的回调会在 worker 脚本停止时运行，而不是在注册它们的请求结束时运行，并且会一直保留在内存中直到那时。如果某个请求停止了脚本（`exit()`、致命错误、超时），它们会在该请求内部运行，其输出和标头将发送给该请求的客户端。请在处理器外部注册一次，并在处理器末尾或 `frankenphp_handle_request()` 返回后执行每个请求各自的工作。
 - **进程范围的设置**：`umask()` 和 `setlocale()` 会更改整个 FrankenPHP 进程，而不仅仅是当前线程。Worker 模式不会在请求之间恢复它们，并且在任何模式下它们也会影响同时运行的请求。请在启动时设置一次，或者对创建的文件调用 `chmod()` 而不是更改 umask。
 
 这是设计使然，也是 worker 模式快速的原因。然而，它需要注意避免意外的副作用：

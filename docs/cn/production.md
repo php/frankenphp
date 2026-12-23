@@ -1,3 +1,8 @@
+---
+title: 在生产环境中部署 FrankenPHP
+description: 使用 FrankenPHP 和 Docker Compose 在单个 Linux 服务器上将 PHP 应用程序部署到生产环境，包括 TLS、反向代理和多节点设置，或在 Windows 上原生部署。
+---
+
 # 在生产环境中部署
 
 在本教程中，我们将学习如何使用 Docker Compose 在单个服务器上部署 PHP 应用程序。
@@ -39,6 +44,7 @@ COPY . /app/public
 然后，添加一个 `compose.yaml` 文件：
 
 ```yaml
+# compose.yaml
 services:
   php:
     image: dunglas/frankenphp
@@ -72,16 +78,16 @@ volumes:
 
 若要在生产环境中部署应用程序，需要一台服务器。
 在本教程中，我们将使用 DigitalOcean 提供的虚拟机，但任何 Linux 服务器都可以工作。
-如果你已经有安装了 Docker 的 Linux 服务器，你可以直接跳到 [下一节](#配置域名)。
+如果你已经有安装了 Docker 的 Linux 服务器，你可以直接跳到 [配置域名](#配置域名)。
 
-否则，请使用 [此会员链接](https://m.do.co/c/5d8aabe3ab80) 获得 200 美元的免费信用额度，创建一个帐户，然后单击“Create a Droplet”。
+否则，请使用 [此 DigitalOcean 推广链接](https://m.do.co/c/5d8aabe3ab80) 获得 200 美元的免费信用额度，创建一个帐户，然后单击“Create a Droplet”。
 然后，单击“Choose an image”部分下的“Marketplace”选项卡，然后搜索名为“Docker”的应用程序。
 这将配置已安装最新版本的 Docker 和 Docker Compose 的 Ubuntu 服务器！
 
 出于测试目的，最便宜的计划就足够了。
 对于实际的生产用途，你可能需要在“general purpose”部分中选择一个计划来满足你的需求。
 
-![使用 Docker 在 DigitalOcean 上部署 FrankenPHP](digitalocean-droplet.png)
+![使用 Docker 在 DigitalOcean 上部署 FrankenPHP](../digitalocean-droplet.png)
 
 你可以保留其他设置的默认值，也可以根据需要进行调整。
 不要忘记添加你的 SSH 密钥或创建密码，然后点击“Finalize and create”按钮。
@@ -112,7 +118,7 @@ DigitalOcean 域服务示例（“Networking” > “Domains”）：
 >
 > Let's Encrypt 是 FrankenPHP 默认用于自动生成 TLS 证书的服务，不支持使用裸 IP 地址。使用域名是使用 Let's Encrypt 的必要条件。
 
-## 部署
+## 使用 Docker Compose 部署 FrankenPHP
 
 使用 `git clone`、`scp` 或任何其他可能适合你需要的工具在服务器上复制你的项目。
 如果使用 GitHub，则可能需要使用 [部署密钥](https://docs.github.com/en/free-pro-team@latest/developers/overview/managing-deploy-keys#deploy-keys)。
@@ -155,7 +161,7 @@ docker compose up --wait
 
 此外，你的 PHP 框架也必须配置为信任该代理。
 例如，为 Symfony 设置 [`TRUSTED_PROXIES` 环境变量](https://symfony.com/doc/current/deployment/proxies.html)，
-或为 Laravel 设置 [`trustedproxies` 中间件](https://laravel.com/docs/trustedproxy)。
+或为 Laravel 设置 [`trustedproxies` 中间件](https://laravel.com/docs/requests#configuring-trusted-proxies)。
 
 如果缺少这两项配置，`X-Forwarded-For` 和 `X-Forwarded-Proto` 等头将被忽略，
 这可能导致 HTTPS 检测不正确或客户端 IP 地址错误等问题。
@@ -164,4 +170,89 @@ docker compose up --wait
 
 如果要在计算机集群上部署应用程序，可以使用 [Docker Swarm](https://docs.docker.com/engine/swarm/stack-deploy/)，
 它与提供的 Compose 文件兼容。
-要在 Kubernetes 上部署，请查看 [API 平台提供的 Helm 图表](https://api-platform.com/docs/deployment/kubernetes/)，同样也使用 FrankenPHP。
+要在 Kubernetes 上部署，请查看 [API Platform 提供的 Helm chart](https://api-platform.com/docs/deployment/kubernetes/)，它同样使用 FrankenPHP。
+
+## 在 macOS 上部署
+
+FrankenPHP 也可以在 macOS 上原生运行。
+
+使用 [Homebrew](https://brew.sh) 安装：
+
+```console
+brew install dunglas/frankenphp/frankenphp
+```
+
+要在后台运行 FrankenPHP 并在开机时自动启动，请使用 [`brew services`](https://github.com/Homebrew/homebrew-services)：
+
+```console
+brew services start dunglas/frankenphp/frankenphp
+```
+
+该服务使用位于 `$(brew --prefix)/etc/Caddyfile` 的配置文件运行 FrankenPHP。
+
+## 在 Windows 上部署
+
+FrankenPHP 可以在 Windows 上原生运行，并完整支持 [worker 模式](worker.md) 和 [热重载](hot-reload.md)。
+
+要安装它，请在 PowerShell 中运行：
+
+```powershell
+irm https://frankenphp.dev/install.ps1 | iex
+```
+
+或者，[从发布页面下载 Windows 压缩包](https://github.com/php/frankenphp/releases)。
+它包含 FrankenPHP 可执行文件以及适用于 Windows 的官方 PHP 二进制文件。
+
+要在后台运行 FrankenPHP 并在开机时自动启动，请将其注册为 Windows 服务。
+按照 [Caddy 文档的建议](https://caddyserver.com/docs/running#windows-service)，使用 [WinSW](https://github.com/winsw/winsw)：
+
+1. 下载 [最新版本的 WinSW](https://github.com/winsw/winsw/releases)，将其以 `frankenphp-service.exe` 为名保存到包含 `frankenphp.exe` 的目录中
+2. 在同一目录中，创建 `frankenphp-service.xml` 文件：
+
+   ```xml
+   <service>
+     <id>frankenphp</id>
+     <name>FrankenPHP</name>
+     <description>The modern PHP app server (https://frankenphp.dev)</description>
+     <executable>%BASE%\frankenphp.exe</executable>
+     <arguments>run --config %BASE%\Caddyfile</arguments>
+     <log mode="roll-by-time">
+       <pattern>yyyy-MM-dd</pattern>
+     </log>
+   </service>
+   ```
+
+3. 安装并启动服务：
+
+   ```powershell
+   .\frankenphp-service.exe install
+   .\frankenphp-service.exe start
+   ```
+
+Windows 服务无法重新加载。要在不重启服务的情况下平滑地应用配置更改，请运行：
+
+```powershell
+.\frankenphp.exe reload --config Caddyfile
+```
+
+## 独立二进制文件的更新
+
+为了在不等待 FrankenPHP 新版本的情况下提供 PHP 和各个库的安全修复，附加到最新版本的二进制文件每天都会重新构建
+（Linux 和 macOS 为 UTC 时间午夜，Windows 为 UTC 时间上午 8 点），并以相同的名称替换之前的文件。
+因此，它们的校验和每天都会变化。附加到旧版本的二进制文件不会重新构建。
+
+要了解二进制文件包含哪个 PHP 版本，请运行：
+
+```console
+frankenphp version
+```
+
+每个二进制文件都使用 [GitHub 构件证明](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations)进行签名。
+无论二进制文件是哪一天下载的，要验证它是否由 FrankenPHP CI 构建，请使用 [GitHub CLI](https://cli.github.com)：
+
+```console
+gh attestation verify frankenphp-linux-x86_64 --repo php/frankenphp
+```
+
+如果你的部署需要逐字节可复现的二进制文件（例如，为了固定其校验和），请不要在部署时从发布页面下载。
+而应将经过验证的副本存储在你自己的构件仓库中，或使用通过摘要固定的 [Docker 镜像](docker.md)（`dunglas/frankenphp@sha256:...`）。

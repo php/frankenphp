@@ -2,9 +2,9 @@
 
 <h1 align="center"><a href="https://frankenphp.dev"><img src="../../frankenphp.png" alt="FrankenPHP" width="600"></a></h1>
 
-FrankenPHP è un server di applicazioni per PHP costruito sul server web [Caddy](https://caddyserver.com/).
+FrankenPHP è un moderno server di applicazioni per PHP costruito sul server web [Caddy](https://caddyserver.com/).
 
-FrankenPHP dà superpoteri alle app PHP grazie alle sue straordinarie funzionalità: [_Early Hints_](https://frankenphp.dev/docs/early-hints/), [modalità worker](https://frankenphp.dev/docs/worker/), [funzionalità in tempo reale](https://frankenphp.dev/docs/mercure/), [ricaricamento a caldo](https://frankenphp.dev/docs/hot-reload/), supporto automatico HTTPS, HTTP/2 e HTTP/3...
+FrankenPHP dà superpoteri alle app PHP grazie alle sue straordinarie funzionalità: [_Early Hints_](https://frankenphp.dev/docs/early-hints/), [modalità worker](https://frankenphp.dev/docs/worker/), [funzionalità in tempo reale](https://frankenphp.dev/docs/mercure/), [ricaricamento a caldo](https://frankenphp.dev/docs/hot-reload/), HTTPS automatico, supporto per HTTP/2 e HTTP/3...
 
 FrankenPHP funziona con qualsiasi app PHP e rende i progetti Laravel e Symfony più veloci che mai grazie alle loro integrazioni ufficiali con la modalità worker.
 
@@ -33,7 +33,7 @@ irm https://frankenphp.dev/install.ps1 | iex
 
 ### Binario autonomo
 
-Forniamo i binari FrankenPHP per Linux, macOS e Windows
+Forniamo i binari FrankenPHP per Linux, macOS (Apple Silicon) e Windows
 con [PHP 8.5](https://www.php.net/releases/8.5/).
 
 I binari Linux sono collegati staticamente, quindi possono essere utilizzati su qualsiasi distribuzione Linux senza installare alcuna dipendenza. Anche i file binari di macOS sono autonomi.
@@ -41,6 +41,8 @@ Contengono le estensioni PHP più popolari.
 Gli archivi di Windows contengono il binario PHP ufficiale per Windows.
 
 [Scaricare FrankenPHP](https://github.com/php/frankenphp/releases)
+
+I binari dell'ultima versione vengono ricompilati ogni giorno per includere le correzioni di sicurezza di PHP. Vedere [come verificarli e bloccarne la versione](https://frankenphp.dev/docs/production/#aggiornamenti-del-binario-autonomo).
 
 ### Pacchetti rpm
 
@@ -149,7 +151,7 @@ Aprire `https://localhost` e buon divertimento!
 > [!TIP]
 >
 > Non tentare di utilizzare `https://127.0.0.1`. Usare `https://localhost` e accettare il certificato autofirmato.
-> Utilizzare la [variabile di ambiente `SERVER_NAME`](/docs/it/config.md#variabili-dambiente) per modificare il dominio da utilizzare.
+> Utilizzare la [variabile di ambiente `SERVER_NAME`](config.md#variabili-dambiente) per modificare il dominio da utilizzare.
 
 ## Documentazione
 
@@ -173,20 +175,24 @@ Aprire `https://localhost` e buon divertimento!
 - [Integrazione WordPress](https://frankenphp.dev/docs/wordpress/)
 - [Integrazione Symfony](https://frankenphp.dev/docs/symfony/)
 - [Integrazione Laravel](https://frankenphp.dev/docs/laravel/)
+- [Integrazione Yii3](https://frankenphp.dev/docs/yii3/)
 - [Problemi noti](https://frankenphp.dev/docs/known-issues/)
 - [App demo (Symfony) e benchmark](https://github.com/dunglas/frankenphp-demo)
+- [Uso come libreria Go](https://frankenphp.dev/docs/library/)
 - [Documentazione della libreria Go](https://pkg.go.dev/github.com/dunglas/frankenphp)
 - [Contributi e debug](https://frankenphp.dev/docs/contributing/)
-- [Interni (panoramica dell'architettura)](/docs/internals.md)
+- [Interni (panoramica dell'architettura)](internals.md)
 
 ## Esempi e scheletri
 
 - [Symfony](https://frankenphp.dev/docs/symfony/)
 - [API Platform](https://api-platform.com/docs/symfony)
 - [Laravel](https://frankenphp.dev/docs/laravel/)
+- [Yii3](https://frankenphp.dev/docs/yii3/)
 - [Sulu](https://sulu.io/blog/running-sulu-with-frankenphp)
 - [WordPress](https://github.com/StephenMiracle/frankenwp)
 - [Drupal](https://github.com/dunglas/frankenphp-drupal)
 - [Joomla](https://github.com/alexandreelise/frankenphp-joomla)
 - [TYPO3](https://github.com/ochorocho/franken-typo3)
 - [Magento2](https://github.com/ekino/frankenphp-magento2)
+- [WoltLab Suite](https://github.com/SoftCreatRMedia/frankenphp-woltlab-suite)

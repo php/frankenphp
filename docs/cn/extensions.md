@@ -1,3 +1,8 @@
+---
+title: 使用 FrankenPHP 以 Go 编写 PHP 扩展
+description: 使用 FrankenPHP 以 Go 构建 PHP 扩展，包括用于生成样板代码的扩展生成器、用于 PHP/Go 转换的类型 API，以及对 goroutine 的支持。
+---
+
 # 使用 Go 编写 PHP 扩展
 
 使用 FrankenPHP，你可以**使用 Go 编写 PHP 扩展**，这允许你创建**高性能的原生函数**，可以直接从 PHP 调用。你的应用程序可以利用任何现有或新的 Go 库，以及直接从你的 PHP 代码中使用**协程（goroutines）的并发模型**。
@@ -33,7 +38,7 @@ FrankenPHP 捆绑了一个工具，允许你**仅使用 Go 创建 PHP 扩展**�
 在 Go 中编写 PHP 扩展的第一步是创建一个新的 Go 模块。你可以使用以下命令：
 
 ```console
-go mod init example.com/example
+go mod init example.com/myextension
 ```
 
 第二步是为后续步骤[获取 PHP 源代码](https://www.php.net/downloads.php)。获取后，将它们解压到你选择的目录中，不要放在你的 Go 模块内：
@@ -44,9 +49,10 @@ tar xf php-*
 
 ### 编写扩展
 
-现在一切都设置好了，可以在 Go 中编写你的原生函数。创建一个名为 `stringext.go` 的新文件。我们的第一个函数将接受一个字符串作为参数，重复次数，一个布尔值来指示是否反转字符串，并返回结果字符串。这应该看起来像这样：
+现在一切都设置好了，可以在 Go 中编写你的原生函数。创建一个名为 `myextension.go` 的新文件。我们的第一个函数将接受一个字符串作为参数，重复次数，一个布尔值来指示是否反转字符串，并返回结果字符串。这应该看起来像这样：
 
 ```go
+// myextension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -87,7 +93,7 @@ func repeat_this(s *C.zend_string, count int64, reverse bool) unsafe.Pointer {
 这就是魔法发生的地方，现在可以生成你的扩展。你可以使用以下命令运行生成器：
 
 ```console
-GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extension.go
+GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init myextension.go
 ```
 
 > [!NOTE]
@@ -95,16 +101,16 @@ GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extensio
 
 如果一切顺利，你的项目目录应该包含以下扩展文件：
 
-- **`my_extension.go`** - 你的原始源文件（保持不变）
-- **`my_extension_generated.go`** - 生成的文件，包含调用你的函数的 CGO 包装器
-- **`my_extension.stub.php`** - 用于 IDE 自动补全的 PHP 存根文件
-- **`my_extension_arginfo.h`** - PHP 参数信息
-- **`my_extension.h`** - C 头文件
-- **`my_extension.c`** - C 实现文件
+- **`myextension.go`** - 你的原始源文件（保持不变）
+- **`myextension_generated.go`** - 生成的文件，包含调用你的函数的 CGO 包装器
+- **`myextension.stub.php`** - 用于 IDE 自动补全的 PHP 存根文件
+- **`myextension_arginfo.h`** - PHP 参数信息
+- **`myextension.h`** - C 头文件
+- **`myextension.c`** - C 实现文件
 - **`README.md`** - 文档
 
 > [!IMPORTANT]
-> **你的源文件（`my_extension.go`）从未被修改。** 生成器会创建一个单独的 `_generated.go` 文件，其中包含调用你的原始函数的 CGO 包装器。这意味着你可以安全地对源文件进行版本控制，而无需担心生成的代码污染它。
+> **你的源文件（`myextension.go`）从未被修改。** 生成器会创建一个单独的 `_generated.go` 文件，其中包含调用你的原始函数的 CGO 包装器。这意味着你可以安全地对源文件进行版本控制，而无需担心生成的代码污染它。
 
 ### 将生成的扩展集成到 FrankenPHP 中
 
@@ -112,15 +118,13 @@ GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extensio
 
 ```console
 CGO_ENABLED=1 \
-XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
+XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
 CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module/build
+    --with example.com/myextension
 ```
-
-请注意，你指向在生成步骤中创建的 `/build` 子目录。但是，这不是强制性的：你也可以将生成的文件复制到你的模块目录并直接指向它。
 
 ### 测试你的生成扩展
 
@@ -157,7 +161,7 @@ echo $processor->process('Hello World', StringProcessor::MODE_UPPERCASE);  // "H
 | `array`            | `map[string]any`              | ❌       | `frankenphp.GoMap()`          | `frankenphp.PHPMap()`          | ✅         |
 | `array`            | `[]any`                       | ❌       | `frankenphp.GoPackedArray()`  | `frankenphp.PHPPackedArray()`  | ✅         |
 | `mixed`            | `*C.zval`                     | ❌       | `frankenphp.GoValue()`        | `frankenphp.PHPValue()`        | ✅         |
-| `callable`         | `*C.zval`                     | ❌       | -                             | `frankenphp.CallPHPCallable()` | ✅         |
+| `callable`         | `*C.zval`                     | ❌       | -                             | `frankenphp.CallPHPCallable()`     | ✅         |
 | `object`           | `struct`                      | ❌       | _尚未实现_                    | _尚未实现_                     | ❌         |
 
 > [!NOTE]
@@ -179,6 +183,7 @@ FrankenPHP 通过 `frankenphp.AssociativeArray` 或直接转换为 map 或 slice
 **在 Go 中创建和操作数组：**
 
 ```go
+// 在 PHP 数组与 Go map/slice 之间转换
 package example
 
 // #include <Zend/zend_types.h>
@@ -191,21 +196,20 @@ import (
 
 // export_php:function process_data_ordered(array $input): array
 func process_data_ordered_map(arr *C.zend_array) unsafe.Pointer {
-	// Convert PHP associative array to Go while keeping the order
+	// 将 PHP 关联数组转换为 Go 并保留顺序
 	associativeArray, err := frankenphp.GoAssociativeArray[any](unsafe.Pointer(arr))
     if err != nil {
-        // handle error
+        // 处理错误
     }
 
-	// loop over the entries in order
+	// 按顺序遍历条目
 	for _, key := range associativeArray.Order {
 		value, _ := associativeArray.Map[key]
-		// do something with key and value
-        _ = value // suppress unused error
+		// 使用 key 和 value 执行某些操作
 	}
 
-	// return an ordered array
-	// if 'Order' is not empty, only the key-value pairs in 'Order' will be respected
+	// 返回有序数组
+	// 如果 'Order' 不为空，则只会采用 'Order' 中的键值对
 	return frankenphp.PHPAssociativeArray[string](frankenphp.AssociativeArray[string]{
 		Map: map[string]string{
 			"key1": "value1",
@@ -217,20 +221,19 @@ func process_data_ordered_map(arr *C.zend_array) unsafe.Pointer {
 
 // export_php:function process_data_unordered(array $input): array
 func process_data_unordered_map(arr *C.zend_array) unsafe.Pointer {
-	// Convert PHP associative array to a Go map without keeping the order
-	// ignoring the order will be more performant
+	// 将 PHP 关联数组转换为 Go map，不保留顺序
+	// 忽略顺序会有更好的性能
 	goMap, err := frankenphp.GoMap[any](unsafe.Pointer(arr))
     if err != nil {
-        // handle error
+        // 处理错误
     }
 
-	// loop over the entries in no specific order
+	// 以不特定的顺序遍历条目
 	for key, value := range goMap {
-		// do something with key and value
-        _, _ = key, value // suppress unused error
+		// 使用 key 和 value 执行某些操作
 	}
 
-	// return an unordered array
+	// 返回无序数组
 	return frankenphp.PHPMap(map[string]string {
 		"key1": "value1",
 		"key2": "value2",
@@ -239,19 +242,18 @@ func process_data_unordered_map(arr *C.zend_array) unsafe.Pointer {
 
 // export_php:function process_data_packed(array $input): array
 func process_data_packed(arr *C.zend_array) unsafe.Pointer {
-	// Convert PHP packed array to Go
-	goSlice, err := frankenphp.GoPackedArray(unsafe.Pointer(arr))
+	// 将 PHP 打包数组转换为 Go
+	goSlice, err := frankenphp.GoPackedArray[any](unsafe.Pointer(arr))
     if err != nil {
-        // handle error
+        // 处理错误
     }
 
-	// loop over the slice in order
+	// 按顺序遍历 slice
 	for index, value := range goSlice {
-		// do something with index and value
-        _, _ = index, value // suppress unused error
+		// 使用 index 和 value 执行某些操作
 	}
 
-	// return a packed array
+	// 返回打包数组
 	return frankenphp.PHPPackedArray([]string{"value1", "value2", "value3"})
 }
 ```
@@ -266,13 +268,13 @@ func process_data_packed(arr *C.zend_array) unsafe.Pointer {
 
 ##### 可用方法：打包和关联
 
-- `frankenphp.PHPAssociativeArray(arr frankenphp.AssociativeArray) unsafe.Pointer` - 转换为具有键值对的有序 PHP 数组
-- `frankenphp.PHPMap(arr map[string]any) unsafe.Pointer` - 将 map 转换为具有键值对的无序 PHP 数组
-- `frankenphp.PHPPackedArray(slice []any) unsafe.Pointer` - 将 slice 转换为仅包含索引值的 PHP 打包数组
-- `frankenphp.GoAssociativeArray(arr unsafe.Pointer, ordered bool) frankenphp.AssociativeArray` - 将 PHP 数组转换为有序 Go `AssociativeArray`（带顺序的 map）
-- `frankenphp.GoMap(arr unsafe.Pointer) map[string]any` - 将 PHP 数组转换为无序 Go map
-- `frankenphp.GoPackedArray(arr unsafe.Pointer) []any` - 将 PHP 数组转换为 Go slice
-- `frankenphp.IsPacked(zval *C.zend_array) bool` - 检查 PHP 数组是否为打包（仅索引）或关联（键值对）
+- `frankenphp.PHPAssociativeArray[T any](arr frankenphp.AssociativeArray[T]) unsafe.Pointer` - 转换为具有键值对的有序 PHP 数组
+- `frankenphp.PHPMap[T any](arr map[string]T) unsafe.Pointer` - 将 map 转换为具有键值对的无序 PHP 数组
+- `frankenphp.PHPPackedArray[T any](slice []T) unsafe.Pointer` - 将 slice 转换为仅包含索引值的 PHP 打包数组
+- `frankenphp.GoAssociativeArray[T any](arr unsafe.Pointer) (frankenphp.AssociativeArray[T], error)` - 将 PHP 数组转换为有序 Go `AssociativeArray`（带顺序的 map）
+- `frankenphp.GoMap[T any](arr unsafe.Pointer) (map[string]T, error)` - 将 PHP 数组转换为无序 Go map
+- `frankenphp.GoPackedArray[T any](arr unsafe.Pointer) ([]T, error)` - 将 PHP 数组转换为 Go slice
+- `frankenphp.IsPacked(arr unsafe.Pointer) bool` - 检查 PHP 数组是否为打包（仅索引）或关联（键值对）
 
 ### 处理可调用对象
 
@@ -281,6 +283,7 @@ FrankenPHP 提供了一种使用 `frankenphp.CallPHPCallable` 助手来处理 PH
 为了演示这一点，让我们创建自己的 `array_map()` 函数，它接受一个可调用对象和一个数组，将可调用对象应用于数组的每个元素，并返回一个包含结果的新数组：
 
 ```go
+// 从 Go 定义的扩展函数中调用 PHP 可调用对象
 // export_php:function my_array_map(array $data, callable $callback): array
 func my_array_map(arr *C.zend_array, callback *C.zval) unsafe.Pointer {
 	goSlice, err := frankenphp.GoPackedArray[any](unsafe.Pointer(arr))
@@ -315,12 +318,14 @@ $result = my_array_map(['hello', 'world'], 'strtoupper');
 生成器支持将 Go 结构体声明为**不透明类**，可用于创建 PHP 对象。你可以使用 `//export_php:class` 指令注释来定义 PHP 类。例如：
 
 ```go
+// 声明由 Go 结构体支持的 PHP 类
 package example
 
 //export_php:class User
 type UserStruct struct {
-    Name string
-    Age  int
+    Name   string
+    Age    int
+    Active bool
 }
 ```
 
@@ -341,6 +346,7 @@ type UserStruct struct {
 由于属性不能直接访问，你**必须定义方法**来与不透明类交互。使用 `//export_php:method` 指令来定义行为：
 
 ```go
+// 在由 Go 支持的 PHP 类上定义方法
 package example
 
 // #include <Zend/zend_types.h>
@@ -353,8 +359,9 @@ import (
 
 //export_php:class User
 type UserStruct struct {
-    Name string
-    Age  int
+    Name   string
+    Age    int
+    Active bool
 }
 
 //export_php:method User::getName(): string
@@ -383,6 +390,7 @@ func (us *UserStruct) SetNamePrefix(prefix *C.zend_string) {
 生成器支持在 PHP 签名中使用 `?` 前缀的可空参数。当参数可空时，它在你的 Go 函数中变成指针，允许你检查值在 PHP 中是否为 `null`：
 
 ```go
+// 在 Go 方法中处理可空的 PHP 参数
 package example
 
 // #include <Zend/zend_types.h>
@@ -457,6 +465,7 @@ $user->updateInfo(null, 25, null);          // Name 和 active 为 null
 使用 `//export_php:const` 指令创建全局 PHP 常量：
 
 ```go
+// 从 Go 导出全局 PHP 常量
 package example
 
 //export_php:const
@@ -480,6 +489,7 @@ const (
 使用 `//export_php:classconst ClassName` 指令创建属于特定 PHP 类的常量：
 
 ```go
+// 从 Go 导出 PHP 类常量
 package example
 
 //export_php:classconst User
@@ -522,6 +532,7 @@ echo Order::STATE_PENDING;   // 0
 你可以像在 Go 代码中习惯的那样使用常量。例如，让我们采用我们之前声明的 `repeat_this()` 函数，并将最后一个参数更改为整数：
 
 ```go
+// 在一个扩展中组合函数、类、方法和常量
 package example
 
 // #include <Zend/zend_types.h>
@@ -551,11 +562,11 @@ func repeat_this(s *C.zend_string, count int64, mode int) unsafe.Pointer {
 
 	result := strings.Repeat(str, int(count))
 	if mode == STR_REVERSE {
-		// reverse the string
+		// 反转字符串
 	}
 
 	if mode == STR_NORMAL {
-		// no-op, just to showcase the constant
+		// 无操作，仅用于展示该常量
 	}
 
 	return frankenphp.PHPString(result, false)
@@ -563,7 +574,7 @@ func repeat_this(s *C.zend_string, count int64, mode int) unsafe.Pointer {
 
 //export_php:class StringProcessor
 type StringProcessorStruct struct {
-	// internal fields
+	// 内部字段
 }
 
 //export_php:method StringProcessor::process(string $input, int $mode): string
@@ -590,6 +601,7 @@ func (sp *StringProcessorStruct) Process(input *C.zend_string, mode int64) unsaf
 在你的 Go 文件顶部使用 `//export_php:namespace` 指令，将所有导出的符号放在特定命名空间下：
 
 ```go
+// 将导出的符号放在 PHP 命名空间下
 //export_php:namespace My\Extension
 package example
 
@@ -606,7 +618,7 @@ func hello() string {
 
 //export_php:class User
 type UserStruct struct {
-    // internal fields
+    // 内部字段
 }
 
 //export_php:method User::getName(): string
@@ -653,8 +665,10 @@ echo My\Extension\STATUS_ACTIVE; // 1
 在你的模块中，你需要定义一个新的原生函数，该函数将从 PHP 调用。为此，创建一个你想要的名称的文件，例如 `extension.go`，并添加以下代码：
 
 ```go
+// extension.go
 package example
 
+// #cgo linux CFLAGS: -D_GNU_SOURCE
 // #include "extension.h"
 import "C"
 import (
@@ -686,6 +700,7 @@ func go_print_something() {
 
 ```php
 <?php
+// extension.stub.php
 
 /** @generate-class-entries */
 
@@ -707,6 +722,7 @@ php ../php-src/build/gen_stub.php extension.stub.php
 现在，我们需要编写 Go 和 C 之间的桥梁。在你的模块目录中创建一个名为 `extension.h` 的文件，内容如下：
 
 ```c
+// extension.h
 #ifndef _EXTENSION_H
 #define _EXTENSION_H
 
@@ -726,6 +742,7 @@ extern zend_module_entry ext_module_entry;
 让我们首先包含所需的头文件：
 
 ```c
+// extension.c
 #include <php.h>
 #include "extension.h"
 #include "extension_arginfo.h"
@@ -774,14 +791,15 @@ zend_module_entry ext_module_entry = {
 
 ```php
 <?php
+// extension.stub.php
 
 /** @generate-class-entries */
 
 /**
- * Converts a string to uppercase.
+ * 将字符串转换为大写。
  *
- * @param string $string The string to convert.
- * @return string The uppercase version of the string.
+ * @param string $string 要转换的字符串。
+ * @return string 字符串的大写版本。
  */
 function go_upper(string $string): string {}
 ```
@@ -792,6 +810,7 @@ function go_upper(string $string): string {}
 通过使用 `gen_stub.php` 脚本重新生成存根文件，`extension_arginfo.h` 文件应该如下所示：
 
 ```c
+// extension_arginfo.h（自动生成）
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_go_upper, 0, 1, IS_STRING, 0)
     ZEND_ARG_TYPE_INFO(0, string, IS_STRING, 0)
 ZEND_END_ARG_INFO()
@@ -813,6 +832,7 @@ static const zend_function_entry ext_functions[] = {
 头文件保持简单：
 
 ```c
+// extension.h
 #ifndef _EXTENSION_H
 #define _EXTENSION_H
 
@@ -848,6 +868,7 @@ PHP_FUNCTION(go_upper)
 我们的 Go 函数将接受 `*C.zend_string` 作为参数，使用 FrankenPHP 的助手函数将其转换为 Go 字符串，处理它，并将结果作为新的 `*C.zend_string` 返回。助手函数为我们处理所有内存管理和转换复杂性。
 
 ```go
+// extension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -881,12 +902,12 @@ func go_upper(s *C.zend_string) *C.zend_string {
 
 ```console
 CGO_ENABLED=1 \
-XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
+XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
 CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 就是这样！你的扩展现在集成到 FrankenPHP 中，可以在你的 PHP 代码中使用。

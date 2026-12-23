@@ -13,9 +13,9 @@ FrankenPHPは、ウェブサーバー (Nginx、Apache) とPHP-FPMの両方を単
 | PHP-FPM セットアップ                     | FrankenPHP の同等機能                                    |
 | --------------------------------- | -------------------------------------------------------- |
 | Nginx/Apache + PHP-FPM            | 単一の `frankenphp` バイナリ                               |
-| `php-fpm.conf` プール設定      | [`frankenphp` グローバルオプション](config.md#caddyfile-config) |
+| `php-fpm.conf` プール設定      | [`frankenphp` グローバルオプション](config.md#caddyfileの設定) |
 | Nginx `server {}` ブロック           | `Caddyfile` サイトブロック                                   |
-| `php_value` / `php_admin_value`   | [`php_ini` Caddyfile ディレクティブ](config.md#php-config)    |
+| `php_value` / `php_admin_value`   | [`php_ini` Caddyfile ディレクティブ](config.md#php設定)    |
 | `pm = static` / `pm.max_children` | `num_threads`                                            |
 | `pm = dynamic`                    | [`max_threads auto`](performance.md#max_threads)         |
 | Webサーバーのリクエストフィルタリング      | Caddy ルートとマッチャー                                |
@@ -135,7 +135,7 @@ services:
   nginx:
     image: nginx:1
     volumes:
-      # mount Nginx config into the container
+      # Nginxの設定をコンテナにマウントする
       - ./config:/etc/nginx/conf.d
       - .:/var/www/app
     ports:
@@ -157,7 +157,7 @@ services:
     image: dunglas/frankenphp:1-php8.5
     volumes:
       - .:/var/www/app
-      # mount the Caddyfile into the container
+      # Caddyfileをコンテナにマウントする
       - ./config:/etc/frankenphp
       - caddy_data:/data
       - caddy_config:/config
@@ -171,9 +171,9 @@ volumes:
   caddy_config:
 ```
 
-追加のPHP拡張機能が必要な場合は、[カスタム Docker イメージの構築](docker.md#how-to-install-more-php-extensions) を参照してください。
+追加のPHP拡張機能が必要な場合は、[カスタム Docker イメージの構築](docker.md#php拡張モジュールの追加インストール方法) を参照してください。
 
-フレームワーク固有のDockerセットアップについては、[Symfony Docker](https://github.com/dunglas/symfony-docker) と [FrankenPHP Docker イメージでLaravelを実行する](laravel.md#running-laravel-with-the-frankenphp-docker-image) を参照してください。
+フレームワーク固有のDockerセットアップについては、[Symfony Docker](https://github.com/dunglas/symfony-docker) と [FrankenPHP Docker イメージでLaravelを実行する](laravel.md#frankenphpのdockerイメージでlaravelを実行する) を参照してください。
 
 ## ステップ5: ワーカーモードの検討 (オプション)
 
@@ -191,9 +191,9 @@ example.com {
 }
 ```
 
-> [!注意]
+> [!CAUTION]
 >
-> ワーカーモードはアプリケーションをリクエスト間でメモリに保持します。コードがリクエスト間でグローバル状態がリセットされることに依存していないことを確認してください。[Symfony](worker.md#worker-mode-for-symfony)、[Laravel](laravel.md#laravel-octane)、および [API Platform](https://api-platform.com) のようなフレームワークは、このモードをネイティブでサポートしています。
+> ワーカーモードはアプリケーションをリクエスト間でメモリに保持します。コードがリクエスト間でグローバル状態がリセットされることに依存していないことを確認してください。[Symfony](worker.md#symfonyのワーカーモード)、[Laravel](laravel.md#laravel-octane)、および [API Platform](https://api-platform.com) のようなフレームワークは、このモードをネイティブでサポートしています。
 
 ## 削除できるもの
 

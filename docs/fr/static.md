@@ -1,5 +1,5 @@
 ---
-title: FrankenPHP statique : serveur d'application PHP en un seul binaire
+title: "FrankenPHP statique : serveur d'application PHP en un seul binaire"
 description: Créez des binaires FrankenPHP statiques ou principalement statiques avec PHP et Caddy embarqués sur Linux et macOS, personnalisez les extensions et chargez des modules dynamiques avec glibc.
 ---
 
@@ -23,12 +23,14 @@ FrankenPHP prend également en charge l'[intégration de l'application PHP dans 
 
 Nous fournissons des images Docker pour construire des binaires Linux statiques :
 
+Les commandes ci-dessous sélectionnent une seule plateforme Linux, correspondant à l'architecture de votre machine, afin que l'image du builder puisse être chargée dans le stockage d'images local de Docker.
+
 ### Build entièrement statique, basé sur musl
 
 Pour un binaire entièrement statique qui s'exécute sur n'importe quelle distribution Linux sans dépendances, mais qui ne prend pas en charge le chargement dynamique d'extensions :
 
 ```console
-docker buildx bake --load static-builder-musl
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-musl
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-musl
 cp "output/frankenphp-linux-$(uname -m)" frankenphp
 ```
@@ -44,7 +46,7 @@ docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/
 Pour un binaire qui prend en charge le chargement dynamique des extensions PHP tout en ayant les extensions sélectionnées compilées statiquement :
 
 ```console
-docker buildx bake --load static-builder-gnu
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-gnu
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-gnu
 cp "output/frankenphp-linux-$(uname -m)" frankenphp
 ```
@@ -64,7 +66,7 @@ Les valeurs par défaut se trouvent dans [`craft.yml`](https://github.com/php/fr
 
 Pour réduire la taille du binaire et la surface d'attaque, vous pouvez choisir la liste des extensions à construire en utilisant la variable `PHP_EXTENSIONS`.
 
-Par exemple, exécutez la commande suivante pour ne construire que l'extension `opcache` :
+Par exemple, exécutez la commande suivante pour ne construire que les extensions `opcache` et `pdo_sqlite` :
 
 ```console
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log -e PHP_EXTENSIONS=opcache,pdo_sqlite dunglas/frankenphp:static-builder-musl
@@ -143,7 +145,7 @@ pour personnaliser la construction statique :
   et `SPC_TOOLCHAIN` de static-php-cli, qui peuvent toujours être définis directement ; ce doivent être de vraies variables
   d'environnement car static-php-cli résout sa chaîne d'outils avant de lire `craft.yml`.
   Le réglage par défaut `musl` cible le CPU de base de l'architecture (`x86_64-linux-musl` ou `aarch64-linux-musl`)
-  afin que le binaire s'exécute sur n'importe quel CPU ; définissez `SPC_TARGET=native-native-musl` pour optimiser pour la machine de construction.
+  afin que le binaire s'exécute sur n'importe quel CPU ; définissez `SPC_TARGET=native-native-musl` pour optimiser plutôt pour la machine de construction.
 
 ## Chargement dynamique d'extensions PHP dans le binaire statique
 
@@ -155,7 +157,7 @@ Pour cela, vous pouvez exécuter le conteneur Docker `static-builder-gnu`, vous 
 Exemple d'étapes pour [l'extension Xdebug](https://xdebug.org) :
 
 ```console
-docker buildx bake --load static-builder-gnu
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-gnu
 docker run --rm -v "$PWD/dist:/go/src/app/dist" -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-gnu
 docker run --rm -it -v "$PWD/dist:/go/src/app/dist" dunglas/frankenphp:static-builder-gnu /bin/bash
 cd /go/src/app/dist/buildroot/bin

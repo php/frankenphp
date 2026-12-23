@@ -1,12 +1,17 @@
+---
+title: 使用 FrankenPHP 将 PHP 应用程序嵌入为独立二进制文件
+description: 如何使用 FrankenPHP 将 PHP 应用程序（包括 Symfony 或 Laravel）与 PHP 解释器、PHP 扩展和 Caddy 一起打包为自包含的静态二进制文件。
+---
+
 # PHP 应用程序作为独立二进制文件
 
 FrankenPHP 能够将 PHP 应用程序的源代码和资源文件嵌入到静态的、独立的二进制文件中。
 
 由于这个特性，PHP 应用程序可以作为独立的二进制文件分发，包括应用程序本身、PHP 解释器和生产级 Web 服务器 Caddy。
 
-了解有关此功能的更多信息 [Kévin 在 SymfonyCon 上的演讲](https://dunglas.dev/2023/12/php-and-symfony-apps-as-standalone-binaries/)。
+了解有关此功能的更多信息，请参阅 [Kévin 在 SymfonyCon 2023 上的演讲](https://dunglas.dev/2023/12/php-and-symfony-apps-as-standalone-binaries/)。
 
-有关嵌入 Laravel 应用程序，请[阅读此特定文档条目](laravel.md#laravel-apps-as-standalone-binaries)。
+有关嵌入 Laravel 应用程序，请[阅读此特定文档条目](laravel.md#laravel-应用程序作为独立的可执行文件)。
 
 ## 准备你的应用
 
@@ -44,18 +49,19 @@ composer dump-env prod
 
 ### 自定义配置
 
-要自定义[配置](config.md)，您可以放置一个 `Caddyfile` 以及一个 `php.ini` 文件
-在应用程序的主目录中嵌入（在之前的示例中是`$TMPDIR/my-prepared-app`）。
+要自定义[配置](config.md)，您可以将 `Caddyfile` 以及 `php.ini` 文件
+放在要嵌入的应用程序的主目录中（在之前的示例中是 `$TMPDIR/my-prepared-app`）。
 
 ## 创建 Linux 二进制文件
 
 创建 Linux 二进制文件的最简单方法是使用我们提供的基于 Docker 的构建器。
 
-1. 在准备好的应用的存储库中创建一个名为 `static-build.Dockerfile` 的文件。
+1. 在你的应用的存储库中创建一个名为 `static-build.Dockerfile` 的文件。
 
    ```dockerfile
+   # static-build.Dockerfile
    FROM --platform=linux/amd64 dunglas/frankenphp:static-builder-gnu
-   # 如果你打算在 glibc 系统上运行该二进制文件，请使用 static-builder-gnu
+   # 如果你打算在 musl-libc 系统上运行该二进制文件，请使用 static-builder-musl
 
    # 复制应用代码
    WORKDIR /go/src/app/dist/app
@@ -125,7 +131,7 @@ EMBED=/path/to/your/app ./build-static.sh
 ./my-app php-cli bin/console
 ```
 
-## PHP extensions
+## PHP 扩展
 
 默认情况下，脚本将构建您项目的 `composer.json` 文件中所需的扩展（如果有的话）。
 如果 `composer.json` 文件不存在，将构建默认扩展，如 [静态构建条目](static.md) 中所述。
@@ -140,5 +146,5 @@ EMBED=/path/to/your/app ./build-static.sh
 
 在 Linux 上，可以通过在构建时设置环境变量 `COMPRESS=1` 来使用 [UPX](https://upx.github.io) 压缩生成的二进制文件。
 
-在Mac上，您可以在发送文件之前压缩它以减小文件大小。
+在 macOS 上，您可以在发送文件之前压缩它以减小文件大小。
 我们推荐使用 `xz`。

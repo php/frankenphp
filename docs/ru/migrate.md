@@ -12,9 +12,9 @@ FrankenPHP заменяет как ваш веб-сервер (Nginx, Apache), �
 | Настройка PHP-FPM                 | Эквивалент FrankenPHP                                    |
 | --------------------------------- | -------------------------------------------------------- |
 | Nginx/Apache + PHP-FPM            | Один бинарный файл `frankenphp`                          |
-| Настройки пула `php-fpm.conf`     | [Глобальная опция `frankenphp`](config.md#caddyfile-config) |
+| Настройки пула `php-fpm.conf`     | [Глобальная опция `frankenphp`](config.md#конфигурация-caddyfile) |
 | Блок `server {}` Nginx            | Блок сайта `Caddyfile`                                   |
-| `php_value` / `php_admin_value`   | [Директива `php_ini` в Caddyfile](config.md#php-config)  |
+| `php_value` / `php_admin_value`   | [Директива `php_ini` в Caddyfile](config.md#конфигурация-php)  |
 | `pm = static` / `pm.max_children` | `num_threads`                                            |
 | `pm = dynamic`                    | [`max_threads auto`](performance.md#max_threads)         |
 | Фильтрация запросов веб-сервером  | Маршруты и матчеры Caddy                                 |
@@ -165,9 +165,9 @@ volumes:
   caddy_config:
 ```
 
-Если вам нужны дополнительные расширения PHP, смотрите [Создание пользовательского образа Docker](docker.md#how-to-install-more-php-extensions).
+Если вам нужны дополнительные расширения PHP, смотрите [Создание пользовательского образа Docker](docker.md#как-установить-дополнительные-php-расширения).
 
-Для специфичных для фреймворков настроек Docker смотрите [Symfony Docker](https://github.com/dunglas/symfony-docker) и [запуск Laravel с образом Docker FrankenPHP](laravel.md#running-laravel-with-the-frankenphp-docker-image).
+Для специфичных для фреймворков настроек Docker смотрите [Symfony Docker](https://github.com/dunglas/symfony-docker) и [запуск Laravel с образом Docker FrankenPHP](laravel.md#запуск-laravel-с-docker-образом-frankenphp).
 
 ## Шаг 5: рассмотрите режим воркера (необязательно)
 
@@ -187,7 +187,7 @@ example.com {
 
 > [!CAUTION]
 >
-> Режим воркера сохраняет ваше приложение в памяти между запросами. Убедитесь, что ваш код не полагается на сброс глобального состояния между запросами. Фреймворки, такие как [Symfony](worker.md#worker-mode-for-symfony), [Laravel](laravel.md#laravel-octane) и [API Platform](https://api-platform.com), имеют нативную поддержку этого режима.
+> Режим воркера сохраняет ваше приложение в памяти между запросами. Убедитесь, что ваш код не полагается на сброс глобального состояния между запросами. Фреймворки, такие как [Symfony](worker.md#worker-режим-для-symfony), [Laravel](laravel.md#laravel-octane) и [API Platform](https://api-platform.com), имеют нативную поддержку этого режима.
 
 ## Что можно удалить
 

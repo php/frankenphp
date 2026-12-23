@@ -1,6 +1,6 @@
 ---
-title: FrankenPHP static build: single-binary PHP app server
-description: Create static or mostly static FrankenPHP binaries with embedded PHP and Caddy on Linux and macOS, customize extensions, and load dynamic modules with glibc.
+title: "FrankenPHPの静的ビルド: 単一バイナリのPHPアプリサーバー"
+description: PHPとCaddyを組み込んだ静的またはほぼ静的なFrankenPHPバイナリをLinuxとmacOSで作成し、拡張モジュールをカスタマイズし、glibcで動的モジュールをロードします。
 ---
 
 # 静的ビルドの作成
@@ -23,12 +23,14 @@ PHPライブラリのローカルインストールを使用する代わりに�
 
 静的なLinuxバイナリをビルドするためのDockerイメージを提供しています：
 
+以下のコマンドは、ビルダーイメージをDockerのローカルイメージストアにロードできるよう、お使いのマシンのアーキテクチャに一致する単一のLinuxプラットフォームを選択します。
+
 ### muslベースの完全静的ビルド
 
 依存関係なしにあらゆるLinuxディストリビューションで動作する完全静的バイナリ（ただし拡張モジュールの動的ロードはサポートしない）を作成するには、以下を実行します：
 
 ```console
-docker buildx bake --load static-builder-musl
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-musl
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-musl
 cp "output/frankenphp-linux-$(uname -m)" frankenphp
 ```
@@ -44,7 +46,7 @@ docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/
 選択した拡張モジュールを静的にコンパイルしながら、さらにPHP拡張モジュールを動的にロードできるバイナリを作成するには、以下を実行します：
 
 ```console
-docker buildx bake --load static-builder-gnu
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-gnu
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-gnu
 cp "output/frankenphp-linux-$(uname -m)" frankenphp
 ```
@@ -149,7 +151,7 @@ glibcまたはmacOSベースのバイナリでは、PHP拡張モジュールを�
 [Xdebug拡張モジュール](https://xdebug.org)の場合：
 
 ```console
-docker buildx bake --load static-builder-gnu
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-gnu
 docker run --rm -v "$PWD/dist:/go/src/app/dist" -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-gnu
 docker run --rm -it -v "$PWD/dist:/go/src/app/dist" dunglas/frankenphp:static-builder-gnu /bin/bash
 cd /go/src/app/dist/buildroot/bin

@@ -1,5 +1,5 @@
 ---
-title: Mode worker de FrankenPHP : gardez votre application PHP en mémoire
+title: "Mode worker de FrankenPHP : gardez votre application PHP en mémoire"
 description: Exécutez FrankenPHP en mode worker pour maintenir votre application PHP bootstrappée entre les requêtes, réduire la surcharge de démarrage et servir les réponses en quelques millisecondes.
 ---
 
@@ -33,7 +33,7 @@ frankenphp php-server --worker /path/to/your/worker/script.php
 Si votre application PHP est [intégrée dans le binaire](embed.md), vous pouvez ajouter un `Caddyfile` personnalisé dans le répertoire racine de l'application.
 Il sera utilisé automatiquement.
 
-Il est également possible de [redémarrer le worker en cas de changement de fichier](config.md#watching-for-file-changes) avec l'option `--watch`.
+Il est également possible de [redémarrer le worker en cas de changement de fichier](config.md#surveillance-pour-les-modifications-de-fichiers) avec l'option `--watch`.
 La commande suivante déclenchera un redémarrage si un fichier se terminant par `.php` dans le répertoire `/path/to/your/app/` ou ses sous-répertoires est modifié :
 
 ```bash
@@ -44,7 +44,7 @@ Cette fonctionnalité est souvent utilisée en combinaison avec le [rechargement
 
 ## Le mode worker pour Symfony
 
-Consultez [la documentation du mode worker de Symfony pour FrankenPHP](symfony.md#symfony-worker-mode-with-frankenphp).
+Consultez [la documentation du mode worker de Symfony pour FrankenPHP](symfony.md#le-mode-worker-de-symfony-avec-frankenphp).
 
 ## Le mode worker pour Laravel Octane
 
@@ -172,9 +172,9 @@ Le code du worker précédent permet de configurer un nombre maximal de requête
 
 ### Redémarrer les workers manuellement
 
-Bien qu'il soit possible de redémarrer les workers [en cas de changement de fichier](config.md#watching-for-file-changes), il est également possible de redémarrer tous les workers
+Bien qu'il soit possible de redémarrer les workers [en cas de changement de fichier](config.md#surveillance-pour-les-modifications-de-fichiers), il est également possible de redémarrer tous les workers
 de manière élégante via l'[API Admin de Caddy](https://caddyserver.com/docs/api). Si l'administration est activée dans votre
-[Caddyfile](config.md#caddyfile-config), vous pouvez envoyer un ping à l'endpoint de redémarrage avec une simple requête POST comme celle-ci :
+[Caddyfile](config.md#configuration-du-caddyfile), vous pouvez envoyer un ping à l'endpoint de redémarrage avec une simple requête POST comme celle-ci :
 
 ```bash
 curl -X POST http://localhost:2019/frankenphp/workers/restart
@@ -188,7 +188,7 @@ il ne pénalisera pas le script worker et le redémarrera à nouveau.
 Toutefois, si le script worker continue d'échouer avec un code de sortie non nul dans un court laps de temps
 (par exemple, une faute de frappe dans un script), FrankenPHP plantera avec l'erreur : `too many consecutive failures`.
 
-Le nombre d'échecs consécutifs peut être configuré dans votre [Caddyfile](config.md#caddyfile-config) avec l'option `max_consecutive_failures` :
+Le nombre d'échecs consécutifs peut être configuré dans votre [Caddyfile](config.md#configuration-du-caddyfile) avec l'option `max_consecutive_failures` :
 
 ```caddyfile
 frankenphp {
@@ -203,7 +203,7 @@ frankenphp {
 
 Les threads workers s'ajoutent à `num_threads`, qui compte les threads restants pour les requêtes qu'aucun worker ne dessert, et `max_threads` limite l'ensemble du processus, workers compris.
 
-Lorsqu'il n'est pas défini, `num_threads` prend par défaut ce qui reste de 2 fois le nombre de CPUs disponibles une fois que les travailleurs ont leurs threads, un au minimum : un worker avec le `num` par défaut laisse un thread pour les autres requêtes.
+Lorsqu'il n'est pas défini, `num_threads` prend par défaut ce qui reste de 2 fois le nombre de CPUs disponibles une fois que les workers ont leurs threads, un au minimum : un worker avec le `num` par défaut laisse un thread pour les autres requêtes.
 
 ## Comportement des superglobales
 
