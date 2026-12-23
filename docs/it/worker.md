@@ -1,5 +1,5 @@
 ---
-title: Modalità worker di FrankenPHP: mantieni la tua app PHP in memoria
+title: "Modalità worker di FrankenPHP: mantieni la tua app PHP in memoria"
 description: Esegui FrankenPHP in modalità worker per mantenere la tua applicazione PHP avviata tra le richieste, ridurre l'overhead di bootstrap e servire le risposte in millisecondi.
 ---
 
@@ -33,7 +33,7 @@ frankenphp php-server --worker /path/to/your/worker/script.php
 Se la tua app PHP è [incorporata nel binario](embed.md), puoi aggiungere un `Caddyfile` personalizzato nella directory radice dell'app.
 Verrà utilizzato automaticamente.
 
-È anche possibile [riavviare il worker in caso di modifiche ai file](config.md#watching-for-file-changes) con l'opzione `--watch`.
+È anche possibile [riavviare il worker in caso di modifiche ai file](config.md#monitoraggio-delle-modifiche-ai-file) con l'opzione `--watch`.
 Il seguente comando attiverà un riavvio se qualsiasi file che termina con `.php` nella directory `/path/to/your/app/` o nelle sue sottodirectory viene modificato:
 
 ```bash
@@ -44,7 +44,7 @@ Questa funzione viene spesso utilizzata in combinazione con il [ricaricamento a 
 
 ## Modalità worker per Symfony
 
-Vedi [la documentazione sulla modalità worker di Symfony con FrankenPHP](symfony.md#symfony-worker-mode-with-frankenphp).
+Vedi [la documentazione sulla modalità worker di Symfony con FrankenPHP](symfony.md#modalità-worker-con-symfony-e-frankenphp).
 
 ## Modalità worker per Laravel Octane
 
@@ -132,7 +132,7 @@ require __DIR__.'/vendor/autoload.php';
 use Nyholm\Psr7\Factory\Psr17Factory;
 use Nyholm\Psr7Server\ServerRequestCreator;
 
-$myApp = new \App\Kernel(); // implements Psr\Http\Server\RequestHandlerInterface
+$myApp = new \App\Kernel(); // implementa Psr\Http\Server\RequestHandlerInterface
 $myApp->boot();
 
 $psr17Factory = new Psr17Factory();
@@ -172,9 +172,9 @@ Il precedente script worker consente di configurare un numero massimo di richies
 
 ### Riavvia i worker manualmente
 
-Sebbene sia possibile riavviare i worker [in seguito alle modifiche dei file](config.md#watching-for-file-changes), è anche possibile riavviare tutti i worker
-in modo elegante tramite l'[API di amministrazione Caddy](https://caddyserver.com/docs/api). Se l'amministratore è abilitato nel tuo
-[Caddyfile](config.md#caddyfile-config), puoi eseguire il ping dell'endpoint di riavvio con una semplice richiesta POST:
+Sebbene sia possibile riavviare i worker [in seguito alle modifiche dei file](config.md#monitoraggio-delle-modifiche-ai-file), è anche possibile riavviare tutti i worker
+in modo graduale tramite l'[API di amministrazione Caddy](https://caddyserver.com/docs/api). Se l'API di amministrazione è abilitata nel tuo
+[Caddyfile](config.md#configurazione-caddyfile), puoi eseguire il ping dell'endpoint di riavvio con una semplice richiesta POST:
 
 ```bash
 curl -X POST http://localhost:2019/frankenphp/workers/restart
@@ -188,7 +188,7 @@ non penalizzerà lo script worker e lo riavvierà di nuovo.
 Tuttavia, se lo script worker continua a fallire con un codice di uscita diverso da zero in un breve periodo di tempo
 (ad esempio, avendo un errore di battitura in uno script), FrankenPHP si bloccherà con l'errore: `too many consecutive failures`.
 
-Il numero di errori consecutivi può essere configurato nel tuo [Caddyfile](config.md#caddyfile-config) con l'opzione `max_consecutive_failures`:
+Il numero di errori consecutivi può essere configurato nel tuo [Caddyfile](config.md#configurazione-caddyfile) con l'opzione `max_consecutive_failures`:
 
 ```caddyfile
 frankenphp {

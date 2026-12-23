@@ -1,6 +1,6 @@
 # Contribuire
 
-Per una panoramica dell'architettura di FrankenPHP (tipi di thread, macchina a stati, confine CGO, flusso di richiesta), consultare la [documentazione interna](/docs/internals.md).
+Per una panoramica dell'architettura di FrankenPHP (tipi di thread, macchina a stati, confine CGO, flusso di richiesta), consultare la [documentazione interna](internals.md).
 
 ## Compilazione PHP
 
@@ -13,7 +13,7 @@ docker build -t frankenphp-dev -f dev.Dockerfile .
 docker run --cap-add=SYS_PTRACE --security-opt seccomp=unconfined -p 8080:8080 -p 443:443 -p 443:443/udp -v $PWD:/go/src/app -it frankenphp-dev
 ```
 
-L'immagine contiene i consueti strumenti di sviluppo (Go, GDB, Valgrind, Neovim...) e utilizza le seguenti posizioni di impostazione php
+L'immagine contiene i consueti strumenti di sviluppo (Go, GDB, Valgrind...) e utilizza le seguenti posizioni di impostazione php
 
 - php.ini: `/etc/frankenphp/php.ini` Per impostazione predefinita viene fornito un file php.ini con preimpostazioni di sviluppo.
 - file di configurazione aggiuntivi: `/etc/frankenphp/php.d/*.ini`
@@ -35,7 +35,7 @@ Se la versione di Docker è precedente alla 23.0, la compilazione avrà esito ne
 ## Esecuzione della suite di test
 
 ```console
-export CGO_CFLAGS=-O0 -g $(php-config --includes) CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)"
+export CGO_CFLAGS="-O0 -g $(php-config --includes)" CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)"
 go test -race -v ./...
 ```
 
@@ -45,7 +45,7 @@ Costruire Caddy con il modulo FrankenPHP Caddy:
 
 ```console
 cd caddy/frankenphp/
-go build -tags nobadger,nomysql,nopgx
+go build -tags nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim
 cd ../../
 ```
 
@@ -143,7 +143,7 @@ curl -v http://127.0.0.1:8080/phpinfo.php
    ```powershell
    go test -race -ldflags '-extldflags="-fuse-ld=lld"' ./...
    cd caddy
-   go test -race -ldflags '-extldflags="-fuse-ld=lld"' -tags nobadger,nomysql,nopgx ./...
+   go test -race -ldflags '-extldflags="-fuse-ld=lld"' -tags nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim ./...
    cd ..
    ```
 
@@ -151,7 +151,7 @@ curl -v http://127.0.0.1:8080/phpinfo.php
 
     ```powershell
     cd caddy/frankenphp
-    go build -ldflags '-extldflags="-fuse-ld=lld"' -tags nobadger,nomysql,nopgx
+    go build -ldflags '-extldflags="-fuse-ld=lld"' -tags nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim
     cd ../..
     ```
 
@@ -204,7 +204,7 @@ docker buildx bake -f docker-bake.hcl --pull --no-cache --push
 
 5. Se necessario, digitare `continue` nella shell GDB
 6. Mandare in crash FrankenPHP
-7. Digitarere `bt` nella shell GDB
+7. Digitare `bt` nella shell GDB
 8. Copiare l'output
 
 ## Debug degli errori di segmentazione in GitHub Actions
@@ -245,7 +245,7 @@ docker buildx bake -f docker-bake.hcl --pull --no-cache --push
 8. Nel contenitore è possibile utilizzare GDB e simili:
 
    ```console
-   go test -tags -c -ldflags=-w
+   go test -c -ldflags=-w
    gdb --args frankenphp.test -test.run ^MyTest$
    ```
 
@@ -289,7 +289,7 @@ I passaggi presuppongono il seguente ambiente:
    - Lasciare gli argomenti vuoti
    - Cartella di lavoro: `~/frankenphp/caddy/frankenphp`
 
-3. Configurare le destinazioni della corsa
+3. Configurare i target di esecuzione
 
    - Andare su Run → Edit Configurations
    - Creare:
@@ -297,16 +297,16 @@ I passaggi presuppongono il seguente ambiente:
        - Type: applicazione nativa
        - Target: selezionare il target `go build` creato in precedenza
        - Executable: `~/frankenphp/caddy/frankenphp/frankenphp`
-       - Arguments: gli argomenti con cui su vuole avviare Frankenphp, ad es. `php-cli test.php`
+       - Arguments: gli argomenti con cui si vuole avviare frankenphp, ad es. `php-cli test.php`
 
 4. Eseguire il debug dei file Go da CLion
 
    - Fare clic con il tasto destro su un file \*.go nella vista Progetto a sinistra
    - Sostituire il tipo di file → C/C++
 
-Ora si possono inserire breakpoint nei file C, C++ e Go.
+   Ora si possono inserire breakpoint nei file C, C++ e Go.
    Per ottenere l'evidenziazione della sintassi per le importazioni da php-src, potrebbe essere necessario comunicare a CLion i percorsi di inclusione. Creare un
-   File `compile_flags.txt` in `~/frankenphp` con il seguente contenuto:
+   file `compile_flags.txt` in `~/frankenphp` con il seguente contenuto:
 
    ```gcc
    -I/usr/local/include/php
@@ -345,7 +345,7 @@ Utilizzare GoLand per lo sviluppo Go primario, ma il debugger non può eseguire 
 - Working directory: `~/frankenphp/caddy/frankenphp`
 - Environment (da adattare per il proprio output $(php-config ...)):
   `CGO_CFLAGS=-O0 -g -I/usr/local/include/php -I/usr/local/include/php/main -I/usr/local/include/php/TSRM -I/usr/local/include/php/Zend -I/usr/local/include/php/ext -I/usr/local/include/php/ext/date/lib;CGO_LDFLAGS=-lm -lpthread -lsqlite3 -lxml2 -lbrotlienc -lbrotlidec -lbrotlicommon -lwatcher`
-- Go tool arguments: `-tags=nobadger,nomysql,nopgx`
+- Go tool arguments: `-tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim`
 - Program arguments: ad es. `php-cli -i`
 
 Per eseguire il debug dei file C da GoLand
@@ -373,13 +373,13 @@ Ora si possono inserire breakpoint nei file C, C++ e Go.
 4. Configurare Go Build
 
    - Andare a **Run** → **Edit Configurations**
-   - Fare clic su **++** e seleziona **Go Build**
+   - Fare clic su **+** e selezionare **Go Build**
    - Name: `frankenphp`
    - Run kind: **Directory**
    - Directory: `.\caddy\frankenphp`
    - Output directory: `.\caddy\frankenphp`
    - Working directory: `.\caddy\frankenphp`
-   - Go tool arguments: `-tags=nobadger,nomysql,nopgx`
+   - Go tool arguments: `-tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim`
    - Environment variables: vedere la [sezione Sviluppo Windows](#sviluppo-su-windows)
    - Program arguments: ad es. `php-server`
 

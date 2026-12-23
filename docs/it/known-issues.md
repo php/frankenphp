@@ -9,21 +9,20 @@ description: Riferimento alle limitazioni di FrankenPHP, incluse estensioni PHP 
 
 Le seguenti estensioni non sono compatibili con FrankenPHP:
 
-| Nome                                                                                                        | Motivo          | Alternative                                                                                                                                                                    |
-| ----------------------------------------------------------------------------------------------------------- | --------------- |---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [imap](https://www.php.net/manual/imap.installation.php)                                                 | Non thread-safe | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
-| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/introduction-new-relic-php/) | Non thread-safe | -                                                                                                                                                                               |
-| [pcov](https://github.com/krakjoe/pcov)                                                                     | Non thread-safe ([SIGSEGV in modalità classica](https://github.com/krakjoe/pcov/issues/132)) | Raccogliere la copertura con la SAPI CLI (eseguire PHPUnit/Pest al di fuori di FrankenPHP) |
+| Nome                                                     | Motivo                                                                                       | Alternative                                                                                                                                                                     |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [imap](https://www.php.net/manual/imap.installation.php) | Non thread-safe                                                                              | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
+| [pcov](https://github.com/krakjoe/pcov)                  | Non thread-safe ([SIGSEGV in modalità classica](https://github.com/krakjoe/pcov/issues/132)) | Raccogliere la copertura con la SAPI CLI (eseguire PHPUnit/Pest al di fuori di FrankenPHP)                                                                                      |
 
 ## Estensioni PHP difettose
 
 Le seguenti estensioni presentano bug noti e comportamenti imprevisti se utilizzate con FrankenPHP:
 
-| Nome                                  | Problema                                                                                                                                         |
-|---------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
-| [datadog](https://github.com/DataDog) | Sperimenta instabilità durante la profilazione di FrankenPHP. Questo bug è [monitorato da DataDog](https://github.com/DataDog/dd-trace-php/issues/3729). |
-| [blackfire](https://blackfire.io/) | [Il supporto FrankenPHP è in beta e non ancora completo di funzionalità](https://docs.blackfire.io/php/integrations/frankenphp).                            |
-| [imagick](https://github.com/Imagick/imagick) | I thread OpenMP di ImageMagick sono in conflitto con i thread di FrankenPHP, causando instabilità e crash. Mitigare disabilitando il threading di ImageMagick tramite `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` o compilando ImageMagick con `--disable-openmp`. OpenMP è già disabilitato nei binari statici e nei pacchetti ufficiali `apt`/`apk`/`rpm`, quindi sono interessate solo le immagini Docker e le installazioni Homebrew. |
+| Nome                                                                                                                  | Problema                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support)                                            | Il monitoraggio dei file dei worker (`watch`) e la ricarica a caldo (`hot_reload`) non sono supportati.                                                                                                                                                                                                                                                                                                                                                      |
+| [imagick](https://github.com/Imagick/imagick)                                                                         | I thread OpenMP di ImageMagick sono in conflitto con i thread di FrankenPHP, causando instabilità e crash. Mitigare disabilitando il threading di ImageMagick tramite `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` o compilando ImageMagick con `--disable-openmp`. OpenMP è già disabilitato nei binari statici e nei pacchetti ufficiali `apt`/`apk`/`rpm`, quindi sono interessate solo le immagini Docker e le installazioni Homebrew. |
+| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Richiede la versione beta per FrankenPHP. La [beta per FrankenPHP](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) supporta ZTS nelle modalità classica e worker. [Richiedere l'accesso alla beta](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302).                                                                                                                                                |
 
 ## Il superamento del limite di memoria rigido di PHP arresta l'intero server
 
@@ -43,7 +42,7 @@ La funzione [get_browser()](https://www.php.net/manual/function.get-browser.php)
 
 ## Binari autonomi e immagini Docker basate su Alpine
 
-Le immagini Docker binarie completamente statiche e basate su Alpine (`dunglas/frankenphp:*-alpine`) utilizzano [musl libc](https://musl.libc.org/) invece di [glibc e amici](https://www.etalabs.net/compare_libcs.html), per mantenere una dimensione binaria più piccola.
+Il binario completamente statico e le immagini Docker basate su Alpine (`dunglas/frankenphp:*-alpine`) utilizzano [musl libc](https://musl.libc.org/) invece di [glibc e affini](https://www.etalabs.net/compare_libcs.html), per mantenere una dimensione del binario più piccola.
 Ciò potrebbe portare ad alcuni problemi di compatibilità.
 In particolare, il flag glob `GLOB_BRACE` [non è disponibile](https://www.php.net/manual/function.glob.php).
 
@@ -123,7 +122,7 @@ do
     index=$((index+1))
 done
 
-/usr/local/bin/frankenphp php-cli ${args[@]}
+/usr/local/bin/frankenphp php-cli "${args[@]}"
 ```
 
 Quindi impostare la variabile di ambiente `PHP_BINARY` sul percorso dello script `php` ed eseguire Composer:

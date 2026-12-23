@@ -1,3 +1,8 @@
+---
+title: "Extension worker di FrankenPHP: pool di thread PHP in background"
+description: Usare gli extension worker di FrankenPHP per eseguire un pool dedicato di thread PHP da un'estensione Go per code, pianificatori, ascoltatori di eventi e protocolli personalizzati.
+---
+
 # Extension worker
 
 Gli extension worker consentono all'[estensione FrankenPHP](https://frankenphp.dev/docs/extensions/) di gestire un pool dedicato di thread PHP per l'esecuzione di attività in background, la gestione di eventi asincroni o l'implementazione di protocolli personalizzati. Utile per sistemi di code, ascoltatori di eventi, pianificatori, ecc.
@@ -9,7 +14,7 @@ Gli extension worker consentono all'[estensione FrankenPHP](https://frankenphp.d
 Se non è necessario rendere il worker configurabile dall'utente (percorso di script fisso, numero fisso di thread), è possibile semplicemente registrare il worker nella funzione `init()`.
 
 ```go
-// Registrazione statica
+// Registrazione statica di un extension worker FrankenPHP
 package myextension
 
 import (
@@ -44,7 +49,7 @@ Se si usa l'[embed di FrankenPHP in un'applicazione Go standard senza caddy](htt
 
 ## Interagire coi worker
 
-Una volta che il pool di worker è attivo, gli si possono inviare attività. Lo si può fare all'interno di [funzioni native esportate in PHP](https://frankenphp.dev/docs/extensions/#writing-the-extension) o da qualsiasi logica Go, come un cron, un ascoltatore di eventi (MQTT, Kafka) o qualsiasi altra goroutine.
+Una volta che il pool di worker è attivo, gli si possono inviare attività. Lo si può fare all'interno di [funzioni native esportate in PHP](https://frankenphp.dev/docs/extensions/#scrivere-lestensione) o da qualsiasi logica Go, come un cron, un ascoltatore di eventi (MQTT, Kafka) o qualsiasi altra goroutine.
 
 ### Modalità headless: `SendMessage`
 
@@ -79,6 +84,10 @@ func my_queue_push(data *C.zval) bool {
 	return err == nil
 }
 ```
+
+Uno `zval` appartiene al thread PHP che lo ha creato, quindi `SendMessage` lo converte con `GoValue()` e il worker riceve un proprio valore.
+L'originale rimane di proprietà del chiamante. Le liste vengono reindicizzate e gli altri array ottengono chiavi di tipo stringa.
+I tipi che non possono essere convertiti, come gli oggetti, fanno sì che `SendMessage` restituisca un errore.
 
 ### Emulazione HTTP: `SendRequest`
 
@@ -166,10 +175,10 @@ func init() {
             fmt.Println("Extension: Server starting up...")
         }),
 
-        // Thread pronto
+        // Thread pronto (per thread)
         // Nota: la funzione accetta un intero che rappresenta l'ID del thread
         frankenphp.WithWorkerOnReady(func(id int) {
-            fmt.Printf("Estensione: thread worker #%d pronto.\n", id)
+            fmt.Printf("Extension: Worker thread #%d is ready.\n", id)
         }),
     )
 }

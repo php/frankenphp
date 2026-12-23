@@ -21,7 +21,7 @@ E buon divertimento!
 
 In alternativa, puoi eseguire i tuoi progetti Yii con FrankenPHP dalla tua macchina locale:
 
-1. [Scarica il binario corrispondente al tuo sistema](../#binario-standalone)
+1. [Scarica il binario corrispondente al tuo sistema](../#binario-autonomo)
 2. Aggiungi la seguente configurazione a un file chiamato `Caddyfile` nella directory principale del tuo progetto Yii:
 
    ```caddyfile
