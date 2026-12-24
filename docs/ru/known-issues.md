@@ -9,20 +9,20 @@ description: Справочник по ограничениям FrankenPHP, вк
 
 Следующие расширения не совместимы с FrankenPHP:
 
-| Название                                                                                                    | Причина                             | Альтернативы                                                                                                                                                                    |
-| :---------------------------------------------------------------------------------------------------------- | :---------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [imap](https://www.php.net/manual/imap.installation.php)                                                    | Не является потокобезопасным        | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
-| [pcov](https://github.com/krakjoe/pcov)                                                                     | Не является потокобезопасным ([SIGSEGV в классическом режиме](https://github.com/krakjoe/pcov/issues/132)) | Собирайте покрытие с помощью SAPI CLI (запускайте PHPUnit/Pest вне FrankenPHP)                                                                                                    |
+| Название                                                     | Причина                                                                                 | Альтернативы                                                                                                                                                                    |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [imap](https://www.php.net/manual/imap.installation.php) | Не является потокобезопасным                                                                         | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
+| [pcov](https://github.com/krakjoe/pcov)                  | Не является потокобезопасным ([SIGSEGV в классическом режиме](https://github.com/krakjoe/pcov/issues/132)) | Собирайте покрытие с помощью SAPI CLI (запускайте PHPUnit/Pest вне FrankenPHP)                                                                                                        |
 
 ## Проблемные расширения PHP
 
 Следующие расширения имеют известные ошибки или могут вести себя непредсказуемо при использовании с FrankenPHP:
 
-| Название                                  | Проблема                                                                                                                                         |
-| :---------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
-| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support) | Отслеживание файлов воркерами (`watch`) и горячая перезагрузка (`hot_reload`) не поддерживаются. |
-| [imagick](https://github.com/Imagick/imagick) | Потоки OpenMP ImageMagick конфликтуют с потоками FrankenPHP, вызывая нестабильность и сбои. Смягчить проблему можно, отключив потоки ImageMagick с помощью `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` или скомпилировав ImageMagick с `--disable-openmp`. OpenMP уже отключен в статических бинарных файлах и официальных пакетах `apt`/`apk`/`rpm`, поэтому затронуты только образы Docker и установки Homebrew. |
-| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Требуется бета-версия для FrankenPHP. [Бета-версия для FrankenPHP](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) поддерживает ZTS в классическом режиме и режиме воркера. [Запросите доступ к бета-версии](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302). |
+| Название                                                                                                                  | Проблема                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support)                                            | Отслеживание файлов воркерами (`watch`) и горячая перезагрузка (`hot_reload`) не поддерживаются.                                                                                                                                                                                                                                                                                                                            |
+| [imagick](https://github.com/Imagick/imagick)                                                                         | Потоки OpenMP ImageMagick конфликтуют с потоками FrankenPHP, вызывая нестабильность и сбои. Смягчить проблему можно, отключив потоки ImageMagick с помощью `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` или скомпилировав ImageMagick с `--disable-openmp`. OpenMP уже отключен в статических бинарных файлах и официальных пакетах `apt`/`apk`/`rpm`, поэтому затронуты только образы Docker и установки Homebrew. |
+| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Требуется бета-версия для FrankenPHP. [Бета-версия для FrankenPHP](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) поддерживает ZTS в классическом режиме и режиме воркера. [Запросите доступ к бета-версии](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302).                                                                                                                                                  |
 
 ## Превышение жёсткого лимита памяти PHP останавливает весь сервер
 
@@ -47,6 +47,25 @@ FrankenPHP обслуживает все запросы из потоков од
 В частности, флаг `GLOB_BRACE` [недоступен](https://www.php.net/manual/function.glob.php).
 
 Если вы столкнетесь с проблемами, предпочитайте использовать GNU-вариант статического бинарного файла и образы Docker на базе Debian.
+
+## Документ-рут в файловой системе FAT
+
+В Linux файловые системы FAT (`vfat` и `msdos`) игнорируют завершающие точки в именах файлов: запрос на `/config.php.` открывает `config.php`, и файловый сервер отправляет его исходный код вместо запуска.
+
+Храните документ-рут в другой файловой системе, такой как ext4 или XFS. Если это невозможно, отклоняйте такие пути перед `php_server` в вашем `Caddyfile`:
+
+```caddyfile
+example.com {
+	root /mnt/app/public
+
+	@trailingDots path_regexp (?i)\.php\.+(/|$)
+	respond @trailingDots 404
+
+	php_server
+}
+```
+
+Если для параметра `split` заданы другие расширения, добавьте их в шаблон. Команда `php-server` не имеет эквивалентной опции: используйте вместо неё `Caddyfile`.
 
 ## Использование `https://127.0.0.1` с Docker
 

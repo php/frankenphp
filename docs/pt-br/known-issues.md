@@ -3,26 +3,26 @@ title: Problemas conhecidos, extensões incompatíveis e soluções alternativas
 description: Referência das limitações do FrankenPHP, incluindo extensões PHP não suportadas, ressalvas da musl libc, configuração TLS do Docker com 127.0.0.1 e scripts @php do Composer.
 ---
 
-# Problemas conhecidos
+# Known issues
 
-## Extensões PHP não suportadas
+## Unsupported PHP extensions
 
-As seguintes extensões são conhecidas por não serem compatíveis com o FrankenPHP:
+The following extensions are known not to be compatible with FrankenPHP:
 
-| Nome | Motivo | Alternativas |
-| :--- | :----- | :----------- |
-| [imap](https://www.php.net/manual/imap.installation.php) | Não é thread-safe | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
-| [pcov](https://github.com/krakjoe/pcov) | Não é thread-safe ([SIGSEGV no modo clássico](https://github.com/krakjoe/pcov/issues/132)) | Coletar cobertura com a SAPI CLI (execute PHPUnit/Pest fora do FrankenPHP) |
+| Name                                                     | Reason                                                                                  | Alternatives                                                                                                                                                                    |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [imap](https://www.php.net/manual/imap.installation.php) | Not thread-safe                                                                         | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
+| [pcov](https://github.com/krakjoe/pcov)                  | Not thread-safe ([SIGSEGV in classic mode](https://github.com/krakjoe/pcov/issues/132)) | Collect coverage with the CLI SAPI (run PHPUnit/Pest outside FrankenPHP)                                                                                                        |
 
-## Extensões PHP com falhas
+## Buggy PHP extensions
 
-As seguintes extensões apresentam falhas conhecidas e comportamentos inesperados quando usadas com o FrankenPHP:
+The following extensions have known bugs and unexpected behaviors when used with FrankenPHP:
 
-| Nome | Problema |
-| :--- | :------- |
-| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support) | O monitoramento de arquivos do worker (`watch`) e o recarregamento instantâneo (`hot_reload`) não são suportados. |
-| [imagick](https://github.com/Imagick/imagick) | Os threads OpenMP do ImageMagick entram em conflito com os threads do FrankenPHP, causando instabilidade e travamentos. Mitigue desativando o threading do ImageMagick via `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` ou compilando o ImageMagick com `--disable-openmp`. O OpenMP já está desativado nos binários estáticos e nos pacotes oficiais `apt`/`apk`/`rpm`, então apenas as imagens Docker e instalações Homebrew são afetadas. |
-| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Requer a versão beta para FrankenPHP. A [versão beta para FrankenPHP](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) suporta ZTS nos modos clássico e worker. [Solicite acesso à versão beta](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302). |
+| Name                                                                                                  | Problem                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support)                            | Worker file watching (`watch`) and hot reload (`hot_reload`) are unsupported.                                                                                                                                                                                                                                                                                                                                                           |
+| [imagick](https://github.com/Imagick/imagick)                                                         | ImageMagick's OpenMP threads conflict with FrankenPHP's threads, causing instability and crashes. Mitigate by disabling ImageMagick threading via `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` or by compiling ImageMagick with `--disable-openmp`. OpenMP is already disabled in the static binaries and the official `apt`/`apk`/`rpm` packages, so only the Docker images and Homebrew installations are affected. |
+| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Requires the FrankenPHP beta version. The [FrankenPHP beta](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) supports ZTS in classic and worker modes. [Request beta access](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302).                                                                                                                                                  |
 
 ## Exceder o limite de memória "hard" do PHP paralisa o servidor inteiro
 
@@ -38,16 +38,34 @@ Execute o FrankenPHP sob um supervisor que o reinicie, como uma política de rei
 
 ## get_browser
 
-A função [get_browser()](https://www.php.net/manual/function.get-browser.php) parece apresentar mau desempenho após algum tempo.
-Uma solução alternativa é armazenar em cache (por exemplo, com [APCu](https://www.php.net/manual/book.apcu.php)) os resultados por Agente de Usuário, pois são estáticos.
+A função [get_browser()](https://www.php.net/manual/function.get-browser.php) parece apresentar mau desempenho após algum tempo. Uma solução alternativa é armazenar em cache (por exemplo, com [APCu](https://www.php.net/manual/book.apcu.php)) os resultados por user agent, pois são estáticos.
 
-## Binário standalone e imagens Docker baseadas em Alpine
+## Standalone binary and Alpine-based Docker images
 
-O binário totalmente estático e as imagens Docker baseadas em Alpine (`dunglas/frankenphp:*-alpine`) usam a [musl libc](https://musl.libc.org/) em vez de [glibc e similares](https://www.etalabs.net/compare_libcs.html), para manter um tamanho de binário menor.
-Isso pode levar a alguns problemas de compatibilidade.
-Em particular, o sinalizador glob `GLOB_BRACE` [não está disponível](https://www.php.net/manual/function.glob.php).
+The fully static binary and Alpine-based Docker images (`dunglas/frankenphp:*-alpine`) use [musl libc](https://musl.libc.org/) instead of [glibc and friends](https://www.etalabs.net/compare_libcs.html), to keep a smaller binary size.
+This may lead to some compatibility issues.
+In particular, the glob flag `GLOB_BRACE` is [not available](https://www.php.net/manual/function.glob.php).
 
-Prefira usar a variante GNU do binário estático e imagens Docker baseadas em Debian se encontrar problemas.
+Prefer using the GNU variant of the static binary and Debian-based Docker images if you encounter issues.
+
+## Document root on a FAT file system
+
+On Linux, FAT file systems (`vfat` and `msdos`) ignore trailing dots in file names: a request for `/config.php.` opens `config.php`, and the file server sends its source code instead of running it.
+
+Store the document root on another file system, such as ext4 or XFS. If you can't, reject these paths before `php_server` in your `Caddyfile`:
+
+```caddyfile
+example.com {
+	root /mnt/app/public
+
+	@trailingDots path_regexp (?i)\.php\.+(/|$)
+	respond @trailingDots 404
+
+	php_server
+}
+```
+
+If `split` is set to other extensions, add them to the pattern. The `php-server` command has no equivalent option: use a `Caddyfile` instead.
 
 ## Usando `https://127.0.0.1` com Docker
 
@@ -71,7 +89,7 @@ docker run \
 
 O driver de rede do host não é compatível com Mac e Windows. Nessas plataformas, você terá que adivinhar o endereço IP do contêiner e incluí-lo nos nomes dos servidores.
 
-Execute o comando `docker network inspect bridge` e verifique a chave `Containers` para identificar o último endereço IP atribuído atualmente sob a chave `IPv4Address`, e incremente-o em um. Se nenhum contêiner estiver em execução, o primeiro endereço IP atribuído geralmente é `172.17.0.2`.
+Execute o `docker network inspect bridge` e olhe para a chave `Containers` para identificar o último endereço IP atualmente atribuído sob a chave `IPv4Address`, e incremente-o por um. Se nenhum contêiner estiver em execução, o primeiro endereço IP atribuído é geralmente `172.17.0.2`.
 
 Em seguida, inclua isso na variável de ambiente `SERVER_NAME`:
 
@@ -135,7 +153,7 @@ composer install
 
 ## Solução de problemas de TLS/SSL com binários estáticos
 
-Ao usar binários estáticos, você pode encontrar os seguintes erros relacionados a TLS, por exemplo, ao enviar emails usando STARTTLS:
+Ao usar os binários estáticos, você pode encontrar os seguintes erros relacionados a TLS, por exemplo, ao enviar e-mails usando STARTTLS:
 
 ```text
 Unable to connect with STARTTLS: stream_socket_enable_crypto(): SSL operation failed with code 5. OpenSSL Error messages:
@@ -147,7 +165,8 @@ error:0A000086:SSL routines::certificate verify failed
 
 Como o binário estático não empacota certificados TLS, você precisa apontar o OpenSSL para a instalação local de certificados de CA.
 
-Inspecione a saída de [`openssl_get_cert_locations()`](https://www.php.net/manual/function.openssl-get-cert-locations.php), para descobrir onde os certificados de CA devem ser instalados e armazene-os neste local.
+Inspecione a saída de [`openssl_get_cert_locations()`](https://www.php.net/manual/function.openssl-get-cert-locations.php),
+para descobrir onde os certificados de CA devem ser instalados e armazene-os neste local.
 
 > [!WARNING]
 >
@@ -158,7 +177,7 @@ Inspecione a saída de [`openssl_get_cert_locations()`](https://www.php.net/manu
 
 Como alternativa, muitas distribuições, incluindo Debian, Ubuntu e Alpine, fornecem pacotes chamados `ca-certificates` que contêm esses certificados.
 
-Também é possível usar `SSL_CERT_FILE` e `SSL_CERT_DIR` para indicar à OpenSSL onde procurar certificados CA:
+Também é possível usar o `SSL_CERT_FILE` e o `SSL_CERT_DIR` para indicar ao OpenSSL onde procurar por certificados CA:
 
 ```console
 # Define variáveis de ambiente para certificados TLS

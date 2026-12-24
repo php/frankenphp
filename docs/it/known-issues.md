@@ -48,6 +48,25 @@ In particolare, il flag glob `GLOB_BRACE` [non è disponibile](https://www.php.n
 
 Preferire l'utilizzo della variante GNU del binario statico e delle immagini Docker basate su Debian se si riscontrano problemi.
 
+## Document root su un file system FAT
+
+Su Linux, i file system FAT (`vfat` e `msdos`) ignorano i punti finali nei nomi dei file: una richiesta per `/config.php.` apre `config.php`, e il file server invia il suo codice sorgente anziché eseguirlo.
+
+Memorizzare la document root su un altro file system, come ext4 o XFS. Se non è possibile, rifiutare questi percorsi prima di `php_server` nel proprio `Caddyfile`:
+
+```caddyfile
+example.com {
+	root /mnt/app/public
+
+	@trailingDots path_regexp (?i)\.php\.+(/|$)
+	respond @trailingDots 404
+
+	php_server
+}
+```
+
+Se `split` è impostato su altre estensioni, aggiungerle al pattern. Il comando `php-server` non ha un'opzione equivalente: utilizzare invece un `Caddyfile`.
+
 ## Uso di `https://127.0.0.1` con Docker
 
 Per impostazione predefinita, FrankenPHP genera un certificato TLS per `localhost`.

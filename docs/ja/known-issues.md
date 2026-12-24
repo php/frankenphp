@@ -9,20 +9,20 @@ description: サポートされていないPHP拡張モジュール、musl libc�
 
 以下の拡張モジュールはFrankenPHPと互換性がないことが確認されています：
 
-| 名前                                                                                                        | 理由                 | 代替手段                                                                                                                                                                    |
-| :---------------------------------------------------------------------------------------------------------- | :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [imap](https://www.php.net/manual/imap.installation.php)                                                    | スレッドセーフでない | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
-| [pcov](https://github.com/krakjoe/pcov)                                                                     | スレッドセーフでない ([クラシックモードでのSIGSEGV](https://github.com/krakjoe/pcov/issues/132)) | CLI SAPIでカバレッジを収集する（FrankenPHPの外部でPHPUnit/Pestを実行する）                                                                                         |
+| 名前                                                     | 理由                                                                                    | 代替手段                                                                                                                                                                    |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [imap](https://www.php.net/manual/imap.installation.php) | スレッドセーフでない                                                                         | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
+| [pcov](https://github.com/krakjoe/pcov)                  | スレッドセーフでない ([クラシックモードでのSIGSEGV](https://github.com/krakjoe/pcov/issues/132)) | CLI SAPIでカバレッジを収集する（FrankenPHPの外部でPHPUnit/Pestを実行する）                                                                                                        |
 
 ## バグのあるPHP拡張モジュール
 
 以下の拡張モジュールはFrankenPHPとの組み合わせで既知のバグや予期しない動作が確認されています：
 
-| 名前                                  | 問題                                                                                                                                         |
-| :------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------- |
-| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support) | ワーカーのファイル監視（`watch`）とホットリロード（`hot_reload`）はサポートされていません。 |
-| [imagick](https://github.com/Imagick/imagick) | ImageMagickのOpenMPスレッドがFrankenPHPのスレッドと競合し、不安定性やクラッシュを引き起こします。`\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)`でImageMagickのスレッドを無効にするか、`--disable-openmp`でImageMagickをコンパイルすることで軽減できます。静的バイナリおよび公式の`apt`/`apk`/`rpm`パッケージではOpenMPはすでに無効になっているため、DockerイメージとHomebrewインストールのみが影響を受けます。 |
-| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | FrankenPHPベータ版が必要です。[FrankenPHPベータ版](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1)は、クラシックモードとワーカーモードでZTSをサポートしています。[ベータ版へのアクセスをリクエスト](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302)してください。 |
+| 名前                                                                                                                  | 問題                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support)                                            | ワーカーのファイル監視（`watch`）とホットリロード（`hot_reload`）はサポートされていません。                                                                                                                                                                                                                                                                                                                                                           |
+| [imagick](https://github.com/Imagick/imagick)                                                                         | ImageMagickのOpenMPスレッドがFrankenPHPのスレッドと競合し、不安定性やクラッシュを引き起こします。`\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)`でImageMagickのスレッドを無効にするか、`--disable-openmp`でImageMagickをコンパイルすることで軽減できます。静的バイナリおよび公式の`apt`/`apk`/`rpm`パッケージではOpenMPはすでに無効になっているため、DockerイメージとHomebrewインストールのみが影響を受けます。 |
+| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | FrankenPHPベータ版が必要です。[FrankenPHPベータ版](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1)は、クラシックモードとワーカーモードでZTSをサポートしています。[ベータ版へのアクセスをリクエスト](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302)してください。                                                                                                                                                  |
 
 ## PHPのハードメモリ制限を超過するとサーバー全体が停止する
 
@@ -42,9 +42,30 @@ Dockerの再起動ポリシーやsystemdの`Restart=`（`deb`および`rpm`パ�
 
 ## スタンドアロンバイナリおよびAlpineベースのDockerイメージ
 
-完全静的バイナリおよびAlpineベースのDockerイメージ（`dunglas/frankenphp:*-alpine`）は、バイナリサイズを小さく保つために[glibc and friends](https://www.etalabs.net/compare_libcs.html)ではなく[musl libc](https://musl.libc.org/)を使用しています。これによりいくつかの互換性問題が発生する可能性があります。特に、globフラグ`GLOB_BRACE`は [サポートされていません](https://www.php.net/manual/function.glob.php) 。
+完全静的バイナリおよびAlpineベースのDockerイメージ（`dunglas/frankenphp:*-alpine`）は、バイナリサイズを小さく保つために[glibc and friends](https://www.etalabs.net/compare_libcs.html)ではなく[musl libc](https://musl.libc.org/)を使用しています。
+これによりいくつかの互換性問題が発生する可能性があります。
+特に、globフラグ`GLOB_BRACE`は[サポートされていません](https://www.php.net/manual/function.glob.php)。
 
 問題が発生した場合は、静的バイナリのGNU版およびDebianベースのDockerイメージを使用することをお勧めします。
+
+## FATファイルシステム上のドキュメントルート
+
+Linuxでは、FATファイルシステム（`vfat`および`msdos`）はファイル名の末尾のドットを無視します：`/config.php.`へのリクエストは`config.php`を開き、ファイルサーバーはそれを実行する代わりにソースコードを送信してしまいます。
+
+ドキュメントルートは、ext4やXFSなどの別のファイルシステムに保存してください。どうしてもできない場合は、`Caddyfile`内の `php_server` の前にこれらのパスを拒否してください：
+
+```caddyfile
+example.com {
+	root /mnt/app/public
+
+	@trailingDots path_regexp (?i)\.php\.+(/|$)
+	respond @trailingDots 404
+
+	php_server
+}
+```
+
+`split`が他の拡張子に設定されている場合は、それらをパターンに追加してください。`php-server`コマンドには同等のオプションがないため、代わりに`Caddyfile`を使用してください。
 
 ## Dockerで`https://127.0.0.1`を使用する
 
@@ -101,8 +122,8 @@ docker run \
 
 [Composerスクリプト](https://getcomposer.org/doc/articles/scripts.md)では、いくつかのタスクでPHPバイナリを実行したい場合があります。例えば、[Laravelプロジェクト](laravel.md)で`@php artisan package:discover --ansi`を実行する場合です。しかし現在これは以下の2つの理由で[失敗します](https://github.com/php/frankenphp/issues/483#issuecomment-1899890915)：
 
-- ComposerはFrankenPHPバイナリを呼び出す方法を知りません
-- Composerはコマンドで`-d`フラグを使用してPHP設定を追加する場合があり、FrankenPHPはまだサポートしていません
+- ComposerはFrankenPHPバイナリを呼び出す方法を知りません。
+- Composerはコマンドで`-d`フラグを使用してPHP設定を追加する場合があり、FrankenPHPはまだサポートしていません。
 
 回避策として、未サポートのパラメータを削除してFrankenPHPを呼び出すシェルスクリプトを`/usr/local/bin/php`に作成できます：
 
