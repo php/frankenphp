@@ -131,6 +131,18 @@ You can also run the PHP CLI scripts embedded in your binary:
 ./my-app php-cli bin/console
 ```
 
+### Running on a shared machine
+
+At startup, the binary extracts the app to a directory with a predictable name in the system's temporary directory.
+If this directory is shared, as `/tmp` usually is, another local user can create that name first and prevent the app from starting.
+
+Unless you trust all local users, set `TMPDIR` (`TMP` on Windows) to a directory that only the user running the binary can access:
+
+```console
+mkdir -m 700 /var/lib/my-app
+TMPDIR=/var/lib/my-app ./my-app php-server
+```
+
 ## PHP extensions
 
 By default, the script will build extensions required by the `composer.json` file of your project, if any.
