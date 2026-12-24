@@ -347,9 +347,9 @@ func TestTaskResultThenLeave(t *testing.T) {
 	}, 5*time.Second, 25*time.Millisecond)
 }
 
-// a sender waiting for a busy worker to pick its task up is released by
-// Shutdown() instead of holding it
-func TestTaskSenderUnblockedOnShutdown(t *testing.T) {
+// Shutdown() lets a request get the answer of the background worker, busy with
+// another task at first
+func TestTaskAnsweredDuringShutdown(t *testing.T) {
 	mark := filepath.Join(t.TempDir(), "picked")
 	server, err := frankenphp.NewServer(testDataDir)
 	require.NoError(t, err)
@@ -367,7 +367,7 @@ func TestTaskSenderUnblockedOnShutdown(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Shutdown did not return within 10s")
 	}
-	assert.Contains(t, <-body, `FrankenPHP\TaskCancelledException: FrankenPHP\SentTask: FrankenPHP is shutting down`)
+	assert.Equal(t, "picked up", <-body)
 }
 
 // a restart drains the sender's thread too: the wait for a pickup ends
@@ -809,6 +809,15 @@ func (r *recordedOutcomes) get() map[string]int {
 // the tasks it completed
 func detachRequest(t *testing.T, scenario string, extra ...frankenphp.Option) (body, ran string, release func(), outcomes *recordedOutcomes) {
 	t.Helper()
+	request, ran, release, outcomes := detachServer(t, extra...)
+
+	return request(scenario), ran, release, outcomes
+}
+
+// detachServer starts the server of detachRequest, whose request it leaves to
+// the caller
+func detachServer(t *testing.T, extra ...frankenphp.Option) (request func(scenario string) string, ran string, release func(), outcomes *recordedOutcomes) {
+	t.Helper()
 	dir := t.TempDir()
 	ran = filepath.Join(dir, "ran")
 	server, err := frankenphp.NewServer(testDataDir)
@@ -822,10 +831,13 @@ func detachRequest(t *testing.T, scenario string, extra ...frankenphp.Option) (b
 	)...)
 
 	goFile := filepath.Join(dir, "go")
-	query := url.Values{"case": {scenario}, "picked": {filepath.Join(dir, "picked")}, "go": {goFile}}
-	body = serverGet(t, server, "http://example.com/task-detach.php?"+query.Encode())
+	request = func(scenario string) string {
+		query := url.Values{"case": {scenario}, "picked": {filepath.Join(dir, "picked")}, "go": {goFile}}
 
-	return body, ran, func() { require.NoError(t, os.WriteFile(goFile, nil, 0o600)) }, outcomes
+		return serverGet(t, server, "http://example.com/task-detach.php?"+query.Encode())
+	}
+
+	return request, ran, func() { require.NoError(t, os.WriteFile(goFile, nil, 0o600)) }, outcomes
 }
 
 // a detached task runs once the request that sent it is over, past its pickup
@@ -902,9 +914,52 @@ func TestTaskDetachedOutlivesARestart(t *testing.T) {
 	assert.NotContains(t, logs.String(), tasksLostLog)
 }
 
-// the shutdown refuses the detached tasks still queued, before it returns: no
-// sender is there to release them
-func TestTaskDetachedOnShutdown(t *testing.T) {
+// the shutdown completes the detached tasks: those queued already, and those of
+// the requests that still run
+func TestTaskDetachedCompletedOnShutdown(t *testing.T) {
+	for scenario, last := range map[string]string{"queued": "queued", "late request": "last"} {
+		t.Run(scenario, func(t *testing.T) {
+			logger, logs := newTestLogger(t)
+			request, ran, release, outcomes := detachServer(t, frankenphp.WithLogger(logger))
+			body, down := make(chan string, 1), make(chan struct{})
+			go func() { body <- request(scenario) }()
+			if scenario == "queued" {
+				assert.Equal(t, "detached", <-body)
+			} else {
+				requireFileEventually(t, filepath.Join(filepath.Dir(ran), "picked"))
+			}
+
+			go func() {
+				frankenphp.Shutdown()
+				close(down)
+			}()
+			select {
+			case <-down:
+				t.Error("the shutdown did not wait for the tasks")
+			case <-time.After(200 * time.Millisecond):
+			}
+			release()
+			select {
+			case <-down:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the shutdown did not end with the tasks")
+			}
+
+			if scenario != "queued" {
+				assert.Equal(t, "detached", <-body)
+			}
+			assert.Equal(t, map[string]int{"completed": 2}, outcomes.get())
+			assert.Contains(t, requireFileContentEventually(t, ran), `{"input":"`+last+`"`)
+			assert.NotContains(t, logs.String(), tasksLostLog)
+			assert.NotContains(t, logs.String(), taskLetGoLog)
+		})
+	}
+}
+
+// at the end of the grace period, the shutdown refuses the detached tasks still
+// queued before it returns: no sender is there to release them
+func TestTaskDetachedLostOnShutdown(t *testing.T) {
+	frankenphp.SetShutdownGracePeriod(t, 300*time.Millisecond)
 	logger, logs := newTestLogger(t)
 	body, ran, _, outcomes := detachRequest(t, "queued", frankenphp.WithLogger(logger))
 	assert.Equal(t, "detached", body)

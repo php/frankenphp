@@ -14,6 +14,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// SetShutdownGracePeriod shortens the grace period for the time of a test
+func SetShutdownGracePeriod(t *testing.T, d time.Duration) {
+	t.Helper()
+	prev := shutDownGracePeriod
+	shutDownGracePeriod = d
+	t.Cleanup(func() { shutDownGracePeriod = prev })
+}
+
 // a force-kill ends the wait of a sender in read(), as max_execution_time
 // does: the thread sleeps on its mailbox there, which the signal of the kill
 // gets it out of, or the pace at which the ports without one look up

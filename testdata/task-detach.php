@@ -4,6 +4,8 @@
 // it does until the go file is there. case picks the scenario:
 // - queued: one task a thread took already, with an update unread, and one
 //   still queued, whose pickup timeout is over before the thread is free;
+// - late request: the request goes on until the go file is there, then sends a
+//   last task;
 // - late: the task left the queue on its pickup timeout before detach();
 // - methods: what the methods of the handle do once the task is detached;
 // - race: detach() as the pickup timeout ends, many times over: it either
@@ -20,6 +22,15 @@ try {
         case 'queued':
             $send('queued', 0.05)->detach();
             $held->detach();
+            echo 'detached';
+            break;
+
+        case 'late request':
+            $held->detach();
+            while (!file_exists($_GET['go'])) {
+                usleep(1000);
+            }
+            $send('last')->detach();
             echo 'detached';
             break;
 

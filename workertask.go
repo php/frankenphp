@@ -41,8 +41,9 @@ type workerTask struct {
 	// watchTasks(): the time its sender gave a thread to pick it up, none when
 	// zero, the drain of the sender's thread and the shutdown, both read on that
 	// thread at send time
-	deadline            time.Time
-	drainChan, shutdown <-chan struct{}
+	deadline   time.Time
+	drainChan  <-chan struct{}
+	mainThread *phpMainThread
 	// the watcher of the queue found the task waiting already, then why it
 	// refuses it, if it does; only touched by it
 	lingers bool
@@ -125,6 +126,36 @@ type taskQueue struct {
 	// the watcher runs, see watchTasks()
 	watching bool
 	watcher  sync.WaitGroup
+}
+
+// waitForLastTasks returns once the requests are done and threads picked up the
+// tasks they left in the queues, or at the end of the grace period
+func waitForLastTasks(requestsDone <-chan struct{}) {
+	// a worker that never got ready takes no task
+	if isClosed(startupFailed) {
+		return
+	}
+
+	deadline := time.After(shutDownGracePeriod)
+	select {
+	case <-requestsDone:
+	case <-deadline:
+		return
+	}
+	for slices.ContainsFunc(workers, (*worker).hasQueuedTasks) {
+		select {
+		case <-time.After(taskLinger):
+		case <-deadline:
+			return
+		}
+	}
+}
+
+func (worker *worker) hasQueuedTasks() bool {
+	worker.tasks.mu.Lock()
+	defer worker.tasks.mu.Unlock()
+
+	return len(worker.tasks.pending) > 0
 }
 
 // waitForTaskWatchers returns once the queues are empty and nothing looks
@@ -300,11 +331,11 @@ func go_frankenphp_send_task(threadIndex C.uintptr_t, namespace *C.char, namespa
 		namespace: ns,
 		payload:   payload,
 		fds:       [2]int64{-1, -1},
-		// the target's threads are drained too, nobody would pick the task up.
+		// a restart drains the target's threads too, nobody would pick the task up.
 		// Read here, on the PHP thread: a goroutine may only get to run after
 		// Shutdown() replaced them
-		drainChan: thread.drainChan,
-		shutdown:  mainThread.done,
+		drainChan:  thread.drainChan,
+		mainThread: mainThread,
 	}
 	// past what a time.Duration holds, some 292 years, the wait has no limit
 	if pickupMs >= 0 && int64(pickupMs) < int64(math.MaxInt64/time.Millisecond) {
@@ -392,10 +423,11 @@ func (worker *worker) watchTasks() {
 				t.refusal = &taskRefusal{"FrankenPHP\\SentTask: no thread picked up the task sent to " + strconv.Quote(t.namespace) + " in time", taskTimeout, detached}
 			case !t.lingers:
 				t.lingers, lingering = true, true
-			// the shutdown drains the threads too: it is the reason then
-			case isClosed(t.shutdown):
+			case isClosed(t.mainThread.backgroundDone):
 				t.refusal = &taskRefusal{"FrankenPHP\\SentTask: FrankenPHP is shutting down", taskCancelled, detached}
-			case !detached && isClosed(t.drainChan):
+			// a restart drains the worker too, while the shutdown keeps it up for
+			// the threads it drains first
+			case !detached && isClosed(t.drainChan) && !isClosed(t.mainThread.done):
 				t.refusal = &taskRefusal{"FrankenPHP\\SentTask: the calling thread is restarting or shutting down", taskCancelled, detached}
 			}
 			refusing = refusing || t.refusal != nil

@@ -290,6 +290,14 @@ func (thread *phpThread) waitForExit(exitStates ...state.State) {
 	thread.state.WaitFor(exitStates...)
 }
 
+func (thread *phpThread) isBackgroundWorker() bool {
+	thread.handlerMu.RLock()
+	defer thread.handlerMu.RUnlock()
+	_, ok := thread.handler.(*backgroundWorkerThread)
+
+	return ok
+}
+
 // setHandler changes the thread handler safely
 // must be called from outside the PHP thread
 func (thread *phpThread) setHandler(handler threadHandler, pool *threadPool) {

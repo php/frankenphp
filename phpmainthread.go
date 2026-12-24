@@ -22,12 +22,15 @@ import (
 // represents the main PHP thread
 // the thread needs to keep running as long as all other threads are running
 type phpMainThread struct {
-	state       *state.ThreadState
-	done        chan struct{}
-	numThreads  int
-	maxThreads  int
-	phpIni      map[string]string
-	isRebooting atomic.Bool
+	state *state.ThreadState
+	done  chan struct{}
+	// closed later in the shutdown than done, when the background workers are
+	// drained in turn: no thread picks a task up anymore
+	backgroundDone chan struct{}
+	numThreads     int
+	maxThreads     int
+	phpIni         map[string]string
+	isRebooting    atomic.Bool
 }
 
 var (
@@ -48,11 +51,12 @@ var phpThreadsMu sync.RWMutex
 // and reserves a fixed number of possible PHP threads
 func initPHPThreads(numThreads int, numMaxThreads int, phpIni map[string]string) (*phpMainThread, error) {
 	mainThread = &phpMainThread{
-		state:      state.NewThreadState(),
-		done:       make(chan struct{}),
-		numThreads: numThreads,
-		maxThreads: numMaxThreads,
-		phpIni:     phpIni,
+		state:          state.NewThreadState(),
+		done:           make(chan struct{}),
+		backgroundDone: make(chan struct{}),
+		numThreads:     numThreads,
+		maxThreads:     numMaxThreads,
+		phpIni:         phpIni,
 	}
 
 	// initialize the first thread
@@ -112,18 +116,34 @@ func drainPHPThreads() {
 		return // mainThread was never initialized
 	}
 
-	doneWG := sync.WaitGroup{}
-	doneWG.Add(len(phpThreads))
 	mainThread.state.Set(state.ShuttingDown)
 	close(mainThread.done)
-	for _, thread := range phpThreads {
-		go func(thread *phpThread) {
-			thread.shutdown()
-			doneWG.Done()
-		}(thread)
-	}
 
-	doneWG.Wait()
+	// the background workers go last: the requests still running may wait for
+	// them, or send them tasks
+	var requests, background sync.WaitGroup
+	var backgroundThreads []*phpThread
+	for _, thread := range phpThreads {
+		if thread.isBackgroundWorker() {
+			backgroundThreads = append(backgroundThreads, thread)
+		} else {
+			requests.Go(thread.shutdown)
+		}
+	}
+	requestsDone := make(chan struct{})
+	go func() {
+		requests.Wait()
+		close(requestsDone)
+	}()
+	waitForLastTasks(requestsDone)
+
+	close(mainThread.backgroundDone)
+	for _, thread := range backgroundThreads {
+		background.Go(thread.shutdown)
+	}
+	background.Wait()
+	<-requestsDone
+
 	// no PHP thread can send a task or read the vars anymore, and the engine is
 	// still up
 	waitForTaskWatchers()

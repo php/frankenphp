@@ -247,8 +247,9 @@ namespace FrankenPHP {
          * Lets the task run without its sender: it outlives the handle and
          * the request, has no pickup timeout anymore, and what the worker
          * sends back is discarded. It waits for a thread in memory: a restart
-         * of the workers keeps it queued, the shutdown loses it, with a warning
-         * in the logs. Throws a TaskException when the task left the queue
+         * of the workers keeps it queued, and the shutdown loses it, with a
+         * warning in the logs, when no thread picked it up by the end of the
+         * grace period. Throws a TaskException when the task left the queue
          * already without a thread to run it, on its pickup timeout notably.
          * The other methods have no task to work on
          * from there: read() throws and abandon() does nothing.
