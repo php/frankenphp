@@ -48,6 +48,25 @@ In particular, the glob flag `GLOB_BRACE` is [not available](https://www.php.net
 
 Prefer using the GNU variant of the static binary and Debian-based Docker images if you encounter issues.
 
+## Document root on a FAT file system
+
+On Linux, FAT file systems (`vfat` and `msdos`) ignore trailing dots in file names: a request for `/config.php.` opens `config.php`, and the file server sends its source code instead of running it.
+
+Store the document root on another file system, such as ext4 or XFS. If you can't, reject these paths before `php_server` in your `Caddyfile`:
+
+```caddyfile
+example.com {
+	root /mnt/app/public
+
+	@trailingDots path_regexp (?i)\.php\.+(/|$)
+	respond @trailingDots 404
+
+	php_server
+}
+```
+
+If `split` is set to other extensions, add them to the pattern. The `php-server` command has no equivalent option: use a `Caddyfile` instead.
+
 ## Using `https://127.0.0.1` with Docker
 
 By default, FrankenPHP generates a TLS certificate for `localhost`.
