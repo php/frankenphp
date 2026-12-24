@@ -813,6 +813,32 @@ func TestAssignedWorkerScriptPath(t *testing.T) {
 	}
 }
 
+func TestScriptVariablesMergeSlashes(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(string(filepath.Separator), "var", "www")
+	for _, tt := range []struct{ path, scriptName, pathInfo string }{
+		{"//index.php", "/index.php", ""},
+		{"///index.php", "/index.php", ""},
+		{"//sub//index.php", "/sub/index.php", ""},
+		{"//index.php//path//info/", "/index.php", "//path//info/"},
+		{"//./index.php", "/index.php", ""},
+		{"index.php", "/index.php", ""},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			fc := frankenPHPContext{
+				documentRoot: root,
+				request:      &http.Request{URL: &url.URL{Path: tt.path}},
+				server:       &Server{},
+			}
+			assert.NoError(t, splitCgiPath(&fc))
+			assert.Equal(t, tt.scriptName, fc.scriptName)
+			assert.Equal(t, strings.TrimPrefix(tt.scriptName, "/"), strings.TrimPrefix(fc.docURI, "/"))
+			assert.Equal(t, tt.pathInfo, fc.pathInfo)
+			assert.Equal(t, filepath.Join(root, filepath.FromSlash(tt.scriptName)), fc.scriptFilename)
+		})
+	}
+}
+
 func TestSplitRawHeader(t *testing.T) {
 	for _, tc := range []struct {
 		raw, key, value string

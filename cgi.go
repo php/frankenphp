@@ -210,7 +210,8 @@ func splitCgiPath(fc *frankenPHPContext) error {
 
 	pos := splitPos(path, splitPath)
 	if pos > -1 {
-		fc.docURI = path[:pos]
+		// a leading "//" would turn links and form actions built from these variables into protocol-relative URLs
+		fc.docURI = mergeSlashes(path[:pos])
 		fc.pathInfo = path[pos:]
 	}
 
@@ -239,7 +240,7 @@ func splitCgiPath(fc *frankenPHPContext) error {
 	// Strip PATH_INFO from SCRIPT_NAME
 	// Ensure the SCRIPT_NAME has a leading slash for compliance with RFC3875
 	// Info: https://tools.ietf.org/html/rfc3875#section-4.1.13
-	fc.scriptName = ensureLeadingSlash(strings.TrimSuffix(path, fc.pathInfo))
+	fc.scriptName = ensureLeadingSlash(fc.docURI)
 
 	// TODO: is it possible to delay this and avoid saving everything in the context?
 	// SCRIPT_FILENAME is the absolute path of SCRIPT_NAME
