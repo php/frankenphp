@@ -132,26 +132,14 @@ func cmdPHPServer(fs caddycmd.Flags) (int, error) {
 
 	const indexFile = "index.php"
 	extensions := []string{".php"}
-	tryFiles := []string{"{http.request.uri.path}", "{http.request.uri.path}/" + indexFile, indexFile}
+	const dirIndex = "{http.request.uri.path}/" + indexFile
+	tryFiles := []string{"{http.request.uri.path}", dirIndex, indexFile}
 
 	rrs := true
 	phpHandler := FrankenPHPModule{
 		Root:               root,
 		SplitPath:          extensions,
 		ResolveRootSymlink: &rrs,
-	}
-
-	// route to rewrite to PHP index file
-	rewriteMatcherSet := caddy.ModuleMap{
-		"file": caddyconfig.JSON(fileserver.MatchFile{
-			Root:      root,
-			TryFiles:  tryFiles,
-			SplitPath: extensions,
-		}, nil),
-	}
-	rewriteRoute := caddyhttp.Route{
-		MatcherSetsRaw: []caddy.ModuleMap{rewriteMatcherSet},
-		HandlersRaw:    []json.RawMessage{tryFilesRewrite(indexFile)},
 	}
 
 	// route to actually pass requests to PHP files;
@@ -183,7 +171,7 @@ func cmdPHPServer(fs caddycmd.Flags) (int, error) {
 	}
 
 	subroute := caddyhttp.Subroute{
-		Routes: caddyhttp.RouteList{rewriteRoute, phpRoute, fileRoute},
+		Routes: caddyhttp.RouteList{tryFilesRoute(root, tryFiles, dirIndex, extensions), phpRoute, fileRoute},
 	}
 
 	if compress {

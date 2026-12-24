@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"testing"
@@ -116,6 +117,7 @@ func TestCanonicalPathRedirectOnlyForDirectories(t *testing.T) {
 	explicitHost := "http://localhost:" + strconv.Itoa(testPortNum+2)
 	absoluteIndexHost := "http://localhost:" + strconv.Itoa(testPortNum+3)
 	globIndexHost := "http://localhost:" + strconv.Itoa(testPortNum+4)
+	indexFirstHost := "http://localhost:" + strconv.Itoa(testPortNum+5)
 	initTestServer(t, tester, `
 		{
 			skip_install_trust
@@ -154,13 +156,26 @@ func TestCanonicalPathRedirectOnlyForDirectories(t *testing.T) {
 				index inde[x].php
 			}
 		}
+
+		`+indexFirstHost+` {
+			root ../testdata
+			php_server {
+				try_files {path}/index.php index.php
+			}
+		}
 		`, "caddyfile")
 
 	tester.Client.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
 
-	for _, host := range []string{defaultHost, noFileServerHost, explicitHost, absoluteIndexHost, globIndexHost} {
+	hosts := []string{defaultHost, noFileServerHost, explicitHost, absoluteIndexHost, indexFirstHost}
+	// the file matcher doesn't expand globs on Windows
+	if runtime.GOOS != "windows" {
+		hosts = append(hosts, globIndexHost)
+	}
+
+	for _, host := range hosts {
 		for path, want := range map[string]struct {
 			status int
 			body   string
