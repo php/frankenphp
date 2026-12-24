@@ -507,7 +507,7 @@ func shutdown() {
 
 	// after the hooks, which may still send messages: draining threads would leave later ones waiting
 	for _, w := range workers {
-		w.stopped.Store(true)
+		close(w.stopped)
 	}
 
 	drainWatchers()

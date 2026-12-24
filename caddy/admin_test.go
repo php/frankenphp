@@ -585,3 +585,70 @@ func countedRequests(t *testing.T, workerURL string) int {
 
 	return count
 }
+
+// the requests that wait for a busy worker when the configuration is reloaded get
+// an answer
+func TestReloadAnswersTheRequestsWaitingForAWorker(t *testing.T) {
+	config := func(maxThreads string) string {
+		return `
+		{
+			skip_install_trust
+			admin localhost:2999
+			http_port ` + testPort + `
+
+			frankenphp {
+				num_threads 1
+				max_threads ` + maxThreads + `
+				worker ../testdata/sleep.php 1
+			}
+		}
+
+		localhost:` + testPort + ` {
+			route {
+				root ../testdata
+				php
+			}
+		}
+		`
+	}
+	tester := caddytest.NewTester(t)
+	// no room to scale
+	initServer(t, tester, config("2"), "caddyfile")
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	get := func(query string) <-chan int {
+		status := make(chan int, 1)
+		go func() {
+			resp, err := client.Get("http://localhost:" + testPort + "/sleep.php?" + query)
+			if err != nil {
+				status <- 0
+
+				return
+			}
+			_ = resp.Body.Close()
+			status <- resp.StatusCode
+		}()
+
+		return status
+	}
+
+	running := get("sleep=1000")
+	time.Sleep(200 * time.Millisecond)
+	// several, the thread may still take one when it stops
+	waiting := make([]<-chan int, 5)
+	for i := range waiting {
+		waiting[i] = get("sleep=0")
+	}
+	time.Sleep(200 * time.Millisecond)
+
+	resp, err := client.Post("http://localhost:2999/load", "text/caddyfile", strings.NewReader(config("3")))
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	assert.Equal(t, http.StatusOK, <-running)
+	for _, status := range waiting {
+		assert.Equal(t, http.StatusServiceUnavailable, <-status)
+	}
+	assert.Equal(t, http.StatusOK, <-get("sleep=0"))
+}

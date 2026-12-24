@@ -195,7 +195,7 @@ func startUpscalingThreads(maxScaledThreads int, scale chan *frankenPHPContext, 
 				continue
 			}
 
-			if fc.worker.stopped.Load() {
+			if fc.worker.isStopped() {
 				continue
 			}
 
