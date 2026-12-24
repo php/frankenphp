@@ -908,3 +908,69 @@ const (
 	assert.Equal(t, "3", constants[3].Value)
 	assert.True(t, constants[3].IsIota)
 }
+
+func TestConstantParserIotaMatchesGo(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{
+			name: "individual constant after an unexported block",
+			input: `package main
+
+const (
+	a = 1
+	b = 2
+)
+
+// export_php:const
+const EXPORTED = iota`,
+			expected: "0",
+		},
+		{
+			name: "multiple names on one line",
+			input: `package main
+
+const (
+	a, b = iota, iota
+	// export_php:const
+	EXPORTED = iota
+)`,
+			expected: "1",
+		},
+		{
+			name: "block comment",
+			input: `package main
+
+const (
+	/*
+		note
+	*/
+	// export_php:const
+	EXPORTED = iota
+)`,
+			expected: "0",
+		},
+		{
+			name:     "multiline raw string",
+			input:    "package main\n\nconst (\n\ta = `\nhello\n`\n\t// export_php:const\n\tEXPORTED = iota\n)",
+			expected: "1",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpFile := filepath.Join(t.TempDir(), "iota.go")
+			require.NoError(t, os.WriteFile(tmpFile, []byte(tt.input), 0644))
+
+			parser := &ConstantParser{}
+			constants, err := parser.parse(tmpFile)
+			require.NoError(t, err)
+			require.Len(t, constants, 1)
+
+			assert.Equal(t, "EXPORTED", constants[0].Name)
+			assert.Equal(t, tt.expected, constants[0].Value)
+		})
+	}
+}

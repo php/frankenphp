@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
 	"go/scanner"
 	"go/token"
 	"os"
@@ -33,6 +35,7 @@ func (cp *ConstantParser) parse(filename string) (constants []phpConstant, err e
 		err = errors.Join(err, file.Close())
 	}()
 
+	blockIotas := constBlockIotas(filename)
 	scanner := bufio.NewScanner(file)
 
 	lineNumber := 0
@@ -118,6 +121,11 @@ func (cp *ConstantParser) parse(filename string) (constants []phpConstant, err e
 			expectConstDecl = false
 			expectClassConstDecl = false
 		} else if inConstBlock {
+			iotaValue, ok := blockIotas[lineNumber]
+			if !ok {
+				continue
+			}
+
 			name := ""
 			value := lastConstValue
 			isIota := lastConstWasIota
@@ -132,8 +140,6 @@ func (cp *ConstantParser) parse(filename string) (constants []phpConstant, err e
 				continue
 			}
 
-			iotaValue := currentConstantValue
-			currentConstantValue++
 			lastConstValue = value
 			lastConstWasIota = isIota
 
@@ -167,6 +173,33 @@ func (cp *ConstantParser) parse(filename string) (constants []phpConstant, err e
 	}
 
 	return constants, scanner.Err()
+}
+
+// constBlockIotas maps the line of each constant declared in a const block to
+// the value of iota on that line. Syntax errors are ignored here because
+// SourceAnalyzer reports them.
+func constBlockIotas(filename string) map[int]int {
+	iotas := make(map[int]int)
+	fset := token.NewFileSet()
+
+	node, _ := parser.ParseFile(fset, filename, nil, parser.SkipObjectResolution)
+	if node == nil {
+		return iotas
+	}
+
+	for _, decl := range node.Decls {
+		genDecl, ok := decl.(*ast.GenDecl)
+		if !ok || genDecl.Tok != token.CONST || !genDecl.Lparen.IsValid() {
+			continue
+		}
+
+		for i, spec := range genDecl.Specs {
+			// ignore //line directives, the caller counts physical lines
+			iotas[fset.PositionFor(spec.Pos(), false).Line] = i
+		}
+	}
+
+	return iotas
 }
 
 func stripLineComment(line string) string {
