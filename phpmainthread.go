@@ -8,6 +8,7 @@ import "C"
 import (
 	"errors"
 	"log/slog"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -81,6 +82,10 @@ func initPHPThreads(numThreads int, numMaxThreads int, phpIni map[string]string)
 	phpThreads = threads
 	phpThreadsMu.Unlock()
 
+	// a thread only watches its mailbox before sleeping where another core can
+	// run what it waits for
+	C.frankenphp_init_mailboxes(C.int(mainThread.maxThreads), C.bool(runtime.NumCPU() > 1))
+
 	// start the underlying C threads
 	var ready sync.WaitGroup
 
@@ -119,10 +124,15 @@ func drainPHPThreads() {
 	}
 
 	doneWG.Wait()
+	// no PHP thread can send a task or read the vars anymore, and the engine is
+	// still up
+	waitForTaskWatchers()
+	freeWorkerVars()
 	mainThread.state.Set(state.Done)
 	mainThread.state.WaitFor(state.Reserved)
 	phpThreadsMu.Lock()
 	C.frankenphp_destroy_thread_metrics()
+	C.frankenphp_destroy_mailboxes()
 	phpThreads = nil
 	phpThreadsMu.Unlock()
 }
@@ -177,7 +187,7 @@ func (mainThread *phpMainThread) rebootAllThreads() bool {
 
 	for _, thread := range rebootingThreads {
 		rebootWg.Go(func() {
-			close(thread.drainChan)
+			thread.drain()
 			if thread.state.WaitForStateWithTimeout(rebootGracePeriod, state.YieldingForReboot) {
 				return
 			}

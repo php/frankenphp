@@ -5,6 +5,7 @@ package frankenphp
 import "C"
 import (
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -17,6 +18,10 @@ func go_init_os_env(mainThreadEnv *C.zend_array) {
 
 	for _, envVar := range fullEnv {
 		key, val, _ := strings.Cut(envVar, "=")
+		// FrankenPHP alone sets them, see newWorker()
+		if slices.Contains(reservedEnv[:], key+"\x00") {
+			continue
+		}
 		zkey := newPersistentZendString(key)
 		zStr := newPersistentZendString(val)
 		C.__hash_update_string__(mainThreadEnv, zkey, zStr)
