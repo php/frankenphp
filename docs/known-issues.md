@@ -50,7 +50,7 @@ Prefer using the GNU variant of the static binary and Debian-based Docker images
 
 ## Document root on a FAT file system
 
-On Linux, FAT file systems (`vfat` and `msdos`) ignore trailing dots in file names: a request for `/config.php.` opens `config.php`, and the file server sends its source code instead of running it.
+On Linux, FAT file systems (`vfat` and `msdos`) ignore trailing dots in filenames: a request for `/config.php.` opens `config.php`, and the file server sends its source code instead of running it.
 
 Store the document root on another file system, such as ext4 or XFS. If you can't, reject these paths before `php_server` in your `Caddyfile`:
 
