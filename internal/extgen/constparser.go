@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"go/scanner"
+	"go/token"
 	"os"
 	"regexp"
 	"strconv"
@@ -62,6 +64,8 @@ func (cp *ConstantParser) parse(filename string) (constants []phpConstant, err e
 
 			continue
 		}
+
+		line = stripLineComment(line)
 
 		if strings.HasPrefix(line, "const (") {
 			inConstBlock = true
@@ -178,6 +182,23 @@ func (cp *ConstantParser) parse(filename string) (constants []phpConstant, err e
 	}
 
 	return constants, scanner.Err()
+}
+
+func stripLineComment(line string) string {
+	file := token.NewFileSet().AddFile("", -1, len(line))
+
+	var s scanner.Scanner
+	s.Init(file, []byte(line), nil, scanner.ScanComments)
+
+	for {
+		pos, tok, _ := s.Scan()
+		switch tok {
+		case token.EOF:
+			return line
+		case token.COMMENT:
+			return strings.TrimSpace(line[:file.Offset(pos)])
+		}
+	}
 }
 
 // normalizeConstValue rewrites Go literals that neither C nor PHP understand.
