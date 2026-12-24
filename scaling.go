@@ -31,7 +31,7 @@ var (
 	errMaxWorkerThreadsReached = errors.New("max amount of worker threads reached")
 
 	maxIdleTime       = defaultMaxIdleTime
-	scaleChan         chan *frankenPHPContext
+	scaleChan         = make(chan *frankenPHPContext) // never reassigned: requests queued across a reload read it
 	autoScaledThreads = []*phpThread{}
 	scalingMu         = new(sync.RWMutex)
 )
@@ -39,11 +39,6 @@ var (
 func initAutoScaling(mainThread *phpMainThread) {
 	if mainThread.maxThreads <= mainThread.numThreads {
 		return
-	}
-
-	// reused across reloads so queued requests aren't orphaned on a stale channel
-	if scaleChan == nil {
-		scaleChan = make(chan *frankenPHPContext)
 	}
 
 	done := mainThread.done
