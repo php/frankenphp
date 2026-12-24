@@ -269,7 +269,8 @@ func go_frankenphp_finish_worker_request(threadIndex C.uintptr_t, retval *C.zval
 	thread := phpThreads[threadIndex]
 	fc := thread.handler.frankenPHPContext()
 
-	if retval != nil {
+	// after frankenphp_finish_request(), the sender may already be reading handlerReturn
+	if retval != nil && !fc.isDone {
 		r, err := GoValue[any](unsafe.Pointer(retval))
 		if err != nil && fc.logger.Enabled(fc.ctx, slog.LevelError) {
 			fc.logger.LogAttrs(fc.ctx, slog.LevelError, "cannot convert return value", slog.Any("error", err), slog.Int("thread", thread.threadIndex))
@@ -303,7 +304,7 @@ func go_frankenphp_finish_php_request(threadIndex C.uintptr_t) {
 
 	fc.closeContext()
 
-	if fc.logger.Enabled(fc.ctx, slog.LevelDebug) {
+	if fc.request != nil && fc.logger.Enabled(fc.ctx, slog.LevelDebug) {
 		fc.logger.LogAttrs(fc.ctx, slog.LevelDebug, "request handling finished", slog.Int("thread", thread.threadIndex), slog.String("url", fc.request.RequestURI))
 	}
 }

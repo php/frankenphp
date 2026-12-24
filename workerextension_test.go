@@ -83,6 +83,24 @@ func TestWorkerExtensionSendMessage(t *testing.T) {
 	assert.Equal(t, "received message: Hello Workers", ret)
 }
 
+// a message sent with a writer has no request, so request callbacks must not read one
+func TestWorkerExtensionSendMessageWithWriter(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	externalWorker, o := WithExtensionWorkers("extensionWorkers", "testdata/message-request-worker.php", 1)
+
+	err := Init(o, WithLogger(logger))
+	require.NoError(t, err)
+	t.Cleanup(Shutdown)
+
+	ret, err := externalWorker.SendMessage(t.Context(), "read", httptest.NewRecorder())
+	require.NoError(t, err)
+	assert.Equal(t, "0:0", ret)
+
+	// frankenphp_finish_request() sends the response before the return value is known
+	_, err = externalWorker.SendMessage(t.Context(), "finish", httptest.NewRecorder())
+	require.NoError(t, err)
+}
+
 // an extension worker without a name is still the one SendRequest()
 // dispatches on
 func TestWorkerExtensionSendRequestWithoutName(t *testing.T) {

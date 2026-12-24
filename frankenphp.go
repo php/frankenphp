@@ -582,9 +582,8 @@ func go_apache_request_headers(threadIndex C.uintptr_t) (*C.go_string, C.size_t)
 	thread := phpThreads[threadIndex]
 	fc := thread.handler.frankenPHPContext()
 
-	if fc.responseWriter == nil {
-		// worker mode, not handling a request
-
+	// a worker between requests has no writer, a message sent with a writer has no request
+	if fc.responseWriter == nil || fc.request == nil {
 		if fc.logger.Enabled(fc.ctx, slog.LevelDebug) {
 			fc.logger.LogAttrs(fc.ctx, slog.LevelDebug, "apache_request_headers() called in non-HTTP context", slog.String("worker", fc.worker.name))
 		}
@@ -761,7 +760,7 @@ func go_read_post(threadIndex C.uintptr_t, cBuf *C.char, countBytes C.size_t) (r
 	fc := phpThreads[threadIndex].handler.frankenPHPContext()
 
 	// net/http forbids reading the body after the handler returns; body wrappers may touch the dead stream
-	if fc.responseWriter == nil || fc.isDone {
+	if fc.responseWriter == nil || fc.request == nil || fc.isDone {
 		return 0, C.FRANKENPHP_READ_POST_OK
 	}
 
