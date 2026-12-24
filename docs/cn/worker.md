@@ -1,5 +1,5 @@
 ---
-title: FrankenPHP worker 模式：保持你的 PHP 应用程序在内存中
+title: "FrankenPHP worker 模式：保持你的 PHP 应用程序在内存中"
 description: 以 worker 模式运行 FrankenPHP，使你的 PHP 应用程序在请求之间保持启动状态，减少启动开销，并在几毫秒内提供响应。
 ---
 
@@ -33,7 +33,7 @@ frankenphp php-server --worker /path/to/your/worker/script.php
 如果你的 PHP 应用程序已[嵌入到二进制文件中](embed.md)，你可以在应用程序的根目录中添加自定义的 `Caddyfile`。
 它将被自动使用。
 
-还可以使用 `--watch` 选项在[文件更改时重启 worker](config.md#监视文件更改)。
+还可以使用 `--watch` 选项在[文件更改时重启 worker](config.md#监视文件更改)与 `--watch` 选项。
 如果 `/path/to/your/app/` 目录或子目录中任何以 `.php` 结尾的文件被修改，以下命令将触发重启：
 
 ```bash
@@ -44,7 +44,7 @@ frankenphp php-server --worker /path/to/your/worker/script.php --watch="/path/to
 
 ## 适用于 Symfony 的 Worker 模式
 
-请参阅[FrankenPHP Symfony worker 模式文档](symfony.md#使用-frankenphp-的-symfony-worker-模式)。
+请参阅[FrankenPHP Symfony worker 模式文档](symfony.md#symfony-worker-模式与-frankenphp)。
 
 ## 适用于 Laravel Octane 的 Worker 模式
 
@@ -240,7 +240,7 @@ $handler = static function () use ($workerServer) {
 - **类静态属性**：类的静态属性在请求之间持久化。
 - **全局变量**：worker 脚本全局范围内的变量在请求之间持久化。
 - **内存缓存**：在请求处理器之外存储在内存中的任何数据（数组、对象）都将持久化。
-- **运行时引擎设置**：使用 `ini_set()`、`stream_context_set_default()`、`date_default_timezone_set()`、`chdir()`、`stream_wrapper_register()`、`set_error_handler()` 或 `set_exception_handler()` 进行的更改对后续请求仍然有效。切勿在此处存储与请求或用户相关的特定值，例如默认流上下文中的凭据：请为每个调用传递一个显式上下文。
+- **运行时引擎设置**：使用 `ini_set()`、`stream_context_set_default()`、`date_default_timezone_set()`、`chdir()`、`stream_wrapper_register()`、`set_error_handler()` 或 `set_exception_handler()` 进行的更改对后续请求仍然有效。切勿在此处存储与请求或用户相关的特定值，例如默认流上下文中的凭据：请为每个调用传递一个显式上下文。这包括 `set_time_limit()`，它会改变 `max_execution_time`：在某个请求调用 `set_time_limit(0)` 之后，在其线程上的后续请求将没有时间限制。
 - **引擎和扩展状态**：`error_get_last()`、`libxml_get_errors()` 和 `libxml_get_last_error()` 会返回前一个请求留下的错误。`http_get_last_response_headers()` 会返回线程上进行的最后一次 HTTP 调用的响应标头，甚至是前一个请求进行的调用。`strtok()` 会继续处理前一个请求传给它的字符串。`mt_rand()`、`rand()`、`shuffle()`、`str_shuffle()` 和 `array_rand()` 共享一个生成器，该生成器在首次使用时或通过 `mt_srand()` 或 `srand()` 设置种子，且在请求之间不会重新设置种子：后续请求会延续其序列。`lcg_value()` 也使用每个线程设置一次种子的生成器，PHP 代码无法重新设置其种子。错误、标头和字符串可能包含其他客户端的数据，客户端看到的随机值可能会让它预测到同一线程上随后为其他客户端生成的值，请如下所示重置它们。
 - **引用循环中的对象**：垃圾回收器会在 PHP 触发它时销毁它们，可能在处理后续请求期间，因此它们的析构函数会在该请求中运行，其输出也会发送给该请求的客户端。在 `frankenphp_handle_request()` 返回后调用 `gc_collect_cycles()`，如上面的示例所示。
 - **关闭函数**：使用 `register_shutdown_function()` 注册的回调会在 worker 脚本停止时运行，而不是在注册它们的请求结束时运行，并且会一直保留在内存中直到那时。如果某个请求停止了脚本（`exit()`、致命错误、超时），它们会在该请求内部运行，其输出和标头将发送给该请求的客户端。请在处理器外部注册一次，并在处理器末尾或 `frankenphp_handle_request()` 返回后执行每个请求各自的工作。
@@ -272,8 +272,10 @@ PHP 提供了重置上述引擎和扩展状态的函数：
 $handler = static function () {
     // ...
 };
+$timeLimit = (int) ini_get('max_execution_time');
 
 while (\frankenphp_handle_request($handler)) {
+    set_time_limit($timeLimit);
     error_clear_last();
     libxml_clear_errors(); // 需要 libxml 扩展
     http_clear_last_response_headers(); // PHP 8.4+
