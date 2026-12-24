@@ -30,7 +30,7 @@ type extensionWorkers struct {
 // The handle can outlive the instance that started its worker.
 func (w *extensionWorkers) running() *worker {
 	worker := w.internalWorker.Load()
-	if worker == nil || worker.stopped.Load() {
+	if worker == nil || worker.isStopped() {
 		return nil
 	}
 

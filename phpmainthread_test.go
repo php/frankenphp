@@ -319,6 +319,50 @@ func TestQueuedRequestSurvivesReload(t *testing.T) {
 	}
 }
 
+// A request to a worker waits for the threads of that worker, which don't
+// outlive the shutdown: it ends with them, whether it came before or during the
+// shutdown.
+func TestWaitingWorkerRequestsEndOnShutdown(t *testing.T) {
+	t.Cleanup(Shutdown)
+	// no room to scale
+	require.NoError(t, Init(WithWorkers("sleep", testDataPath+"/sleep.php", 1), WithNumThreads(1), WithMaxThreads(2)))
+	w := workers[0]
+
+	doRequest := func(query string) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			r := httptest.NewRequest("GET", "http://localhost/sleep.php?"+query, nil)
+			req, err := NewRequestWithContext(r, WithRequestDocumentRoot(testDataPath, false))
+			if err == nil {
+				err = ServeHTTP(httptest.NewRecorder(), req)
+			}
+			done <- err
+		}()
+
+		return done
+	}
+
+	// keep the only thread of the worker busy
+	slow := doRequest("sleep=800")
+	time.Sleep(100 * time.Millisecond)
+	before := doRequest("sleep=0")
+	require.Eventually(t, func() bool { return w.queuedRequests.Load() == 1 }, 2*time.Second, time.Millisecond, "the request was never queued")
+
+	go Shutdown()
+	require.Eventually(t, w.isStopped, 2*time.Second, time.Millisecond)
+	during := doRequest("sleep=0")
+
+	for name, done := range map[string]<-chan error{"before": before, "during": during} {
+		select {
+		case err := <-done:
+			assert.ErrorIs(t, err, ErrNotRunning, name)
+		case <-time.After(5 * time.Second):
+			t.Errorf("the request sent %s the shutdown never ended", name)
+		}
+	}
+	assert.NoError(t, <-slow, "the running request must complete")
+}
+
 func TestFinishBootingAWorkerScript(t *testing.T) {
 	setupGlobals(t)
 

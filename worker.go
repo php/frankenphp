@@ -35,7 +35,8 @@ type worker struct {
 	onThreadShutdown       func(int)
 	queuedRequests         atomic.Int32
 	server                 *Server
-	stopped                atomic.Bool
+	// closed by the shutdown: no thread is left to take a request
+	stopped chan struct{}
 }
 
 var (
@@ -197,6 +198,7 @@ func newWorker(o workerOpt, fallback *Server) (*worker, error) {
 		num:                    o.num,
 		maxThreads:             o.maxThreads,
 		requestChan:            make(chan *frankenPHPContext),
+		stopped:                make(chan struct{}),
 		maxConsecutiveFailures: o.maxConsecutiveFailures,
 		onThreadReady:          o.onThreadReady,
 		onThreadShutdown:       o.onThreadShutdown,
@@ -276,6 +278,15 @@ func (worker *worker) isAtThreadLimit() bool {
 	return worker.countThreads() >= worker.maxThreads
 }
 
+func (worker *worker) isStopped() bool {
+	select {
+	case <-worker.stopped:
+		return true
+	default:
+		return false
+	}
+}
+
 func (worker *worker) handleRequest(fc *frankenPHPContext) error {
 	metrics.StartWorkerRequest(worker.name)
 
@@ -307,14 +318,13 @@ func (worker *worker) handleRequest(fc *frankenPHPContext) error {
 
 			return nil
 		case workerScaleChan <- fc:
-			// the scaler may belong to the instance that replaced this worker
-			if worker.stopped.Load() {
-				worker.queuedRequests.Add(-1)
-				metrics.DequeuedWorkerRequest(worker.name)
-				metrics.StopWorkerRequest(worker.name, time.Since(fc.startedAt))
+			// the request has triggered scaling, continue to wait for a thread
+		case <-worker.stopped:
+			worker.queuedRequests.Add(-1)
+			metrics.DequeuedWorkerRequest(worker.name)
+			metrics.StopWorkerRequest(worker.name, time.Since(fc.startedAt))
 
-				return ErrNotRunning
-			}
+			return ErrNotRunning
 		case <-fc.ctx.Done():
 			worker.queuedRequests.Add(-1)
 			metrics.DequeuedWorkerRequest(worker.name)
