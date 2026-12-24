@@ -77,7 +77,7 @@ Cách dễ nhất để tạo tệp nhị phân Linux là dùng builder dựa tr
    > Một số tệp `.dockerignore` (ví dụ [`.dockerignore` mặc định của Symfony Docker](https://github.com/dunglas/symfony-docker/blob/main/.dockerignore))
    > sẽ bỏ qua thư mục `vendor/` và các tệp `.env`. Hãy chắc chắn điều chỉnh hoặc xóa tệp `.dockerignore` trước khi build.
 
-2. Build image:
+2. Build:
 
    ```console
    docker build -t static-app -f static-build.Dockerfile .
@@ -101,11 +101,11 @@ cd frankenphp
 EMBED=/path/to/your/app ./build-static.sh
 ```
 
-Tệp nhị phân kết quả sẽ là tệp mang tên `frankenphp-<os>-<arch>` nằm trong thư mục `dist/`.
+Tệp nhị phân kết quả là tệp mang tên `frankenphp-<os>-<arch>` trong thư mục `dist/`.
 
 ## Sử dụng tệp nhị phân
 
-Thế là xong! Tệp `my-app` (hoặc `dist/frankenphp-<os>-<arch>` trên các hệ điều hành khác) đã chứa toàn bộ ứng dụng tự thực thi của bạn!
+Thế là xong! Tệp `my-app` (hoặc `dist/frankenphp-<os>-<arch>` trên các hệ điều hành khác) chứa ứng dụng tự chứa của bạn!
 
 Để khởi chạy ứng dụng web, chạy:
 
@@ -113,38 +113,63 @@ Thế là xong! Tệp `my-app` (hoặc `dist/frankenphp-<os>-<arch>` trên các 
 ./my-app php-server
 ```
 
-Nếu ứng dụng của bạn có [script worker](worker.md), hãy khởi chạy worker như sau:
+Nếu ứng dụng của bạn chứa [script worker](worker.md), hãy khởi chạy worker với lệnh đại loại như:
 
 ```console
 ./my-app php-server --worker public/index.php
 ```
 
-Để bật HTTPS (chứng chỉ Let's Encrypt sẽ được cấp tự động), HTTP/2 và HTTP/3, hãy chỉ định tên miền cần dùng:
+Để bật HTTPS (chứng chỉ Let's Encrypt sẽ được tạo tự động), HTTP/2 và HTTP/3, hãy chỉ định tên miền cần sử dụng:
 
 ```console
 ./my-app php-server --domain localhost
 ```
 
-Bạn cũng có thể chạy các script PHP CLI được nhúng bên trong tệp nhị phân:
+Bạn cũng có thể chạy các script PHP CLI được nhúng trong tệp nhị phân của mình:
 
 ```console
 ./my-app php-cli bin/console
 ```
 
+### Chạy trên máy chủ chia sẻ
+
+Khi khởi động, tệp nhị phân sẽ giải nén ứng dụng vào một thư mục có tên có thể dự đoán trước trong thư mục tạm thời của hệ thống.
+Nếu thư mục này được chia sẻ, giống như `/tmp` thường làm, một người dùng cục bộ khác có thể tạo tên đó trước và ngăn ứng dụng khởi động.
+
+Trừ khi bạn tin tưởng tất cả người dùng cục bộ, hãy đặt `TMPDIR` (`TMP` trên Windows) thành một thư mục mà chỉ người dùng chạy tệp nhị phân mới có thể truy cập:
+
+```console
+mkdir -m 700 /var/lib/my-app
+TMPDIR=/var/lib/my-app ./my-app php-server
+```
+
 ## Các PHP extension
 
-Mặc định, script sẽ build các extension được yêu cầu trong tệp `composer.json` của dự án (nếu có).
-Nếu không có tệp `composer.json`, danh sách extension mặc định sẽ được build như mô tả trong [tài liệu build tĩnh](static.md).
+Theo mặc định, script sẽ build các extension được yêu cầu bởi tệp `composer.json` trong dự án của bạn (nếu có).
+Nếu tệp `composer.json` không tồn tại, các extension mặc định sẽ được build, như đã tài liệu hóa trong [mục các bản build tĩnh](static.md).
 
-Để tùy chỉnh danh sách extension, hãy dùng biến môi trường `PHP_EXTENSIONS`.
+Để tùy chỉnh các extension, hãy sử dụng biến môi trường `PHP_EXTENSIONS`.
 
 ## Tùy chỉnh bản build
 
-[Đọc tài liệu tạo tệp nhị phân tĩnh](static.md) để xem cách tùy biến tệp nhị phân (extension, phiên bản PHP...).
+[Đọc tài liệu về bản build tĩnh](static.md) để xem cách tùy chỉnh tệp nhị phân (các extension, phiên bản PHP...).
 
 ## Phân phối tệp nhị phân
 
-Trên Linux, tệp nhị phân tạo ra có thể được nén bằng [UPX](https://upx.github.io) bằng cách đặt biến môi trường `COMPRESS=1` lúc build.
+Trên Linux, tệp nhị phân được tạo có thể được nén bằng [UPX](https://upx.github.io) bằng cách đặt biến môi trường `COMPRESS=1` tại thời điểm build.
 
 Trên macOS, để giảm kích thước tệp trước khi gửi đi, bạn có thể nén nó lại.
 Chúng tôi khuyến nghị dùng `xz`.
+
+## Bảo vệ mã nguồn
+
+Tệp nhị phân lưu trữ ứng dụng dưới dạng một kho lưu trữ thông thường và giải nén nó ra một thư mục khi khởi động:
+bất kỳ ai có tệp nhị phân đều có thể đọc các tệp PHP.
+
+Để phân phối ứng dụng mà không có mã nguồn, hãy mã hóa ứng dụng bằng một bộ mã hóa PHP trước khi nhúng.
+Các tệp đã mã hóa chỉ chạy được với trình tải (loader) của bộ mã hóa, thứ phải được biên dịch vào tệp nhị phân dưới dạng một PHP extension,
+hoặc, với [bản build dựa trên glibc](static.md#glibc-based-mostly-static-build-with-dynamic-extension-support), được tải dưới dạng một extension động.
+
+[CaraPHPace](https://caraphpace.dev), một trình mã hóa thương mại được tạo ra bởi Kévin Dunglas, nhà sáng tạo của FrankenPHP,
+biên dịch trình tải của nó thành các bản build tĩnh hoàn toàn.
+Xem [tài liệu của nó](https://caraphpace.dev/docs/frankenphp#static-binaries-embedding-the-application).
