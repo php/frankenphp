@@ -91,6 +91,32 @@ func trackAutoScaledThread(thread *phpThread) {
 	}
 }
 
+// reportTotalThreads must be called with scalingMu held; threads lost to a failed reboot are not counted.
+func reportTotalThreads() {
+	started := mainThread.numThreads - missingThreads(numRegularThreads, regularThreads.snapshot())
+	for _, w := range workers {
+		started -= missingThreads(w.num, w.threads.snapshot())
+	}
+
+	for _, thread := range autoScaledThreads {
+		if !thread.state.Is(state.Reserved) {
+			started++
+		}
+	}
+
+	metrics.TotalThreads(started)
+}
+
+func missingThreads(size int, pool []*phpThread) int {
+	for _, thread := range pool {
+		if !slices.Contains(autoScaledThreads, thread) {
+			size--
+		}
+	}
+
+	return max(0, size)
+}
+
 // raising max_threads doesn't help when the OS refuses to create threads
 func scalingFailureMessage(err error) string {
 	if errors.Is(err, ErrThreadCreation) {
@@ -124,6 +150,7 @@ func scaleWorkerThread(worker *worker, done chan struct{}, mstate *state.ThreadS
 	}
 
 	trackAutoScaledThread(thread)
+	reportTotalThreads()
 
 	if globalLogger.Enabled(globalCtx, slog.LevelInfo) {
 		globalLogger.LogAttrs(globalCtx, slog.LevelInfo, "upscaling worker thread", slog.String("worker", worker.name), slog.Int("thread", thread.threadIndex), slog.Int("num_threads", len(autoScaledThreads)))
@@ -154,6 +181,7 @@ func scaleRegularThread(done chan struct{}, mstate *state.ThreadState) {
 	}
 
 	trackAutoScaledThread(thread)
+	reportTotalThreads()
 
 	if globalLogger.Enabled(globalCtx, slog.LevelInfo) {
 		globalLogger.LogAttrs(globalCtx, slog.LevelInfo, "upscaling regular thread", slog.Int("thread", thread.threadIndex), slog.Int("num_threads", len(autoScaledThreads)))
@@ -221,16 +249,25 @@ func startDownScalingThreads(done chan struct{}) {
 		case <-done:
 			return
 		case <-time.After(downScaleCheckTime):
-			deactivateThreads()
+			deactivateThreads(done)
 		}
 	}
 }
 
 // deactivateThreads checks all threads and removes those that have been inactive for too long
-func deactivateThreads() {
+func deactivateThreads(done chan struct{}) {
 	stoppedThreadCount := 0
 	scalingMu.Lock()
 	defer scalingMu.Unlock()
+
+	// a tick that waited for the lock while threads were drained must not read the globals shutdown resets
+	select {
+	case <-done:
+		return
+	default:
+	}
+
+	defer reportTotalThreads()
 	for i, thread := range slices.Backward(autoScaledThreads) {
 		// the thread might have been stopped otherwise, remove it
 		if thread.state.Is(state.Reserved) {
