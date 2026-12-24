@@ -247,9 +247,9 @@ func splitCgiPath(fc *frankenPHPContext) error {
 
 	// see if a php_server worker or global worker matches the request path
 	// aka: root + request path == worker.filename
-	if fc.worker = fc.server.workersByPath[fc.scriptFilename]; fc.worker == nil {
+	if fc.worker = fc.server.workerByPath(fc.scriptFilename); fc.worker == nil {
 		if fallback := fallbackServer.Load(); fallback != nil && fallback != fc.server {
-			fc.worker = fallback.workersByPath[fc.scriptFilename]
+			fc.worker = fallback.workerByPath(fc.scriptFilename)
 		}
 	}
 

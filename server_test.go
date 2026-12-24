@@ -1,9 +1,11 @@
 package frankenphp_test
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -277,4 +279,33 @@ func TestServer(t *testing.T) {
 
 		assert.Contains(t, buf.String(), "some error message")
 	})
+}
+
+func TestWorkerServesCaseVariantsOfItsPath(t *testing.T) {
+	script, err := os.ReadFile(filepath.Join(testDataDir, "worker-with-counter.php"))
+	require.NoError(t, err)
+
+	for _, scoped := range []bool{true, false} {
+		t.Run(fmt.Sprintf("scoped=%t", scoped), func(t *testing.T) {
+			root := t.TempDir()
+			workerFile := filepath.Join(root, "sub", "worker.php")
+			require.NoError(t, os.Mkdir(filepath.Dir(workerFile), 0o755))
+			require.NoError(t, os.WriteFile(workerFile, script, 0o644))
+			if _, err := os.Stat(filepath.Join(root, "sub", "WORKER.PHP")); err != nil {
+				t.Skip("requires a case-insensitive file system")
+			}
+
+			server, err := frankenphp.NewServer(root)
+			require.NoError(t, err)
+			var workerOptions []frankenphp.WorkerOption
+			if scoped {
+				workerOptions = append(workerOptions, frankenphp.WithWorkerServerScope(server))
+			}
+			initServers(t, frankenphp.WithServer(server), frankenphp.WithWorkers("worker", workerFile, 1, workerOptions...))
+
+			for i, path := range []string{"/sub/worker.php", "/sub/Worker.PHP", "/SUB/worker.php/info"} {
+				assert.Equal(t, fmt.Sprintf("requests:%d", i+1), serverGet(t, server, "http://example.com"+path), path)
+			}
+		})
+	}
 }

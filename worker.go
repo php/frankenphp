@@ -73,8 +73,8 @@ func initWorkers(opts []workerOpt, fallback *Server) error {
 			s.workersWithRequestMatcher = append(s.workersWithRequestMatcher, w)
 		} else {
 			// Match both resolved paths and document roots that keep symlinks.
-			s.workersByPath[w.fileName] = w
-			s.workersByPath[w.declaredFileName] = w
+			s.registerWorkerPath(w.fileName, w)
+			s.registerWorkerPath(w.declaredFileName, w)
 		}
 	}
 

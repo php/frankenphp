@@ -3,7 +3,10 @@ package frankenphp
 import (
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 
 	"github.com/dunglas/frankenphp/internal/fastabs"
@@ -19,6 +22,7 @@ type Server struct {
 	splitPath                 []string
 	env                       PreparedEnv
 	workersByPath             map[string]*worker
+	workersByFoldedPath       map[string]*worker // only those on a case-insensitive file system
 	workersWithRequestMatcher []*worker
 
 	// registered while FrankenPHP runs with this server; read by concurrent
@@ -43,10 +47,50 @@ func registerServers(newServers []*Server) *Server {
 			s.name = "server_" + strconv.Itoa(i)
 		}
 		s.workersByPath = make(map[string]*worker)
+		s.workersByFoldedPath = nil
 		s.workersWithRequestMatcher = nil
 	}
 
 	return fallback
+}
+
+func (s *Server) registerWorkerPath(path string, w *worker) {
+	s.workersByPath[path] = w
+
+	if isCaseInsensitive(path) {
+		if s.workersByFoldedPath == nil {
+			s.workersByFoldedPath = make(map[string]*worker)
+		}
+		s.workersByFoldedPath[strings.ToLower(path)] = w
+	}
+}
+
+func (s *Server) workerByPath(path string) *worker {
+	if w := s.workersByPath[path]; w != nil || s.workersByFoldedPath == nil {
+		return w
+	}
+
+	return s.workersByFoldedPath[strings.ToLower(path)]
+}
+
+// isCaseInsensitive reports whether the file can also be opened with its name in another case.
+func isCaseInsensitive(file string) bool {
+	dir, name := filepath.Split(file)
+	other := strings.ToUpper(name)
+	if other == name {
+		other = strings.ToLower(name)
+	}
+	if other == name {
+		return false
+	}
+
+	info, err := os.Stat(file)
+	if err != nil {
+		return false
+	}
+	otherInfo, err := os.Stat(filepath.Join(dir, other))
+
+	return err == nil && os.SameFile(info, otherInfo)
 }
 
 func activateServers(fallback *Server) {
