@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/caddyserver/caddy/v2"
@@ -22,10 +23,42 @@ func init() {
 		Long: `
 Executes a PHP script similarly to the CLI SAPI.`,
 		CobraFunc: func(cmd *cobra.Command) {
+			// PHP_BINARY omits php-cli. Restore it after command registration
+			// and before Cobra reads os.Args, including in xcaddy builds.
+			if len(os.Args) > 1 && !isCaddyCommand(os.Args[1:]) {
+				os.Args = slices.Insert(os.Args, 1, cmd.Name())
+			}
+
 			cmd.DisableFlagParsing = true
 			cmd.RunE = caddycmd.WrapCommandFuncForCobra(cmdPHPCLI)
 		},
 	})
+}
+
+func isCaddyCommand(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		// Cobra provides these outside Caddy's command registry.
+		switch arg {
+		case "help", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
+			return true
+		case "--":
+			return i == 0
+		}
+		if !strings.HasPrefix(arg, "-") {
+			_, ok := caddycmd.Commands()[arg]
+			return ok
+		}
+		flag, _, inline := strings.Cut(arg, "=")
+		if i == 0 && (flag == "--help" || flag == "--version" || strings.Trim(flag[1:], "hv") == "") {
+			return true
+		}
+		// Cobra accepts flags before a command. Skip their separate values.
+		if !inline && (len(flag) == 2 || strings.HasPrefix(flag, "--")) {
+			i++
+		}
+	}
+	return false
 }
 
 func cmdPHPCLI(fs caddycmd.Flags) (int, error) {
