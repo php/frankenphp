@@ -9,20 +9,20 @@ description: Referência das limitações do FrankenPHP, incluindo extensões PH
 
 As seguintes extensões são conhecidas por não serem compatíveis com o FrankenPHP:
 
-| Nome | Motivo | Alternativas |
-| :--- | :----- | :----------- |
-| [imap](https://www.php.net/manual/imap.installation.php) | Não é thread-safe | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
-| [pcov](https://github.com/krakjoe/pcov) | Não é thread-safe ([SIGSEGV no modo clássico](https://github.com/krakjoe/pcov/issues/132)) | Coletar cobertura com a SAPI CLI (execute PHPUnit/Pest fora do FrankenPHP) |
+| Nome                                                     | Motivo                                                                                  | Alternativas                                                                                                                                                                    |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [imap](https://www.php.net/manual/imap.installation.php) | Não é thread-safe                                                                         | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
+| [pcov](https://github.com/krakjoe/pcov)                  | Não é thread-safe ([SIGSEGV no modo clássico](https://github.com/krakjoe/pcov/issues/132)) | Coletar cobertura com a SAPI CLI (execute PHPUnit/Pest fora do FrankenPHP)                                                                                                        |
 
 ## Extensões PHP com falhas
 
 As seguintes extensões apresentam falhas conhecidas e comportamentos inesperados quando usadas com o FrankenPHP:
 
-| Nome | Problema |
-| :--- | :------- |
-| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support) | O monitoramento de arquivos do worker (`watch`) e o recarregamento instantâneo (`hot_reload`) não são suportados. |
-| [imagick](https://github.com/Imagick/imagick) | Os threads OpenMP do ImageMagick entram em conflito com os threads do FrankenPHP, causando instabilidade e travamentos. Mitigue desativando o threading do ImageMagick via `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` ou compilando o ImageMagick com `--disable-openmp`. O OpenMP já está desativado nos binários estáticos e nos pacotes oficiais `apt`/`apk`/`rpm`, então apenas as imagens Docker e instalações Homebrew são afetadas. |
-| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Requer a versão beta para FrankenPHP. A [versão beta para FrankenPHP](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) suporta ZTS nos modos clássico e worker. [Solicite acesso à versão beta](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302). |
+| Nome                                                                                                                  | Problema                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support)                                            | O monitoramento de arquivos do worker (`watch`) e o recarregamento instantâneo (`hot_reload`) não são suportados.                                                                                                                                                                                                                                                                                                                            |
+| [imagick](https://github.com/Imagick/imagick)                                                                         | Os threads OpenMP do ImageMagick entram em conflito com os threads do FrankenPHP, causando instabilidade e travamentos. Mitigue desativando o threading do ImageMagick via `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` ou compilando o ImageMagick com `--disable-openmp`. O OpenMP já está desativado nos binários estáticos e nos pacotes oficiais `apt`/`apk`/`rpm`, então apenas as imagens Docker e instalações Homebrew são afetadas. |
+| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Requer a versão beta para FrankenPHP. A [versão beta para FrankenPHP](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) suporta ZTS nos modos clássico e worker. [Solicite acesso à versão beta](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302).                                                                                                                                                  |
 
 ## Exceder o limite de memória "hard" do PHP paralisa o servidor inteiro
 
@@ -38,8 +38,7 @@ Execute o FrankenPHP sob um supervisor que o reinicie, como uma política de rei
 
 ## get_browser
 
-A função [get_browser()](https://www.php.net/manual/function.get-browser.php) parece apresentar mau desempenho após algum tempo.
-Uma solução alternativa é armazenar em cache (por exemplo, com [APCu](https://www.php.net/manual/book.apcu.php)) os resultados por Agente de Usuário, pois são estáticos.
+A função [get_browser()](https://www.php.net/manual/function.get-browser.php) parece apresentar mau desempenho após algum tempo. Uma solução alternativa é armazenar em cache (por exemplo, com [APCu](https://www.php.net/manual/book.apcu.php)) os resultados por Agente de Usuário, pois são estáticos.
 
 ## Binário standalone e imagens Docker baseadas em Alpine
 
@@ -48,6 +47,25 @@ Isso pode levar a alguns problemas de compatibilidade.
 Em particular, o sinalizador glob `GLOB_BRACE` [não está disponível](https://www.php.net/manual/function.glob.php).
 
 Prefira usar a variante GNU do binário estático e imagens Docker baseadas em Debian se encontrar problemas.
+
+## Document root em um sistema de arquivos FAT
+
+No Linux, sistemas de arquivos FAT (`vfat` e `msdos`) ignoram pontos finais em nomes de arquivos: uma requisição para `/config.php.` abre `config.php`, e o servidor de arquivos envia seu código-fonte em vez de executá-lo.
+
+Armazene o document root em outro sistema de arquivos, como ext4 ou XFS. Se não puder, rejeite esses caminhos antes de `php_server` no seu `Caddyfile`:
+
+```caddyfile
+example.com {
+	root /mnt/app/public
+
+	@trailingDots path_regexp (?i)\.php\.+(/|$)
+	respond @trailingDots 404
+
+	php_server
+}
+```
+
+Se `split` estiver configurado para outras extensões, adicione-as ao padrão. O comando `php-server` não possui uma opção equivalente: use um `Caddyfile` em vez disso.
 
 ## Usando `https://127.0.0.1` com Docker
 
@@ -135,7 +153,7 @@ composer install
 
 ## Solução de problemas de TLS/SSL com binários estáticos
 
-Ao usar binários estáticos, você pode encontrar os seguintes erros relacionados a TLS, por exemplo, ao enviar emails usando STARTTLS:
+Ao usar os binários estáticos, você pode encontrar os seguintes erros relacionados a TLS, por exemplo, ao enviar emails usando STARTTLS:
 
 ```text
 Unable to connect with STARTTLS: stream_socket_enable_crypto(): SSL operation failed with code 5. OpenSSL Error messages:
@@ -145,9 +163,10 @@ error:80000002:system library::No such file or directory
 error:0A000086:SSL routines::certificate verify failed
 ```
 
-Como o binário estático não empacota certificados TLS, você precisa apontar o OpenSSL para a instalação local de certificados de CA.
+Como o binário estático não empacota certificados TLS, você precisa apontar o OpenSSL para a sua instalação local de certificados de CA.
 
-Inspecione a saída de [`openssl_get_cert_locations()`](https://www.php.net/manual/function.openssl-get-cert-locations.php), para descobrir onde os certificados de CA devem ser instalados e armazene-os neste local.
+Inspecione a saída de [`openssl_get_cert_locations()`](https://www.php.net/manual/function.openssl-get-cert-locations.php),
+para descobrir onde os certificados de CA devem ser instalados e armazene-os neste local.
 
 > [!WARNING]
 >
@@ -158,7 +177,7 @@ Inspecione a saída de [`openssl_get_cert_locations()`](https://www.php.net/manu
 
 Como alternativa, muitas distribuições, incluindo Debian, Ubuntu e Alpine, fornecem pacotes chamados `ca-certificates` que contêm esses certificados.
 
-Também é possível usar `SSL_CERT_FILE` e `SSL_CERT_DIR` para indicar à OpenSSL onde procurar certificados CA:
+Também é possível usar `SSL_CERT_FILE` e `SSL_CERT_DIR` para indicar ao OpenSSL onde procurar certificados CA:
 
 ```console
 # Define variáveis de ambiente para certificados TLS

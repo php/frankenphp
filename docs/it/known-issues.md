@@ -40,13 +40,32 @@ Eseguire FrankenPHP sotto un supervisore che lo riavvia, come una policy di riav
 
 La funzione [get_browser()](https://www.php.net/manual/function.get-browser.php) sembra funzionare male dopo un po'. Una soluzione alternativa consiste nel memorizzare nella cache (ad esempio con [APCu](https://www.php.net/manual/book.apcu.php)) i risultati per agente utente, poiché sono statici.
 
+## Document root su un file system FAT
+
+Su Linux, i file system FAT (`vfat` e `msdos`) ignorano i punti finali nei nomi dei file: una richiesta di `/config.php.` apre `config.php`, e il file server invia il suo codice sorgente anziché eseguirlo.
+
+Memorizzare la document root su un altro file system, come ext4 o XFS. Se non è possibile, rifiutare questi percorsi prima di `php_server` nel proprio `Caddyfile`:
+
+```caddyfile
+example.com {
+	root /mnt/app/public
+
+	@trailingDots path_regexp (?i)\.php\.+(/|$)
+	respond @trailingDots 404
+
+	php_server
+}
+```
+
+Se `split` è impostato su altre estensioni, aggiungerle al pattern. Il comando `php-server` non ha un'opzione equivalente: utilizzare invece un `Caddyfile`.
+
 ## Binari autonomi e immagini Docker basate su Alpine
 
 Il binario completamente statico e le immagini Docker basate su Alpine (`dunglas/frankenphp:*-alpine`) utilizzano [musl libc](https://musl.libc.org/) invece di [glibc e affini](https://www.etalabs.net/compare_libcs.html), per mantenere una dimensione del binario più piccola.
 Ciò potrebbe portare ad alcuni problemi di compatibilità.
 In particolare, il flag glob `GLOB_BRACE` [non è disponibile](https://www.php.net/manual/function.glob.php).
 
-Preferire l'utilizzo della variante GNU del binario statico e delle immagini Docker basate su Debian se si riscontrano problemi.
+Preferire l'utilizzo della variante GNU del binario statico e delle immagini Docker basate Debian se si riscontrano problemi.
 
 ## Uso di `https://127.0.0.1` con Docker
 
