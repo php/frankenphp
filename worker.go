@@ -31,11 +31,15 @@ type worker struct {
 	requestChan            chan *frankenPHPContext
 	threads                threadPool
 	maxConsecutiveFailures int
-	onThreadReady          func(int)
-	onThreadShutdown       func(int)
-	queuedRequests         atomic.Int32
-	server                 *Server
-	stopped                atomic.Bool
+	bootTimeout            time.Duration
+	// Init() gave up waiting for the ready point: the run is drained and must not start again
+	bootTimedOut       atomic.Bool
+	onThreadReady      func(int)
+	onThreadShutdown   func(int)
+	queuedRequests     atomic.Int32
+	server             *Server
+	stopped            atomic.Bool
+	isBackgroundWorker bool
 }
 
 var (
@@ -43,7 +47,23 @@ var (
 	workersByName    map[string]*worker
 	watcherIsEnabled bool
 	startupFailChan  chan error
+	// the only window where a boot failure reaches startupFailChan: past it, the handlers log and keep restarting
+	startupPhase atomic.Bool
+	// accepting a boot failure and ending the startup phase exclude each other,
+	// see reportStartupFailure()
+	startupFailMu sync.Mutex
+	// closed by the first boot failure of the startup, so the boots still in
+	// progress end too, see waitForBoot()
+	startupFailed     chan struct{}
+	startupFailedOnce *sync.Once
 )
+
+// defaultWorkerBootTimeout is how long a background worker may take to reach
+// BackgroundWorker::ready() before Init() fails, on every build: it matches
+// the default of max_execution_time, which also bounds the bootstrap where
+// Zend max execution timers enforce it, and still holds where they don't, or
+// with max_execution_time 0
+const defaultWorkerBootTimeout = 30 * time.Second
 
 func initWorkers(opts []workerOpt, fallback *Server) error {
 	if len(opts) == 0 {
@@ -67,6 +87,11 @@ func initWorkers(opts []workerOpt, fallback *Server) error {
 		totalThreadsToStart += w.num
 		workers = append(workers, w)
 		workersByName[w.name] = w
+		if w.isBackgroundWorker {
+			// background workers never serve requests, so they are not matched at all
+			continue
+		}
+
 		s := w.server
 		if w.matchRequest != nil {
 			s.workersWithRequestMatcher = append(s.workersWithRequestMatcher, w)
@@ -78,19 +103,26 @@ func initWorkers(opts []workerOpt, fallback *Server) error {
 	}
 
 	startupFailChan = make(chan error, totalThreadsToStart)
+	startupFailed, startupFailedOnce = make(chan struct{}), &sync.Once{}
+	startupPhase.Store(true)
 
 	for _, w := range workers {
 		for range w.num {
 			thread := getInactivePHPThread()
-			convertToWorkerThread(thread, w)
+			if w.isBackgroundWorker {
+				convertToBackgroundWorkerThread(thread, w, false)
+			} else {
+				convertToWorkerThread(thread, w)
+			}
 
-			workersReady.Go(func() {
-				thread.state.WaitFor(state.Ready, state.ShuttingDown, state.Done)
-			})
+			workersReady.Go(func() { waitForBoot(thread, w) })
 		}
 	}
 
 	workersReady.Wait()
+	startupFailMu.Lock()
+	startupPhase.Store(false)
+	startupFailMu.Unlock()
 
 	select {
 	case err := <-startupFailChan:
@@ -98,10 +130,91 @@ func initWorkers(opts []workerOpt, fallback *Server) error {
 		return fmt.Errorf("failed to initialize workers: %w", err)
 	default:
 		// all workers started successfully
-		startupFailChan = nil
 	}
 
 	return nil
+}
+
+// reportStartupFailure hands a boot failure to initWorkers() while it waits,
+// so Init() fails, and reports whether it did: past the startup phase the
+// handler logs it and keeps restarting. It never blocks.
+func reportStartupFailure(err error) bool {
+	startupFailMu.Lock()
+	defer startupFailMu.Unlock()
+	if !startupPhase.Load() {
+		return false
+	}
+
+	select {
+	case startupFailChan <- err:
+	default:
+	}
+	startupFailedOnce.Do(func() { close(startupFailed) })
+
+	return true
+}
+
+// startupHasFailed reports whether a boot failure already failed the start in
+// progress: Init() then only waits for the threads still booting to stop, so
+// their runs are not retried, whatever their worker's cap on failures says
+func startupHasFailed() bool {
+	if !startupPhase.Load() {
+		return false
+	}
+
+	select {
+	case <-startupFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// waitForBoot waits for a thread of a worker to reach its ready point. The boot
+// ends without it once its boot timeout passes, which only background workers
+// have and which fails the start, or once another boot failed the start: the
+// thread is then stopped, so no run starts after this one. It ends at once when
+// a background worker waits on its handle, at frankenphp_handle_request() in an
+// HTTP worker, and through the force-kill otherwise. Init() returns the first
+// failure without waiting for the boots still in progress
+func waitForBoot(thread *phpThread, w *worker) {
+	booted := make(chan struct{})
+	go func() {
+		thread.state.WaitFor(state.Ready, state.ShuttingDown, state.Done)
+		close(booted)
+	}()
+
+	var timeout <-chan time.Time
+	if w.bootTimeout > 0 {
+		timer := time.NewTimer(w.bootTimeout)
+		defer timer.Stop()
+		timeout = timer.C
+	}
+
+	timedOut := false
+	select {
+	case <-booted:
+		return
+	case <-startupFailed:
+	case <-timeout:
+		timedOut = true
+	}
+
+	if !thread.state.CompareAndSwap(state.TransitionComplete, state.ShuttingDown) {
+		return
+	}
+	if timedOut {
+		w.bootTimedOut.Store(true)
+		reportStartupFailure(fmt.Errorf("background worker %q did not call BackgroundWorker::ready() within %s", w.name, w.bootTimeout))
+	}
+	// drained once: neither a handler change nor the shutdown drains a thread
+	// that is stopping already
+	thread.drain()
+	// one may not be enough: PHP forgets a kill whenever it sets or unsets its
+	// time limit, as set_time_limit() and frankenphp_handle_request() do
+	for !thread.state.WaitForStateWithTimeout(bootTimeoutKillDelay, state.Done) {
+		thread.sendKillSignal()
+	}
 }
 
 // resolveWorkerFile turns a declared filename into the path a worker runs,
@@ -142,7 +255,24 @@ func resolveWorkerFile(o workerOpt) (workerOpt, error) {
 // checkWorkerDeclaration holds the rules a set of workers must follow, so
 // Validate() and newWorker() answer the same way.
 func checkWorkerDeclaration(o workerOpt, nameTaken, pathTaken bool) error {
-	if o.server == nil {
+	if o.isBackgroundWorker {
+		// never matched against requests, so several may share a script
+		if o.matchRequest != nil {
+			return fmt.Errorf("background worker %q cannot match requests", o.name)
+		}
+		if o.maxThreads > 0 {
+			return fmt.Errorf("background worker %q cannot set max_threads, it does not autoscale", o.name)
+		}
+		// Workers.SendRequest() and SendMessage() dispatch on requestChan,
+		// which no background thread reads
+		if o.extensionWorkers != nil {
+			return fmt.Errorf("background worker %q cannot be an extension worker, those handle requests", o.name)
+		}
+	} else if o.bootTimeoutIsSet {
+		// the ready point of an HTTP worker is its first request, which no
+		// timeout bounds
+		return fmt.Errorf("worker %q sets a boot timeout, only background workers have one", o.name)
+	} else if o.server == nil {
 		if pathTaken {
 			return fmt.Errorf("two global workers cannot have the same filename: %q", o.fileName)
 		}
@@ -186,7 +316,28 @@ func newWorker(o workerOpt, fallback *Server) (*worker, error) {
 		}
 	}
 
-	o.env["FRANKENPHP_WORKER\x00"] = "1"
+	// FrankenPHP alone sets the variables that tell a worker what it is: a
+	// script serving both roles tests which of the two flags is set, and
+	// Symfony Runtime calls frankenphp_handle_request() where it finds
+	// FRANKENPHP_WORKER
+	deleteReservedEnv(o.env)
+	if o.isBackgroundWorker {
+		o.env["FRANKENPHP_WORKER_BACKGROUND\x00"] = "1"
+	} else {
+		o.env["FRANKENPHP_WORKER\x00"] = "1"
+	}
+	o.env["FRANKENPHP_WORKER_NAME\x00"] = o.name
+
+	// a background worker that never reaches its ready point would keep Init()
+	// waiting for ever, see initWorkers()
+	// none for an HTTP worker, whose start waits for as long as its bootstrap
+	// takes
+	bootTimeout := time.Duration(0)
+	if o.bootTimeoutIsSet {
+		bootTimeout = o.bootTimeout
+	} else if o.isBackgroundWorker {
+		bootTimeout = defaultWorkerBootTimeout
+	}
 
 	w := &worker{
 		name:                   o.name,
@@ -198,9 +349,11 @@ func newWorker(o workerOpt, fallback *Server) (*worker, error) {
 		maxThreads:             o.maxThreads,
 		requestChan:            make(chan *frankenPHPContext),
 		maxConsecutiveFailures: o.maxConsecutiveFailures,
+		bootTimeout:            bootTimeout,
 		onThreadReady:          o.onThreadReady,
 		onThreadShutdown:       o.onThreadShutdown,
 		server:                 server,
+		isBackgroundWorker:     o.isBackgroundWorker,
 	}
 
 	w.threads.reset(o.num)
@@ -209,7 +362,7 @@ func newWorker(o workerOpt, fallback *Server) (*worker, error) {
 	w.requestOptions = append(
 		w.requestOptions,
 		WithRequestDocumentRoot(filepath.Dir(o.fileName), false),
-		WithRequestPreparedEnv(o.env),
+		withWorkerEnv(o.env),
 	)
 
 	if o.extensionWorkers != nil {
@@ -331,5 +484,28 @@ func (worker *worker) handleRequest(fc *frankenPHPContext) error {
 
 			return ErrMaxWaitTimeExceeded
 		}
+	}
+}
+
+// the variables FrankenPHP sets to tell a worker what it is, as prepared env
+// keys: no env given by the configuration or the process may set them
+var reservedEnv = [...]string{"FRANKENPHP_WORKER\x00", "FRANKENPHP_WORKER_BACKGROUND\x00", "FRANKENPHP_WORKER_NAME\x00"}
+
+// deleteReservedEnv removes the reserved variables from a prepared env
+func deleteReservedEnv(env PreparedEnv) {
+	for _, k := range reservedEnv {
+		delete(env, k)
+	}
+}
+
+// withWorkerEnv sets the env of a worker's script, reserved variables
+// included, where WithRequestPreparedEnv() drops them
+func withWorkerEnv(env PreparedEnv) RequestOption {
+	env = ensurePreparedEnv(env)
+
+	return func(o *frankenPHPContext) error {
+		o.env = env
+
+		return nil
 	}
 }
