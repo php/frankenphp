@@ -1,5 +1,5 @@
 ---
-title: FrankenPHP statik yapısı: tek-binary PHP uygulama sunucusu
+title: "FrankenPHP statik yapısı: tek-binary PHP uygulama sunucusu"
 description: Linux ve macOS'ta gömülü PHP ve Caddy ile statik veya çoğunlukla statik FrankenPHP binary'leri oluşturun, eklentileri özelleştirin ve glibc ile dinamik modülleri yükleyin.
 ---
 
@@ -9,9 +9,9 @@ PHP kütüphanesinin yerel kurulumunu kullanmak yerine, harika [static-php-cli p
 
 Bu yöntemle, tek, taşınabilir bir ikili PHP yorumlayıcısını, Caddy web sunucusunu ve FrankenPHP'yi içerecektir!
 
-Tamamen statik yerel yürütülebilir dosyalar hiçbir bağımlılık gerektirmez ve hatta bir [\`scratch\` Docker imajında](https://docs.docker.com/build/building/base-images/#create-a-minimal-base-image-using-scratch) bile çalıştırılabilir. Ancak, dinamik PHP eklentilerini (Xdebug gibi) yükleyemezler ve musl libc kullandıkları için bazı sınırlamalara sahiptirler.
+Tamamen statik yerel yürütülebilir dosyalar hiçbir bağımlılık gerektirmez ve hatta bir [`scratch` Docker imajında](https://docs.docker.com/build/building/base-images/#create-a-minimal-base-image-using-scratch) bile çalıştırılabilir. Ancak, dinamik PHP eklentilerini (Xdebug gibi) yükleyemezler ve musl libc kullandıkları için bazı sınırlamalara sahiptirler.
 
-Çoğunlukla statik binary'ler yalnızca \`glibc\` gerektirir ve dinamik eklentileri yükleyebilir.
+Çoğunlukla statik binary'ler yalnızca `glibc` gerektirir ve dinamik eklentileri yükleyebilir.
 
 Mümkün olduğunda, glibc tabanlı, çoğunlukla statik yapıları kullanmanızı öneririz.
 
@@ -21,12 +21,14 @@ FrankenPHP ayrıca [PHP uygulamasının statik binary'ye gömülmesini](embed.md
 
 Statik Linux binary'leri oluşturmak için Docker imajları sağlıyoruz:
 
+Aşağıdaki komutlar, derleyici imajının Docker'ın yerel imaj deposuna yüklenebilmesi için makinenizin mimarisiyle eşleşen tek bir Linux platformu seçer.
+
 ### musl tabanlı, tamamen statik yapı
 
 Bağımlılık olmaksızın herhangi bir Linux dağıtımında çalışan ancak eklentilerin dinamik olarak yüklenmesini desteklemeyen tamamen statik bir binary için:
 
 ```console
-docker buildx bake --load static-builder-musl
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-musl
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-musl
 cp "output/frankenphp-linux-$(uname -m)" frankenphp
 ```
@@ -39,19 +41,19 @@ docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/
 
 ### glibc tabanlı, çoğunlukla statik yapı (dinamik eklenti desteği ile)
 
-Seçilen eklentiler statik olarak derlenmiş olsa da, PHP eklentilerini dinamik olarak yüklemeyi destekleyen bir binary için:
+Seçilen eklentiler statik olarak derlenmiş olarak kalırken PHP eklentilerini dinamik olarak yüklemeyi destekleyen bir binary için:
 
 ```console
-docker buildx bake --load static-builder-gnu
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-gnu
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-gnu
 cp "output/frankenphp-linux-$(uname -m)" frankenphp
 ```
 
 Bu binary, glibc'nin 2.28 ve üzeri tüm sürümlerini destekler ancak musl tabanlı sistemlerde (Alpine Linux gibi) çalışmaz.
 
-Ortaya çıkan çoğunlukla statik (glibc hariç) binary `frankenphp` olarak adlandırılır ve mevcut dizinde bulunur.
+Ortaya çıkan çoğunlukla statik (`glibc` hariç) binary `frankenphp` olarak adlandırılır ve mevcut dizinde bulunur.
 
-Eğer yapılandırma başarısız olursa, static-php-cli günlükleri `output/log/` dizinindedir.
+Eğer derleme başarısız olursa, static-php-cli günlükleri `output/log/` dizinindedir.
 
 Eğer statik binary'yi Docker olmadan oluşturmak isterseniz, Linux için de çalışan macOS talimatlarına göz atın.
 
@@ -61,7 +63,7 @@ Varsayılan olarak, en popüler PHP eklentileri derlenir. Varsayılanlar [`craft
 
 Binary dosyanın boyutunu küçültmek ve saldırı yüzeyini azaltmak için `PHP_EXTENSIONS` değişkenini kullanarak derlenecek eklentilerin listesini seçebilirsiniz.
 
-Örneğin, yalnızca `opcache` eklentisini derlemek için aşağıdaki komutu çalıştırın:
+Örneğin, yalnızca `opcache` ve `pdo_sqlite` eklentilerini derlemek için aşağıdaki komutu çalıştırın:
 
 ```console
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log -e PHP_EXTENSIONS=opcache,pdo_sqlite dunglas/frankenphp:static-builder-musl
@@ -79,7 +81,7 @@ docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/
 
 ### Ekstra Caddy modülleri
 
-Ekstra Caddy modülleri eklemek veya [xcaddy](https://github.com/caddyserver/xcaddy) adresine başka argümanlar iletmek için `XCADDY_ARGS` değişkenini kullanın:
+Ekstra Caddy modülleri eklemek veya [xcaddy](https://github.com/caddyserver/xcaddy) aracına başka argümanlar iletmek için `XCADDY_ARGS` değişkenini kullanın:
 
 ```console
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log \
@@ -127,14 +129,14 @@ Aşağıdaki ortam değişkenleri `docker run` komutuna ve `build-static.sh` bet
 - `PHP_VERSION`: kullanılacak PHP sürümü
 - `PHP_EXTENSIONS`: oluşturulacak PHP eklentileri ([desteklenen eklentiler listesi](https://static-php.dev/en/guide/extensions.html))
 - `PHP_EXTENSION_LIBS`: eklentilere özellikler ekleyen oluşturulacak ekstra kütüphaneler
-- `XCADDY_ARGS`: [xcaddy](https://github.com/caddyserver/xcaddy) adresine iletilecek argümanlar, örneğin ekstra Caddy modülleri eklemek için
+- `XCADDY_ARGS`: [xcaddy](https://github.com/caddyserver/xcaddy) aracına iletilecek argümanlar, örneğin ekstra Caddy modülleri eklemek için
 - `EMBED`: binary dosyaya gömülecek PHP uygulamasının yolu
 - `CLEAN`: ayarlandığında, libphp ve tüm bağımlılıkları sıfırdan oluşturulur (önbellek yok)
 - `COMPRESS`: `1` olarak ayarlandığında, ortaya çıkan binary'yi UPX ile paketler (yalnızca Linux; `DEBUG_SYMBOLS` ayarlanmışsa yok sayılır)
 - `DEBUG_SYMBOLS`: ayarlandığında, hata ayıklama sembolleri ayıklanmayacak ve binary dosyaya eklenecektir
 - `MIMALLOC`: (deneysel, yalnızca Linux) geliştirilmiş performans için musl'un mallocng'sini [mimalloc](https://github.com/microsoft/mimalloc) ile değiştirir. Bunu yalnızca musl hedefleyen yapılar için kullanmanızı öneririz, glibc için bu seçeneği devre dışı bırakmayı ve bunun yerine binary'nizi çalıştırırken [`LD_PRELOAD`](https://microsoft.github.io/mimalloc/overrides.html) kullanmayı tercih edin.
 - `RELEASE`: (yalnızca bakımcılar) ayarlandığında, ortaya çıkan binary dosya GitHub'a yüklenecektir
-- `LIBC`: (yalnızca Linux) tamamen statik bir binary için `musl` (varsayılan) veya sistem glibc'sine dinamik olarak bağlanmak için `gnu`. static-php-cli'nin doğrudan ayarlanabilen `SPC_TARGET` ve `SPC_TOOLCHAIN` için bir kısaltmadır; statik-php-cli toolchain'ini `craft.yml` dosyasını okumadan önce çözdüğü için bunların gerçek ortam değişkenleri olması gerekir. `musl` varsayılanı, mimarinin temel CPU'sunu hedefler (`x86_64-linux-musl` veya `aarch64-linux-musl`) böylece binary herhangi bir CPU'da çalışır; bunun yerine derleme makinesi için optimize etmek üzere `SPC_TARGET=native-native-musl` olarak ayarlayın.
+- `LIBC`: (yalnızca Linux) tamamen statik bir binary için `musl` (varsayılan) veya sistem glibc'sine dinamik olarak bağlanmak için `gnu`. static-php-cli'nin `SPC_TARGET` ve `SPC_TOOLCHAIN` değişkenleri için bir kısaltmadır, bunlar hâlâ doğrudan ayarlanabilir; static-php-cli toolchain'ini `craft.yml` dosyasını okumadan önce çözdüğü için bunların gerçek ortam değişkenleri olması gerekir. `musl` varsayılanı, mimarinin temel CPU'sunu hedefler (`x86_64-linux-musl` veya `aarch64-linux-musl`) böylece binary herhangi bir CPU'da çalışır; bunun yerine derleme makinesi için optimize etmek üzere `SPC_TARGET=native-native-musl` olarak ayarlayın.
 
 ## Statik binary'de PHP eklentilerini dinamik olarak yükleme
 
@@ -146,7 +148,7 @@ Bunun için, `static-builder-gnu` Docker container'ını çalıştırabilir, iç
 [Xdebug eklentisi](https://xdebug.org) için örnek adımlar:
 
 ```console
-docker buildx bake --load static-builder-gnu
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-gnu
 docker run --rm -v "$PWD/dist:/go/src/app/dist" -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-gnu
 docker run --rm -it -v "$PWD/dist:/go/src/app/dist" dunglas/frankenphp:static-builder-gnu /bin/bash
 cd /go/src/app/dist/buildroot/bin

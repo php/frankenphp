@@ -1,6 +1,6 @@
 ---
 title: FrankenPHP performans ayarlama kılavuzu
-description: FrankenPHP'yi daha yüksek aktarım hızı ve daha düşük gecikme için ayarlayın: iş parçacığı sayısı, işçi modu, glibc ve musl karşılaştırması, Go çalışma zamanı, OPcache ve Caddyfile seçenekleri.
+description: "FrankenPHP'yi daha yüksek aktarım hızı ve daha düşük gecikme için ayarlayın: iş parçacığı sayısı, işçi modu, glibc ve musl karşılaştırması, Go çalışma zamanı, OPcache, JIT ve Caddyfile seçenekleri."
 ---
 
 # Performans
@@ -22,18 +22,18 @@ Doğru değerleri bulmak için gerçek trafiği simüle eden yük testleri yapma
 
 İşçi sayısını değiştirmek için `frankenphp` yönergesinin `worker` bölümünün `num` seçeneğini kullanın.
 
-`num_threads`, hiçbir işçinin hizmet vermediği istekleri sunan iş parçacıklarını sayar ve bir işçinin başlattığı iş parçacıkları bunun üzerine eklenir; bu nedenle bir işçiye daha fazla iş parçacığı vermek asla sitenin geri kalanından kapasite çalmaz. `max_threads` ise işçiler dahil tüm süreci sınırlandırır; `auto` bellek sezgisinin sınırladığı şey budur. Başlangıç günlüğü bunu `total_threads` ve `worker_threads` olarak raporlar.
+`num_threads`, hiçbir işçinin hizmet vermediği istekleri sunan iş parçacıklarını sayar ve bir işçinin başlattığı iş parçacıkları bunun üzerine eklenir; bu nedenle bir işçiye daha fazla iş parçacığı vermek asla sitenin geri kalanından kapasite çalmaz. `max_threads` ise işçiler dahil tüm süreci sınırlandırır; `auto` bellek sezgisinin sınırladığı şey budur. Başlangıç günlüğü bunların toplamını `total_threads` ve `worker_threads` olarak raporlar.
 
 ### `max_threads`
 
 Trafiğinizin neye benzeyeceğini tam olarak bilmek her zaman daha iyi olsa da, gerçek dünya uygulamaları daha
-tahmin edilemez olma eğilimindedir. `max_threads` [yapılandırması](config.md#caddyfile-config), FrankenPHP'nin çalışma zamanında belirtilen sınıra kadar ek iş parçacıkları otomatik olarak oluşturmasına olanak tanır.
+tahmin edilemez olma eğilimindedir. `max_threads` [yapılandırması](config.md#caddyfile-yapılandırması), FrankenPHP'nin çalışma zamanında belirtilen sınıra kadar ek iş parçacıkları otomatik olarak oluşturmasına olanak tanır.
 `max_threads`, trafiğinizi yönetmek için kaç iş parçacığına ihtiyacınız olduğunu anlamanıza yardımcı olabilir ve sunucuyu gecikme artışlarına karşı daha dirençli hale getirebilir.
-Eğer `auto` olarak ayarlanırsa, sınır `php.ini` dosyanızdaki `memory_limit` değerine bölünerek tahmin edilecektir.
+Eğer `auto` olarak ayarlanırsa, sınır, kullanılabilir belleğin `php.ini` dosyanızdaki `memory_limit` değerine bölünmesiyle tahmin edilecektir.
 Mevcut bellek, Go çalışma zamanının bellek sınırı ile sınırlandırılmış sistem belleğidir: `frankenphp run` ve `frankenphp php-server`
-bunu konteynerin bellek sınırının %90'ına veya sınırsızsa sistem belleğine ayarlar (`AUTOMEMLIMIT` bu oranı değiştirir),
+bunu konteynerin bellek sınırının, sınır yoksa sistem belleğinin %90'ına ayarlar (`AUTOMEMLIMIT` bu oranı değiştirir),
 ve `GOMEMLIMIT` bunu açıkça belirler. Linux dışında `GOMEMLIMIT` olmadan olduğu gibi bunu yapamıyorsa,
-`auto` bunun yerine başlangıçta başlatılan iş parçacıklarının iki katı varsayılan olarak atanır. `auto`'nun ihtiyaç duyulan iş parçacığı sayısını büyük ölçüde küçümseyebileceğini unutmayın.
+`auto` bunun yerine varsayılan olarak başlangıçta başlatılan iş parçacığı sayısının iki katını kullanır. `auto`'nun ihtiyaç duyulan iş parçacığı sayısını büyük ölçüde küçümseyebileceğini unutmayın.
 `max_threads`, PHP-FPM'nin [pm.max_children](https://www.php.net/manual/install.fpm.configuration.php#pm.max-children) seçeneğine benzerdir. Temel fark, FrankenPHP'nin süreçler yerine iş parçacıkları kullanması ve gerektiğinde bunları farklı işçi komut dosyaları ve 'klasik mod' arasında otomatik olarak dağıtmasıdır.
 
 ## Daha yüksek aktarım hızı için işçi modu
@@ -54,7 +54,7 @@ Ayrıca, [bazı hatalar yalnızca musl kullanıldığında ortaya çıkar](https
 
 Bu, Debian Docker imajlarını kullanarak, [bakımcılarımızın .deb, .rpm veya .apk paketlerini](https://pkgs.henderkes.com) kullanarak veya [FrankenPHP'yi kaynak koddan derleyerek](compile.md) başarılabilir.
 
-Daha yalın veya daha güvenli konteynerler için Alpine yerine [güçlendirilmiş bir Debian imajı](docker.md#hardening-images) kullanmayı düşünebilirsiniz.
+Daha yalın veya daha güvenli konteynerler için Alpine yerine [güçlendirilmiş bir Debian imajı](docker.md#docker-imajlarını-sertleştirme) kullanmayı düşünebilirsiniz.
 
 ## FrankenPHP için Go çalışma zamanı yapılandırması
 
@@ -95,7 +95,7 @@ php_server {
 }
 ```
 
-Bu, gereksiz dosya işlemlerinin sayısını önemli ölçüde azaltabilir.
+Bu, gereksiz dosya işlemlerinin sayısını önemli ölçüde azaltabilir (işçi modundaki bir Symfony uygulaması için istek başına yaklaşık %6 daha az CPU süresi).
 Önceki yapılandırmanın işçi eşdeğeri şöyle olacaktır:
 
 ```caddyfile
@@ -110,7 +110,7 @@ route {
 ```
 
 Sıfır gereksiz dosya sistemi işlemi içeren alternatif bir yaklaşım, bunun yerine `php` yönergesini kullanmak ve dosyaları PHP'den yola göre ayırmaktır. Bu yaklaşım, tüm uygulamanızın tek bir giriş dosyası tarafından sunulması durumunda iyi çalışır.
-Statik dosyaları bir `/assets` klasörünün arkasında sunan bir örnek [yapılandırma](config.md#caddyfile-config) şöyle görünebilir:
+Statik dosyaları bir `/assets` klasörünün arkasında sunan bir örnek [yapılandırma](config.md#caddyfile-yapılandırması) şöyle görünebilir:
 
 ```caddyfile
 # Caddyfile: dosya sistemi aramalarını atlamak için statik varlıkları ve PHP isteklerini ayırın
@@ -174,6 +174,71 @@ PHP ile ilgili tüm olağan performans optimizasyonları FrankenPHP için de ge�
 
 Daha fazla ayrıntı için [Symfony performans ayarlama belgelerini](https://symfony.com/doc/current/performance.html) okuyun
 (ipuçlarının çoğu Symfony kullanmasanız bile faydalıdır).
+
+### OPcache
+
+Varsayılan OPcache sınırları küçük uygulamalara göre belirlenmiştir.
+Üretimdeki framework tabanlı bir uygulama için bunları yükseltin:
+
+```caddyfile
+{
+	frankenphp {
+		php_ini {
+			opcache.memory_consumption 256
+			opcache.interned_strings_buffer 64
+			opcache.max_accelerated_files 32531
+			opcache.validate_timestamps 0
+		}
+	}
+}
+```
+
+`opcache.validate_timestamps` değeri `0` olduğunda PHP, betiklerin değişip değişmediğini hiçbir zaman denetlemez:
+her dağıtımdan sonra FrankenPHP sürecini yeniden başlatın, çünkü yapılandırmayı yeniden yüklemek veya işçileri yeniden başlatmak önbellekteki betikleri korur.
+
+### JIT
+
+PHP, [JIT derleyicisi](https://www.php.net/manual/opcache.configuration.php#ini.opcache.jit) devre dışı olarak gelir.
+İzleyen (tracing) JIT'i etkinleştirmek, özellikle işçi modunda çoğu uygulamayı hızlandırır:
+
+```caddyfile
+{
+	frankenphp {
+		php_ini {
+			opcache.jit tracing
+		}
+	}
+}
+```
+
+Linux üzerinde PHP 8.6 ile, istek başına CPU süresi olarak ölçülmüştür:
+
+| Uygulama | Klasik mod | İşçi modu            |
+| -------- | ---------- | -------------------- |
+| Symfony  | -5%        | -10% ila -15%        |
+| Laravel  | -6%        | -7% ila -13% (Octane) |
+
+JIT, derlenmiş kodu varsayılan olarak 64 MB'lık bir arabellekte saklar (`opcache.jit_buffer_size`).
+`opcache_get_status()['jit']['buffer_free']` değeri `0`'a düşerse JIT yeni kod derlemeyi durdurur: arabellek boyutunu artırın.
+
+JIT ile çökmeler yaşarsanız `opcache.jit disable` ile devre dışı bırakın ve [hatayı bildirin](https://github.com/php/php-src/issues).
+
+## Kanonik HTTP başlık adlarını kullanın
+
+FrankenPHP, yanıt başlıklarını Go'nun kanonik biçiminde saklar:
+ilk harf ve kısa çizgiden sonra gelen her harf büyük, diğerleri küçüktür (`Content-Type`, `X-Request-Id`).
+`header()` ile veya Symfony'nin `$response->headers->set()` yöntemi gibi bir framework aracılığıyla ayarlanan bir başlık adı küçük harfliyse,
+Go her yanıt için bunun kanonik bir kopyasını ayırır.
+
+```php
+header('x-request-id: '.$id); // her yanıtta "X-Request-Id" olarak kopyalanır
+header('X-Request-Id: '.$id); // olduğu gibi kullanılır
+```
+
+Küçük harfli her ad, yanıt başına yaklaşık 15 ns ve küçük bir bellek ayırmaya mal olur.
+Kazanç küçük ama bedelsizdir: başlık adları büyük/küçük harfe duyarlı değildir ve PHP-FPM ile kullanılan Apache ve NGINX her iki yazımı da aynı şekilde ele alır.
+
+`ETag` ve `WWW-Authenticate` gibi kısaltma içeren adların alışılmış yazımını koruyun.
 
 ## Yavaş uç noktalar için FrankenPHP iş parçacığı havuzunu bölme
 

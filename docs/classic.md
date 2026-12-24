@@ -1,5 +1,5 @@
 ---
-title: FrankenPHP classic mode: drop-in PHP-FPM replacement
+title: "FrankenPHP classic mode: drop-in PHP-FPM replacement"
 description: Run FrankenPHP in classic mode as a drop-in replacement for PHP-FPM or Apache mod_php, with a fixed or autoscaling thread pool serving PHP files directly.
 ---
 

@@ -1,6 +1,11 @@
+---
+title: Laravel'i FrankenPHP ile çalıştırma (Docker, Octane, bağımsız binary)
+description: Bir Laravel uygulamasının Docker imajı, yerel kurulum, Laravel Octane veya gömülü bağımsız bir binary olarak FrankenPHP ile nasıl çalıştırılacağı.
+---
+
 # Laravel
 
-## Docker
+## Laravel'i FrankenPHP Docker imajıyla çalıştırma
 
 Bir [Laravel](https://laravel.com) web uygulamasını FrankenPHP ile çalıştırmak, projeyi resmi Docker imajının `/app` dizinine monte etmek kadar kolaydır.
 
@@ -12,14 +17,15 @@ docker run -p 80:80 -p 443:443 -p 443:443/udp -v $PWD:/app dunglas/frankenphp
 
 Ve tadını çıkarın!
 
-## Yerel kurulum
+## Laravel'i FrankenPHP ile yerel kurma
 
 Alternatif olarak, Laravel projelerinizi FrankenPHP ile yerel makinenizden çalıştırabilirsiniz:
 
-1. [Sisteminize karşılık gelen ikili dosyayı indirin](../#standalone-binary)
+1. [Sisteminize karşılık gelen ikili dosyayı indirin](../#bağımsız-binary)
 2. Aşağıdaki yapılandırmayı Laravel projenizin kök dizinindeki `Caddyfile` adlı bir dosyaya ekleyin:
 
    ```caddyfile
+   # Caddyfile
    {
    	frankenphp
    }
@@ -76,6 +82,8 @@ php artisan octane:frankenphp
 > [!TIP]
 > Yapılandırılmış JSON günlükleri elde etmek için (log analitik çözümleri kullanırken faydalıdır), `--log-level` seçeneğini açıkça geçin.
 
+Ayrıca [Mercure'ün Octane ile nasıl kullanılacağına](#mercure-desteği) bakın.
+
 [Laravel Octane hakkında daha fazla bilgiyi resmi belgelerde bulabilirsiniz](https://laravel.com/docs/octane).
 
 ## Laravel uygulamalarını bağımsız çalıştırılabilir dosyalar olarak dağıtma
@@ -88,6 +96,7 @@ Linux için Laravel uygulamanızı bağımsız bir çalıştırılabilir olarak 
 1. Uygulamanızın deposunda `static-build.Dockerfile` adında bir dosya oluşturun:
 
    ```dockerfile
+   # static-build.Dockerfile
    FROM --platform=linux/amd64 dunglas/frankenphp:static-builder-gnu
    # İkiliyi musl-libc sistemlerinde çalıştırmayı düşünüyorsanız, bunun yerine static-builder-musl kullanın
 
@@ -95,7 +104,7 @@ Linux için Laravel uygulamanızı bağımsız bir çalıştırılabilir olarak 
    WORKDIR /go/src/app/dist/app
    COPY . .
 
-   # Yer kaplamamak için testleri ve diğer gereksiz dosyaları kaldırın
+   # Yer kazanmak için testleri ve diğer gereksiz dosyaları kaldırın
    # Alternatif olarak, bu dosyaları bir .dockerignore dosyasına ekleyin
    RUN rm -Rf tests/
 
@@ -115,6 +124,7 @@ Linux için Laravel uygulamanızı bağımsız bir çalıştırılabilir olarak 
    ```
 
    > [!CAUTION]
+   >
    > Bazı `.dockerignore` dosyaları
    > `vendor/` dizinini ve `.env` dosyalarını yok sayar. Derlemeden önce `.dockerignore` dosyasını buna göre ayarladığınızdan veya kaldırdığınızdan emin olun.
 
@@ -166,11 +176,50 @@ Gömülü uygulamalar için bu uygun değildir, çünkü her yeni sürüm farkl�
 
 Geçici dizin dışında bir dizin kullanmak için `LARAVEL_STORAGE_PATH` ortam değişkenini ayarlayın (örneğin, `.env` dosyanızda) veya `Illuminate\Foundation\Application::useStoragePath()` metodunu çağırın.
 
+### Mercure desteği
+
+[Mercure](https://mercure.rocks), Laravel uygulamalarınıza gerçek zamanlı yetenekler eklemenin harika bir yoludur.
+FrankenPHP, [Mercure desteğini kutudan çıktığı haliyle](mercure.md) içerir.
+
+[Octane](#laravel-octane) kullanmıyorsanız [Mercure belgesine](mercure.md) bakın.
+
+Octane kullanıyorsanız, `config/octane.php` dosyanıza aşağıdaki satırları ekleyerek Mercure desteğini etkinleştirebilirsiniz:
+
+```php
+// config/octane.php
+// ...
+
+return [
+    // ...
+
+    'mercure' => [
+        'anonymous' => true,
+        // Erişim token'larını veren taraf ve bunları doğrulayan anahtarlar
+        'issuer' => <<<'CADDYFILE'
+        https://localhost {
+            publisher {
+                jwt !ChangeThisMercureHubJWTSecretKey!
+            }
+            subscriber {
+                jwt !ChangeThisMercureHubJWTSecretKey!
+            }
+        }
+        CADDYFILE,
+    ],
+];
+```
+
+Octane, bu dizinin her girdisini `Caddyfile` dosyasındaki `mercure` bloğuna bir `<key> <value>` satırı olarak yazar; bu nedenle burada [Mercure tarafından desteklenen tüm yönergeleri](https://mercure.rocks/docs/hub/config#directives) kullanabilirsiniz.
+0.x hub'ının `publisher_jwt` ve `subscriber_jwt` yönergeleri yalnızca uyumluluk modunda çalışır: geçiş sırasında bunları kullanmaya devam etmek için diziye `'protocol_version_compatibility' => 8` ekleyin, [Mercure belgesine](mercure.md#mercureü-etkinleştirme) bakın.
+
+Güncellemeleri yayımlamak ve bunlara abone olmak için [Laravel Mercure Broadcaster](https://github.com/mvanduijker/laravel-mercure-broadcaster) kütüphanesini kullanmanızı öneririz.
+Alternatif olarak, bunu saf PHP ve JavaScript ile yapmak için [Mercure belgesine](mercure.md) bakın.
+
 ### Bağımsız çalıştırılabilir dosyalarla Octane'i çalıştırma
 
 Laravel Octane uygulamalarını bağımsız çalıştırılabilir dosyalar olarak paketlemek bile mümkündür!
 
-Bunu yapmak için, [Octane'i doğru şekilde kurun](#laravel-octane) ve [önceki bölümde](#laravel-uygulamalarını-bağımsız-çalıştırılabilir-dosyalar-olarak-dağıtma) açıklanan adımları izleyin.
+Bunu yapmak için, [Octane'i doğru şekilde kurun](#laravel-octane) ve [Laravel uygulamalarını bağımsız çalıştırılabilir dosyalar olarak dağıtma bölümünde](#laravel-uygulamalarını-bağımsız-çalıştırılabilir-dosyalar-olarak-dağıtma) açıklanan adımları izleyin.
 
 Ardından, Octane üzerinden FrankenPHP'yi worker modunda başlatmak için şunu çalıştırın:
 
@@ -179,5 +228,6 @@ PATH="$PWD:$PATH" frankenphp php-cli artisan octane:frankenphp
 ```
 
 > [!CAUTION]
-> Komutun çalışması için, bağımsız ikili dosya mutlaka `frankenphp` olarak adlandırılmış olmalıdır,
+>
+> Komutun çalışması için, bağımsız ikili dosya **mutlaka** `frankenphp` olarak adlandırılmış olmalıdır,
 > çünkü Octane, yol üzerinde `frankenphp` adlı bir programın mevcut olmasını bekler.

@@ -1,3 +1,8 @@
+---
+title: FrankenPHP ile Go dilinde PHP uzantıları yazma
+description: "FrankenPHP kullanarak Go dilinde PHP uzantıları oluşturun: boilerplate kod için uzantı oluşturucu, PHP/Go dönüşümü için tür API'si ve goroutine desteği."
+---
+
 # Go ile PHP uzantıları yazma
 
 FrankenPHP ile **Go dilinde PHP uzantıları yazabilir**, bu da doğrudan PHP'den çağrılabilen **yüksek performanslı yerel işlevler** oluşturmanıza olanak tanır. Uygulamalarınız, mevcut veya yeni herhangi bir Go kütüphanesini ve **goroutine'lerin meşhur eşzamanlılık modelini doğrudan PHP kodunuzdan** kullanabilir.
@@ -20,7 +25,7 @@ Başlamak için en kolay yol olduğu için oluşturucu yaklaşımıyla başlayac
 FrankenPHP, yalnızca Go kullanarak **bir PHP uzantısı oluşturmanıza** olanak tanıyan bir araçla birlikte gelir. **C kodu yazmaya** veya doğrudan CGO kullanmaya gerek yok: FrankenPHP ayrıca, **PHP/C ve Go arasındaki tür dengeleme** konusunda endişelenmenize gerek kalmadan uzantılarınızı Go'da yazmanıza yardımcı olacak **genel bir tür API'si** içerir.
 
 > [!TIP]
-> Uzantıların Go'da sıfırdan nasıl yazılabileceğini anlamak isterseniz, oluşturucuyu kullanmadan bir PHP uzantısının Go'da nasıl yazılacağını gösteren manuel uygulama bölümünü okuyabilirsiniz.
+> Uzantıların Go'da sıfırdan nasıl yazılabileceğini anlamak isterseniz, oluşturucuyu kullanmadan bir PHP uzantısının Go'da nasıl yazılacağını gösteren aşağıdaki manuel uygulama bölümünü okuyabilirsiniz.
 
 Bu aracın **tam teşekküllü bir uzantı oluşturucu olmadığını** unutmayın. Go'da basit uzantılar yazmanıza yardımcı olmak için tasarlanmıştır, ancak PHP uzantılarının en gelişmiş özelliklerini sağlamaz. Daha **karmaşık ve optimize edilmiş** bir uzantı yazmanız gerekiyorsa, doğrudan bazı C kodu yazmanız veya CGO kullanmanız gerekebilir.
 
@@ -33,7 +38,7 @@ Aşağıdaki manuel uygulama bölümünde de belirtildiği gibi, [PHP kaynaklar�
 Go'da bir PHP uzantısı yazmanın ilk adımı yeni bir Go modülü oluşturmaktır. Bunu aşağıdaki komutu kullanarak yapabilirsiniz:
 
 ```console
-go mod init example.com/example
+go mod init example.com/myextension
 ```
 
 İkinci adım, sonraki adımlar için [PHP kaynaklarını edinmektir](https://www.php.net/downloads.php). Bunları edindikten sonra, Go modülünüzün içine değil, istediğiniz dizine açın:
@@ -44,9 +49,10 @@ tar xf php-*
 
 ### Uzantıyı yazma
 
-Yerel işlevinizi Go'da yazmak için her şey hazır. `stringext.go` adında yeni bir dosya oluşturun. İlk işlevimiz bir dizeyi argüman olarak, tekrar sayısını, dizeyi ters çevirip çevirmeyeceğini belirten bir boole değeri alacak ve sonuç dizeyi döndürecektir. Bu şöyle görünmelidir:
+Yerel işlevinizi Go'da yazmak için her şey hazır. `myextension.go` adında yeni bir dosya oluşturun. İlk işlevimiz bir dizeyi argüman olarak, tekrar sayısını, dizeyi ters çevirip çevirmeyeceğini belirten bir boole değeri alacak ve sonuç dizeyi döndürecektir. Bu şöyle görünmelidir:
 
 ```go
+// myextension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -80,14 +86,14 @@ Burada dikkat edilmesi gereken iki önemli nokta var:
 - `//export_php:function` yönerge yorumu, PHP'deki işlev imzasını tanımlar. Oluşturucu, PHP işlevini doğru parametreler ve dönüş türüyle nasıl oluşturacağını bu şekilde bilir;
 - İşlev bir `unsafe.Pointer` döndürmelidir. FrankenPHP, C ve Go arasındaki tür dengeleme konusunda size yardımcı olacak bir API sağlar.
 
-İlk nokta kendini açıklarken, ikincisi kavranması daha zor olabilir. Bu kılavuzda tür dengeleme konusuna daha derinlemesine bakalım.
+İlk nokta kendini açıklarken, ikincisi kavranması daha zor olabilir. Tür dengeleme konusunu bu kılavuzun ilerleyen bölümlerinde daha derinlemesine ele alıyoruz.
 
 ### Uzantıyı oluşturma
 
 İşte sihrin gerçekleştiği yer ve uzantınız artık oluşturulabilir. Oluşturucuyu aşağıdaki komutla çalıştırabilirsiniz:
 
 ```console
-GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extension.go
+GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init myextension.go
 ```
 
 > [!NOTE]
@@ -95,16 +101,16 @@ GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extensio
 
 Her şey yolunda giderse, projenizin dizini uzantınız için aşağıdaki dosyaları içermelidir:
 
-- **`my_extension.go`** - Orijinal kaynak dosyanız (değişmeden kalır)
-- **`my_extension_generated.go`** - İşlevlerinizi çağıran CGO sarıcılarıyla oluşturulan dosya
-- **`my_extension.stub.php`** - IDE otomatik tamamlama için PHP stub dosyası
-- **`my_extension_arginfo.h`** - PHP argüman bilgisi
-- **`my_extension.h`** - C başlık dosyası
-- **`my_extension.c`** - C uygulama dosyası
+- **`myextension.go`** - Orijinal kaynak dosyanız (değişmeden kalır)
+- **`myextension_generated.go`** - İşlevlerinizi çağıran CGO sarıcılarıyla oluşturulan dosya
+- **`myextension.stub.php`** - IDE otomatik tamamlama için PHP stub dosyası
+- **`myextension_arginfo.h`** - PHP argüman bilgisi
+- **`myextension.h`** - C başlık dosyası
+- **`myextension.c`** - C uygulama dosyası
 - **`README.md`** - Dokümantasyon
 
 > [!IMPORTANT]
-> **Kaynak dosyanız (`my_extension.go`) asla değiştirilmez.** Oluşturucu, orijinal işlevlerinizi çağıran CGO sarıcılarını içeren ayrı bir `_generated.go` dosyası oluşturur. Bu, kaynak dosyanızı oluşturulan kodun kirletmesi endişesi olmadan güvenle sürüm kontrolüne alabileceğiniz anlamına gelir.
+> **Kaynak dosyanız (`myextension.go`) asla değiştirilmez.** Oluşturucu, orijinal işlevlerinizi çağıran CGO sarıcılarını içeren ayrı bir `_generated.go` dosyası oluşturur. Bu, kaynak dosyanızı oluşturulan kodun kirletmesi endişesi olmadan güvenle sürüm kontrolüne alabileceğiniz anlamına gelir.
 
 ### Oluşturulan uzantıyı FrankenPHP'ye entegre etme
 
@@ -112,15 +118,13 @@ Uzantımız artık derlenmeye ve FrankenPHP'ye entegre edilmeye hazır. Bunu yap
 
 ```console
 CGO_ENABLED=1 \
-XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
+XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
 CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module/build
+    --with example.com/myextension
 ```
-
-Oluşturma adımı sırasında oluşturulan `/build` alt dizinini işaret ettiğinize dikkat edin. Ancak bu zorunlu değildir: oluşturulan dosyaları modül dizininize de kopyalayabilir ve doğrudan ona işaret edebilirsiniz.
 
 ### Oluşturulan uzantınızı test etme
 
@@ -138,7 +142,7 @@ echo $processor->process('Hello World', StringProcessor::MODE_LOWERCASE);  // "h
 echo $processor->process('Hello World', StringProcessor::MODE_UPPERCASE);  // "HELLO WORLD"
 ```
 
-Uzantınızı önceki bölümde gösterildiği gibi FrankenPHP'ye entegre ettikten sonra, bu test dosyasını `./frankenphp php-server` kullanarak çalıştırabilir ve uzantınızın çalıştığını görmelisiniz.
+Uzantınızı önceki bölümde gösterildiği gibi FrankenPHP'ye entegre ettikten sonra, bu test dosyasını `./frankenphp php-server` kullanarak çalıştırabilirsiniz; uzantınızın çalıştığını görmelisiniz.
 
 ### Tür dengeleme
 
@@ -158,7 +162,7 @@ Bu tablo, bilmeniz gerekenleri özetler:
 | `array`            | `map[string]any`              | ❌                | `frankenphp.GoMap()`                    | `frankenphp.PHPMap()`                    | ✅                      |
 | `array`            | `[]any`                       | ❌                | `frankenphp.GoPackedArray()`            | `frankenphp.PHPPackedArray()`            | ✅                      |
 | `mixed`            | `*C.zval`                     | ❌                | `frankenphp.GoValue()`                  | `frankenphp.PHPValue()`                  | ✅                      |
-| `callable`         | `*C.zval`                     | ❌                | -                                       | frankenphp.CallPHPCallable()             | ✅                      |
+| `callable`         | `*C.zval`                     | ❌                | -                                       | `frankenphp.CallPHPCallable()`     | ✅                      |
 | `object`           | `struct`                      | ❌                | _Henüz uygulanmadı_                      | _Henüz uygulanmadı_                       | ❌                      |
 
 > [!NOTE]
@@ -180,6 +184,7 @@ Sıra veya ilişkilendirme gerekli değilse, doğrudan bir dilim `[]any` veya s�
 **Go'da dizileri oluşturma ve işleme:**
 
 ```go
+// PHP dizileri ile Go haritaları/dilimleri arasında dönüştürme
 package example
 
 // #include <Zend/zend_types.h>
@@ -239,7 +244,7 @@ func process_data_unordered_map(arr *C.zend_array) unsafe.Pointer {
 // export_php:function process_data_packed(array $input): array
 func process_data_packed(arr *C.zend_array) unsafe.Pointer {
 	// PHP sıkıştırılmış dizisini Go'ya dönüştür
-	goSlice, err := frankenphp.GoPackedArray(unsafe.Pointer(arr))
+	goSlice, err := frankenphp.GoPackedArray[any](unsafe.Pointer(arr))
     if err != nil {
         // hatayı ele al
     }
@@ -264,13 +269,13 @@ func process_data_packed(arr *C.zend_array) unsafe.Pointer {
 
 ##### Mevcut metotlar: sıkıştırılmış ve ilişkisel
 
-- `frankenphp.PHPAssociativeArray(arr frankenphp.AssociativeArray) unsafe.Pointer` - Anahtar-değer çiftleri içeren sıralı bir PHP dizisine dönüştür
-- `frankenphp.PHPMap(arr map[string]any) unsafe.Pointer` - Bir haritayı anahtar-değer çiftleri içeren sırasız bir PHP dizisine dönüştür
-- `frankenphp.PHPPackedArray(slice []any) unsafe.Pointer` - Bir dilimi yalnızca indekslenmiş değerlere sahip bir PHP sıkıştırılmış dizisine dönüştür
-- `frankenphp.GoAssociativeArray(arr unsafe.Pointer, ordered bool) frankenphp.AssociativeArray` - Bir PHP dizisini sıralı bir Go `AssociativeArray`'e (sıralı harita) dönüştür
-- `frankenphp.GoMap(arr unsafe.Pointer) map[string]any` - Bir PHP dizisini sırasız bir Go haritasına dönüştür
-- `frankenphp.GoPackedArray(arr unsafe.Pointer) []any` - Bir PHP dizisini bir Go dilimine dönüştür
-- `frankenphp.IsPacked(zval *C.zend_array) bool` - Bir PHP dizisinin sıkıştırılmış (yalnızca indekslenmiş) mı yoksa ilişkisel (anahtar-değer çiftleri) mi olduğunu kontrol et
+- `frankenphp.PHPAssociativeArray[T any](arr frankenphp.AssociativeArray[T]) unsafe.Pointer` - Anahtar-değer çiftleri içeren sıralı bir PHP dizisine dönüştür
+- `frankenphp.PHPMap[T any](arr map[string]T) unsafe.Pointer` - Bir haritayı anahtar-değer çiftleri içeren sırasız bir PHP dizisine dönüştür
+- `frankenphp.PHPPackedArray[T any](slice []T) unsafe.Pointer` - Bir dilimi yalnızca indekslenmiş değerlere sahip bir PHP sıkıştırılmış dizisine dönüştür
+- `frankenphp.GoAssociativeArray[T any](arr unsafe.Pointer) (frankenphp.AssociativeArray[T], error)` - Bir PHP dizisini sıralı bir Go `AssociativeArray`'e (sıralı harita) dönüştür
+- `frankenphp.GoMap[T any](arr unsafe.Pointer) (map[string]T, error)` - Bir PHP dizisini sırasız bir Go haritasına dönüştür
+- `frankenphp.GoPackedArray[T any](arr unsafe.Pointer) ([]T, error)` - Bir PHP dizisini bir Go dilimine dönüştür
+- `frankenphp.IsPacked(arr unsafe.Pointer) bool` - Bir PHP dizisinin sıkıştırılmış (yalnızca indekslenmiş) mı yoksa ilişkisel (anahtar-değer çiftleri) mi olduğunu kontrol et
 
 ### Çağrılabilirlerle çalışma
 
@@ -279,6 +284,7 @@ FrankenPHP, `frankenphp.CallPHPCallable` yardımcısını kullanarak PHP çağr�
 Bunu göstermek için, çağrılabilir ve bir dizi alan, çağrılabiliri dizinin her öğesine uygulayan ve sonuçlarla yeni bir dizi döndüren kendi `array_map()` işlevimizi oluşturalım:
 
 ```go
+// Go'da tanımlanan bir uzantı işlevinden bir PHP çağrılabilirini çağırma
 // export_php:function my_array_map(array $data, callable $callback): array
 func my_array_map(arr *C.zend_array, callback *C.zval) unsafe.Pointer {
 	goSlice, err := frankenphp.GoPackedArray[any](unsafe.Pointer(arr))
@@ -310,21 +316,23 @@ $result = my_array_map(['hello', 'world'], 'strtoupper');
 
 ### Yerel bir PHP sınıfı bildirme
 
-Oluşturucu, Go struct'ları olarak **saydam sınıfları** bildirmeyi destekler, bunlar PHP nesneleri oluşturmak için kullanılabilir. Bir PHP sınıfı tanımlamak için `//export_php:class` yönerge yorumunu kullanabilirsiniz. Örneğin:
+Oluşturucu, Go struct'ları olarak **opak sınıfları** bildirmeyi destekler, bunlar PHP nesneleri oluşturmak için kullanılabilir. Bir PHP sınıfı tanımlamak için `//export_php:class` yönerge yorumunu kullanabilirsiniz. Örneğin:
 
 ```go
+// Bir Go struct'ına dayanan PHP sınıfı bildirme
 package example
 
 //export_php:class User
 type UserStruct struct {
-    Name string
-    Age  int
+    Name   string
+    Age    int
+    Active bool
 }
 ```
 
-#### Saydam sınıflar nelerdir?
+#### Opak sınıflar nelerdir?
 
-**Saydam sınıflar**, dahili yapının (özelliklerin) PHP kodundan gizlendiği sınıflardır. Bu şu anlama gelir:
+**Opak sınıflar**, dahili yapının (özelliklerin) PHP kodundan gizlendiği sınıflardır. Bu şu anlama gelir:
 
 - **Doğrudan özellik erişimi yok**: PHP'den doğrudan özellik okuyamaz veya yazamazsınız (`$user->name` çalışmaz)
 - **Yalnızca metot arayüzü** - Tüm etkileşimler tanımladığınız metotlar aracılığıyla gerçekleşmelidir
@@ -336,9 +344,10 @@ Bu yaklaşım, daha iyi kapsülleme sağlar ve PHP kodunun Go nesnelerinizin dah
 
 #### Sınıflara metot ekleme
 
-Özellikler doğrudan erişilemediği için, saydam sınıflarınızla etkileşim kurmak için **metotlar tanımlamanız gerekir**. Davranışı tanımlamak için `//export_php:method` yönergesini kullanın:
+Özellikler doğrudan erişilemediği için, opak sınıflarınızla etkileşim kurmak için **metotlar tanımlamanız gerekir**. Davranışı tanımlamak için `//export_php:method` yönergesini kullanın:
 
 ```go
+// Go'ya dayanan bir PHP sınıfında metotlar tanımlama
 package example
 
 // #include <Zend/zend_types.h>
@@ -351,8 +360,9 @@ import (
 
 //export_php:class User
 type UserStruct struct {
-    Name string
-    Age  int
+    Name   string
+    Age    int
+    Active bool
 }
 
 //export_php:method User::getName(): string
@@ -381,6 +391,7 @@ func (us *UserStruct) SetNamePrefix(prefix *C.zend_string) {
 Oluşturucu, PHP imzalarında `?` önekini kullanarak null olabilir parametreleri destekler. Bir parametre null olabilir olduğunda, Go işlevinizde bir işaretçiye dönüşür ve PHP'de değerin `null` olup olmadığını kontrol etmenizi sağlar:
 
 ```go
+// Bir Go metodunda null olabilir PHP parametrelerini işleme
 package example
 
 // #include <Zend/zend_types.h>
@@ -393,17 +404,17 @@ import (
 
 //export_php:method User::updateInfo(?string $name, ?int $age, ?bool $active): void
 func (us *UserStruct) UpdateInfo(name *C.zend_string, age *int64, active *bool) {
-    // İsim sağlandıysa kontrol et (null değilse)
+    // İsmin sağlanıp sağlanmadığını kontrol et (null değil)
     if name != nil {
         us.Name = frankenphp.GoString(unsafe.Pointer(name))
     }
 
-    // Yaş sağlandıysa kontrol et (null değilse)
+    // Yaşın sağlanıp sağlanmadığını kontrol et (null değil)
     if age != nil {
         us.Age = int(*age)
     }
 
-    // Aktif sağlandıysa kontrol et (null değilse)
+    // Aktifin sağlanıp sağlanmadığını kontrol et (null değil)
     if active != nil {
         us.Active = *active
     }
@@ -421,7 +432,7 @@ func (us *UserStruct) UpdateInfo(name *C.zend_string, age *int64, active *bool) 
 >
 > Şu anda, sınıf metotlarının aşağıdaki sınırlamaları vardır. **Nesneler** parametre türleri veya dönüş türleri olarak **desteklenmez**. **Diziler** hem parametreler hem de dönüş türleri için **tamamen desteklenir**. Desteklenen türler: `string`, `int`, `float`, `bool`, `array` ve `void` (dönüş türü için). Tüm skaler türler (`?string`, `?int`, `?float`, `?bool`) için **null olabilir parametre türleri tamamen desteklenir**.
 
-Uzantıyı oluşturduktan sonra, sınıfı ve metotlarını PHP'de kullanmanıza izin verilecektir. Özelliklere doğrudan erişemeyeceğinizi unutmayın:
+Uzantıyı oluşturduktan sonra, sınıfı ve metotlarını PHP'de kullanmanıza izin verilecektir. **Özelliklere doğrudan erişemeyeceğinizi** unutmayın:
 
 ```php
 <?php
@@ -455,6 +466,7 @@ Oluşturucu, Go sabitlerini PHP'ye aktarmayı iki yönerge kullanarak destekler:
 Genel PHP sabitleri oluşturmak için `//export_php:const` yönergesini kullanın:
 
 ```go
+// Go'dan genel PHP sabitlerini dışa aktarma
 package example
 
 //export_php:const
@@ -471,6 +483,7 @@ const (
 ```
 
 > [!NOTE]
+>
 > PHP sabitleri, Go sabitinin adını alacaktır, bu nedenle büyük harfler kullanılması önerilir.
 
 #### Sınıf sabitleri
@@ -478,6 +491,7 @@ const (
 Belirli bir PHP sınıfına ait sabitler oluşturmak için `//export_php:classconst ClassName` yönergesini kullanın:
 
 ```go
+// Go'dan PHP sınıf sabitlerini dışa aktarma
 package example
 
 //export_php:classconst User
@@ -498,6 +512,7 @@ const (
 ```
 
 > [!NOTE]
+>
 > Tıpkı genel sabitler gibi, sınıf sabitleri de Go sabitinin adını alacaktır.
 
 Sınıf sabitlerine PHP'de sınıf adı kapsamı kullanılarak erişilebilir:
@@ -520,6 +535,7 @@ Yönerge, dizeler, tam sayılar, boole değerleri, ondalıklı sayılar ve iota 
 Sabitleri Go kodunda alıştığınız gibi kullanabilirsiniz. Örneğin, daha önce bildirdiğimiz `repeat_this()` işlevini alıp son argümanı bir tam sayıya çevirelim:
 
 ```go
+// İşlevleri, sınıfları, metotları ve sabitleri tek bir uzantıda birleştirme
 package example
 
 // #include <Zend/zend_types.h>
@@ -588,6 +604,7 @@ Oluşturucu, PHP uzantınızın işlevlerini, sınıflarını ve sabitlerini `//
 Tüm dışa aktarılan sembolleri belirli bir ad alanı altına yerleştirmek için Go dosyanızın en üstünde `//export_php:namespace` yönergesini kullanın:
 
 ```go
+// Dışa aktarılan sembolleri bir PHP ad alanı altına yerleştirme
 //export_php:namespace My\Extension
 package example
 
@@ -599,7 +616,7 @@ import (
 
 //export_php:function hello(): string
 func hello() string {
-    return "My\\Extension ad alanından Merhaba!"
+    return "Hello from My\\Extension namespace!"
 }
 
 //export_php:class User
@@ -623,7 +640,7 @@ Bir ad alanı bildirildiğinde, tüm işlevler, sınıflar ve sabitler PHP'de bu
 ```php
 <?php
 
-echo My\Extension\hello(); // "My\Extension ad alanından Merhaba!"
+echo My\Extension\hello(); // "Hello from My\Extension namespace!"
 
 $user = new My\Extension\User();
 echo $user->getName(); // "John Doe"
@@ -651,8 +668,10 @@ Go'da yeni bir yerel işlev tanımlayan basit bir PHP uzantısının nasıl yaz�
 Modülünüzde, PHP'den çağrılacak yeni bir yerel işlev tanımlamanız gerekir. Bunu yapmak için, örneğin `extension.go` adında bir dosya oluşturun ve aşağıdaki kodu ekleyin:
 
 ```go
+// extension.go
 package example
 
+// #cgo linux CFLAGS: -D_GNU_SOURCE
 // #include "extension.h"
 import "C"
 import (
@@ -669,7 +688,7 @@ func init() {
 //export go_print_something
 func go_print_something() {
 	go func() {
-		slog.Info("Merhaba bir goroutine'den!")
+		slog.Info("Hello from a goroutine!")
 	}()
 }
 ```
@@ -684,6 +703,7 @@ PHP'nin işlevimizi çağırmasına izin vermek için karşılık gelen bir PHP 
 
 ```php
 <?php
+// extension.stub.php
 
 /** @generate-class-entries */
 
@@ -705,6 +725,7 @@ Bu betik, PHP'nin işlevimizi nasıl tanımlayacağını ve çağıracağını b
 Şimdi, Go ve C arasında köprü yazmamız gerekiyor. Modül dizininizde `extension.h` adında bir dosya oluşturun ve içine aşağıdaki içeriği ekleyin:
 
 ```c
+// extension.h
 #ifndef _EXTENSION_H
 #define _EXTENSION_H
 
@@ -724,6 +745,7 @@ Ardından, aşağıdaki adımları gerçekleştirecek `extension.c` adında bir 
 Gerekli başlıkları dahil ederek başlayalım:
 
 ```c
+// extension.c
 #include <php.h>
 #include "extension.h"
 #include "extension_arginfo.h"
@@ -772,6 +794,7 @@ Yeni PHP işlevini tanımlamak için `extension.stub.php` dosyamızı yeni işle
 
 ```php
 <?php
+// extension.stub.php
 
 /** @generate-class-entries */
 
@@ -779,7 +802,7 @@ Yeni PHP işlevini tanımlamak için `extension.stub.php` dosyamızı yeni işle
  * Bir dizeyi büyük harfe dönüştürür.
  *
  * @param string $string Dönüştürülecek dize.
- * @return string Dizinin büyük harfli versiyonu.
+ * @return string Dizenin büyük harfli versiyonu.
  */
 function go_upper(string $string): string {}
 ```
@@ -790,6 +813,7 @@ function go_upper(string $string): string {}
 Stub dosyasını `gen_stub.php` betiğiyle yeniden oluşturarak, `extension_arginfo.h` dosyası şöyle görünmelidir:
 
 ```c
+// extension_arginfo.h (oluşturulan)
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_go_upper, 0, 1, IS_STRING, 0)
     ZEND_ARG_TYPE_INFO(0, string, IS_STRING, 0)
 ZEND_END_ARG_INFO()
@@ -811,6 +835,7 @@ Go işleviniz doğrudan bir PHP dizesini parametre olarak kabul edemez. Onu bir 
 Başlık dosyası basit kalır:
 
 ```c
+// extension.h
 #ifndef _EXTENSION_H
 #define _EXTENSION_H
 
@@ -846,6 +871,7 @@ Yapılacak tek bir şey kaldı: `go_upper` işlevini Go'da uygulamak.
 Go işlevimiz parametre olarak bir `*C.zend_string` alacak, FrankenPHP'nin yardımcı işlevini kullanarak onu bir Go dizesine dönüştürecek, işleyecek ve sonucu yeni bir `*C.zend_string` olarak döndürecektir. Yardımcı işlevler, tüm bellek yönetimi ve dönüştürme karmaşıklığını bizim için halleder.
 
 ```go
+// extension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -881,12 +907,12 @@ Uzantımız artık derlenmeye ve FrankenPHP'ye entegre edilmeye hazır. Bunu yap
 
 ```console
 CGO_ENABLED=1 \
-XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
+XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
 CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 İşte bu kadar! Uzantınız artık FrankenPHP'ye entegre edilmiştir ve PHP kodunuzda kullanılabilir.
@@ -905,4 +931,4 @@ go_print();
 echo go_upper("hello world") . "\n";
 ```
 
-Şimdi FrankenPHP'yi bu dosya ile `./frankenphp php-server` komutunu kullanarak çalıştırabilir ve uzantınızın çalıştığını görmelisiniz.
+Şimdi FrankenPHP'yi bu dosya ile `./frankenphp php-server` komutunu kullanarak çalıştırabilirsiniz; uzantınızın çalıştığını görmelisiniz.

@@ -181,6 +181,57 @@ func TestMissingScript(t *testing.T) {
 	}, nil)
 }
 
+func TestCachedScriptBecomesUnavailable(t *testing.T) {
+	for _, validateTimestamps := range []string{"0", "1"} {
+		t.Run("validate_timestamps="+validateTimestamps, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+
+			script := filepath.Join(dir, "index.php")
+			require.NoError(t, os.WriteFile(script, []byte("<?php echo 'ok';"), 0o644))
+			// opcache doesn't cache files modified less than 2 seconds ago
+			old := time.Now().Add(-time.Hour)
+			require.NoError(t, os.Chtimes(script, old, old))
+
+			require.NoError(t, frankenphp.Init(frankenphp.WithNumThreads(1), frankenphp.WithPhpIni(map[string]string{
+				"opcache.enable":              "1",
+				"opcache.validate_timestamps": validateTimestamps,
+			})))
+			t.Cleanup(frankenphp.Shutdown)
+
+			get := func() (int, string) {
+				req, err := frankenphp.NewRequestWithContext(
+					httptest.NewRequest(http.MethodGet, "http://example.com/index.php", nil),
+					frankenphp.WithRequestDocumentRoot(dir, false),
+				)
+				require.NoError(t, err)
+				w := httptest.NewRecorder()
+				require.NoError(t, frankenphp.ServeHTTP(w, req))
+
+				return w.Code, w.Body.String()
+			}
+
+			for range 2 {
+				code, body := get()
+				require.Equal(t, http.StatusOK, code)
+				require.Equal(t, "ok", body)
+			}
+
+			if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+				require.NoError(t, os.Chmod(script, 0))
+				code, body := get()
+				assert.Equal(t, http.StatusForbidden, code)
+				assert.Equal(t, "Access denied.\n", body)
+			}
+
+			require.NoError(t, os.Remove(script))
+			code, body := get()
+			assert.Equal(t, http.StatusNotFound, code)
+			assert.Equal(t, "No input file specified.\n", body)
+		})
+	}
+}
+
 func TestEnvVarsInPhpIni(t *testing.T) {
 	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
 		body, _ := testGet("http://example.com/ini.php?key=default_socket_timeout", handler, t)
@@ -2010,4 +2061,195 @@ func TestOutOfMemoryDuringRequestStartup(t *testing.T) {
 	})
 
 	assert.NotContains(t, buf.String(), "Restarting unhealthy thread")
+}
+
+func TestEmptyProcessEnvironmentLifecycle(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestEmptyProcessEnvironmentLifecycleChild$", "-test.v")
+	cmd.Env = append(os.Environ(), "FRANKENPHP_EMPTY_ENV_CHILD=1")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+}
+
+func TestEmptyProcessEnvironmentLifecycleChild(t *testing.T) {
+	if os.Getenv("FRANKENPHP_EMPTY_ENV_CHILD") != "1" {
+		t.Skip("helper subprocess for TestEmptyProcessEnvironmentLifecycle")
+	}
+
+	os.Clearenv()
+
+	checkOnce := func() {
+		require.NoError(t, frankenphp.Init(
+			frankenphp.WithNumThreads(1),
+			frankenphp.WithPhpIni(map[string]string{"variables_order": "EGPCS"}),
+		))
+		defer frankenphp.Shutdown()
+
+		for range 2 {
+			req := httptest.NewRequest(http.MethodGet, "http://example.com/empty-env.php", nil)
+			req, err := frankenphp.NewRequestWithContext(req, frankenphp.WithRequestDocumentRoot(testDataDir, false))
+			require.NoError(t, err)
+			w := httptest.NewRecorder()
+			require.NoError(t, frankenphp.ServeHTTP(w, req))
+			require.Equal(t, http.StatusOK, w.Code)
+
+			var res map[string]any
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+			assert.Equal(t, []any{}, res["getenv"])
+			assert.Equal(t, []any{}, res["env"])
+			assert.Equal(t, "CGI/1.1", res["gateway_interface"])
+			assert.Equal(t, "FrankenPHP", res["server_software"])
+			assert.Equal(t, "", res["auth_type"])
+			assert.Equal(t, "", res["remote_ident"])
+			assert.Nil(t, res["mutated_server"])
+		}
+	}
+
+	// Run across an in-process Shutdown/Init cycle to verify the empty immutable
+	// snapshots remain valid after restart.
+	checkOnce()
+	checkOnce()
+}
+
+func TestImmutableServerEnvBaseScenarios(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestImmutableServerEnvBaseScenariosChild$", "-test.v")
+	env := append(os.Environ(),
+		"FRANKENPHP_IMMUTABLE_BASE_CHILD=1",
+		// Collide with static CGI keys to verify CGI defaults still win over OS env.
+		"GATEWAY_INTERFACE=from-os-env",
+		"SERVER_SOFTWARE=from-os-env",
+	)
+	for i := range 50 {
+		env = append(env, fmt.Sprintf("IMMUTABLE_TEST_VAR_%d=val_%d", i, i))
+	}
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+}
+
+func TestImmutableServerEnvBaseScenariosChild(t *testing.T) {
+	if os.Getenv("FRANKENPHP_IMMUTABLE_BASE_CHILD") != "1" {
+		t.Skip("helper subprocess for TestImmutableServerEnvBaseScenarios")
+	}
+
+	for _, tc := range []struct {
+		name           string
+		worker         bool
+		variablesOrder string
+		jit            string
+		expectEnv      bool
+	}{
+		{"regular_EGPCS_jit1", false, "EGPCS", "1", true},
+		{"regular_EGPCS_jit0", false, "EGPCS", "0", true},
+		{"regular_GPCS_jit1", false, "GPCS", "1", false},
+		{"regular_S_jit0", false, "S", "0", false},
+		{"worker_EGPCS_jit1", true, "EGPCS", "1", true},
+		{"worker_EGPCS_jit0", true, "EGPCS", "0", true},
+		{"worker_GPCS_jit1", true, "GPCS", "1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			initOpts := []frankenphp.Option{
+				frankenphp.WithPhpIni(map[string]string{
+					"variables_order":  tc.variablesOrder,
+					"auto_globals_jit": tc.jit,
+				}),
+			}
+			script := "/server-env-scenarios.php"
+			if tc.worker {
+				script = "/worker-server-env-scenarios.php"
+				initOpts = append(initOpts,
+					frankenphp.WithNumThreads(2),
+					frankenphp.WithWorkers("immutable-base", filepath.Join(testDataDir, "worker-server-env-scenarios.php"), 1),
+				)
+			} else {
+				initOpts = append(initOpts, frankenphp.WithNumThreads(1))
+			}
+
+			require.NoError(t, frankenphp.Init(initOpts...))
+			defer frankenphp.Shutdown()
+
+			for _, reqCase := range []struct {
+				name       string
+				numHeaders int
+				auth       bool
+				prepEnv    map[string]string
+			}{
+				// Exercises small (<= base_size>>1), medium (fast dup), and large (> base_size) HashTable classes,
+				// plus Basic Auth and per-request prepared_env override/isolation.
+				{"0_headers", 0, false, nil},
+				{"10_headers_fast_dup", 10, false, nil},
+				{"80_headers_overflow", 80, false, nil},
+				{"basic_auth_and_prepared_env", 10, true, map[string]string{"PREPARED_OVERRIDE": "req-only", "SERVER_SOFTWARE": "override-sw"}},
+				{"post_mutation_isolation", 10, false, nil},
+			} {
+				req := httptest.NewRequest(http.MethodGet, "http://example.com"+script, nil)
+				for i := range reqCase.numHeaders {
+					req.Header.Set(fmt.Sprintf("X-Custom-%d", i), fmt.Sprintf("hv-%d", i))
+				}
+				if reqCase.auth {
+					req.SetBasicAuth("alice", "secret")
+				}
+				reqOpts := []frankenphp.RequestOption{frankenphp.WithRequestDocumentRoot(testDataDir, false)}
+				if reqCase.prepEnv != nil {
+					reqOpts = append(reqOpts, frankenphp.WithRequestEnv(reqCase.prepEnv))
+				}
+				req, err := frankenphp.NewRequestWithContext(req, reqOpts...)
+				require.NoError(t, err)
+
+				w := httptest.NewRecorder()
+				require.NoError(t, frankenphp.ServeHTTP(w, req))
+				require.Equal(t, http.StatusOK, w.Code)
+
+				var res map[string]any
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+				assert.Equal(t, "CGI/1.1", res["gateway_interface"], reqCase.name)
+				if reqCase.prepEnv != nil {
+					assert.Equal(t, "override-sw", res["server_software"], reqCase.name)
+					assert.Equal(t, "req-only", res["prepared_override"], reqCase.name)
+					assert.Equal(t, "req-only", res["prepared_getenv"], reqCase.name)
+				} else {
+					assert.Equal(t, "FrankenPHP", res["server_software"], reqCase.name)
+					assert.Nil(t, res["prepared_override"], reqCase.name)
+					assert.Equal(t, false, res["prepared_getenv"], reqCase.name)
+				}
+				assert.Equal(t, "", res["auth_type"], reqCase.name)
+				assert.Equal(t, "", res["remote_ident"], reqCase.name)
+				assert.Equal(t, true, res["has_request_time"], reqCase.name)
+				assert.Equal(t, "val_0", res["os_var_0"], reqCase.name)
+				assert.Equal(t, "val_49", res["os_var_49"], reqCase.name)
+				if tc.expectEnv {
+					assert.Equal(t, "val_0", res["env_var_0"], reqCase.name)
+					assert.GreaterOrEqual(t, int(res["env_count"].(float64)), 50, reqCase.name)
+				} else {
+					assert.Nil(t, res["env_var_0"], reqCase.name)
+					if !tc.worker {
+						assert.Equal(t, float64(0), res["env_count"], reqCase.name)
+					}
+				}
+				if reqCase.auth {
+					assert.Equal(t, "alice", res["php_auth_user"], reqCase.name)
+					assert.Equal(t, "secret", res["php_auth_pw"], reqCase.name)
+					assert.Equal(t, "alice", res["remote_user"], reqCase.name)
+				} else {
+					assert.Nil(t, res["php_auth_user"], reqCase.name)
+					assert.Nil(t, res["php_auth_pw"], reqCase.name)
+				}
+				if reqCase.numHeaders > 0 {
+					assert.Equal(t, "hv-0", res["custom_header_0"], reqCase.name)
+				} else {
+					assert.Nil(t, res["custom_header_0"], reqCase.name)
+				}
+				if reqCase.numHeaders >= 80 {
+					assert.Equal(t, "hv-79", res["custom_header_79"], reqCase.name)
+				} else {
+					assert.Nil(t, res["custom_header_79"], reqCase.name)
+				}
+				assert.Nil(t, res["mutated_server"], reqCase.name)
+				// In worker mode, $_ENV and putenv() intentionally persist across requests; in regular mode both reset.
+				if !tc.worker {
+					assert.Nil(t, res["mutated_env"], reqCase.name)
+					assert.Equal(t, false, res["putenv_leak"], reqCase.name)
+				}
+			}
+		})
+	}
 }

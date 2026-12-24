@@ -52,7 +52,6 @@ type threadHandler interface {
 func newPHPThread(threadIndex int) *phpThread {
 	return &phpThread{
 		threadIndex: threadIndex,
-		requestChan: make(chan *frankenPHPContext),
 		state:       state.NewThreadState(),
 	}
 }
@@ -142,24 +141,39 @@ func (thread *phpThread) releaseAfterFailedReboot(handler threadHandler) {
 	globalLogger.LogAttrs(globalCtx, slog.LevelError, "unable to restart PHP thread", slog.Int("thread", thread.threadIndex), slog.String("name", handler.name()), slog.Any("error", ErrThreadCreation))
 
 	mt := mainThread
+	var (
+		size int
+		pool func() []*phpThread
+		add  func() (*phpThread, error)
+	)
 	switch handler := handler.(type) {
 	case *regularThread:
-		detachRegularThread(thread)
-		go restoreThread(mt, numRegularThreads, regularThreadsSnapshot, addRegularThread)
+		regularThreads.detach(thread)
+		size, pool, add = numRegularThreads, regularThreads.snapshot, addRegularThread
 	case *workerThread:
 		w := handler.worker
 		if w.onThreadShutdown != nil {
 			w.onThreadShutdown(thread.threadIndex)
 		}
-		w.detachThread(thread)
-		go restoreThread(mt, w.num, w.threadsSnapshot, func() (*phpThread, error) { return addWorkerThread(w) })
+		w.threads.detach(thread)
+		size, pool, add = w.num, w.threads.snapshot, func() (*phpThread, error) { return addWorkerThread(w) }
 	}
 
+	// before the restore, so that its report no longer counts this thread
 	thread.state.Set(state.Reserved)
+	if add != nil {
+		go restoreThread(mt, size, pool, add)
+	}
 }
 
 // restoreThread keeps trying to bring a pool back to its configured size, so pools without autoscaling recover
 func restoreThread(mt *phpMainThread, size int, pool func() []*phpThread, add func() (*phpThread, error)) {
+	scalingMu.Lock()
+	if mt.state.Is(state.Ready) {
+		reportTotalThreads()
+	}
+	scalingMu.Unlock()
+
 	for delay := maxThreadCreationRetryDelay; ; delay = min(2*delay, maxThreadRestoreDelay) {
 		select {
 		case <-mt.done:
@@ -168,7 +182,14 @@ func restoreThread(mt *phpMainThread, size int, pool func() []*phpThread, add fu
 		}
 
 		scalingMu.Lock()
-		if !mt.state.Is(state.Ready) || poolRestored(size, pool()) {
+		if !mt.state.Is(state.Ready) {
+			scalingMu.Unlock()
+
+			return
+		}
+
+		if poolRestored(size, pool()) {
+			reportTotalThreads()
 			scalingMu.Unlock()
 
 			return
@@ -186,6 +207,7 @@ func restoreThread(mt *phpMainThread, size int, pool func() []*phpThread, add fu
 		}
 
 		globalLogger.LogAttrs(globalCtx, slog.LevelInfo, "PHP thread restored", slog.Int("thread", thread.threadIndex), slog.String("name", thread.name()))
+		reportTotalThreads()
 		scalingMu.Unlock()
 
 		return
@@ -266,7 +288,7 @@ func (thread *phpThread) waitForExit(exitStates ...state.State) {
 
 // setHandler changes the thread handler safely
 // must be called from outside the PHP thread
-func (thread *phpThread) setHandler(handler threadHandler) {
+func (thread *phpThread) setHandler(handler threadHandler, pool *threadPool) {
 	thread.handlerMu.Lock()
 	defer thread.handlerMu.Unlock()
 
@@ -279,6 +301,13 @@ func (thread *phpThread) setHandler(handler threadHandler) {
 
 	thread.state.WaitFor(state.TransitionInProgress)
 	thread.handler = handler
+	// Change requestChan only after detach and before attach. publishLocked reads
+	// it while attached, and stale snapshots must never reach the new handler.
+	thread.requestChan = nil
+	if pool != nil {
+		thread.requestChan = make(chan *frankenPHPContext)
+		pool.attach(thread)
+	}
 	thread.drainChan = make(chan struct{})
 	thread.state.Set(state.TransitionComplete)
 }

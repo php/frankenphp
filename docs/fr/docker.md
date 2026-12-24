@@ -1,8 +1,14 @@
+---
+title: "Image Docker de FrankenPHP : construire, configurer, étendre"
+description: Construisez des images Docker FrankenPHP personnalisées, installez des extensions PHP et des modules Caddy, exécutez-les sans être root, renforcez-les avec distroless et activez le mode worker par défaut.
+---
+
 # Création d'une image Docker personnalisée
 
-Les images Docker de [FrankenPHP](https://hub.docker.com/r/dunglas/frankenphp) sont basées sur les [images PHP officielles](https://hub.docker.com/_/php/). Des variantes Debian et Alpine Linux sont fournies pour les architectures populaires. Les variantes Debian sont recommandées.
+Les [images Docker de FrankenPHP](https://hub.docker.com/r/dunglas/frankenphp) sont basées sur les [images PHP officielles](https://hub.docker.com/_/php/). Des variantes Debian et Alpine Linux sont fournies pour les architectures populaires. Les variantes Debian sont recommandées.
 
-Des variantes pour PHP 8.2, 8.3, 8.4 et 8.5 sont disponibles. [Parcourir les tags](https://hub.docker.com/r/dunglas/frankenphp/tags).
+Des variantes pour PHP 8.2, 8.3, 8.4, 8.5 et 8.6 sont disponibles.
+Comme les images officielles, les variantes PHP 8.6 n'incluent plus l'extension `mbstring` ni PECL : [installez-les](#comment-installer-plus-dextensions-php) avec `install-php-extensions`.
 
 Les tags suivent le pattern suivant : `dunglas/frankenphp:<frankenphp-version>-php<php-version>-<os>`
 
@@ -11,7 +17,7 @@ Les tags suivent le pattern suivant : `dunglas/frankenphp:<frankenphp-version>-p
 
 [Parcourir les tags](https://hub.docker.com/r/dunglas/frankenphp/tags).
 
-## Comment utiliser les images
+## Comment utiliser les images Docker de FrankenPHP
 
 Créez un `Dockerfile` dans votre projet :
 
@@ -28,13 +34,13 @@ docker build -t my-php-app .
 docker run -it --rm --name my-running-app my-php-app
 ```
 
-## Comment ajuster la configuration
+## Comment ajuster la configuration Docker de FrankenPHP
 
 Pour une meilleure expérience initiale, un [`Caddyfile` par défaut](https://github.com/php/frankenphp/blob/main/caddy/frankenphp/Caddyfile) contenant des variables d'environnement communément utilisées est fourni dans l'image.
 
 ## Comment installer plus d'extensions PHP
 
-Le script [`docker-php-extension-installer`](https://github.com/mlocati/docker-php-extension-installer) est fourni dans l'image de base. L'ajout d'extensions PHP supplémentaires se fait de cette manière :
+L'outil [`install-php-extensions`](https://github.com/mlocati/install-php-extensions) est fourni dans l'image de base. L'ajout d'extensions PHP supplémentaires se fait de cette manière :
 
 ```dockerfile
 FROM dunglas/frankenphp
@@ -63,7 +69,7 @@ COPY --from=caddy:builder /usr/bin/xcaddy /usr/bin/xcaddy
 # CGO doit être activé pour construire FrankenPHP
 RUN CGO_ENABLED=1 \
     XCADDY_SETCAP=1 \
-    XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
+    XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
     CGO_CFLAGS=$(php-config --includes) \
     CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
     xcaddy build \
@@ -112,7 +118,7 @@ docker run -v $PWD:/app/public -p 80:80 -p 443:443 -p 443:443/udp --tty my-php-a
 
 > [!TIP]
 >
-> L'option --tty permet d'avoir des logs lisibles par un humain au lieu de logs JSON.
+> L'option `--tty` permet d'avoir des logs lisibles par un humain au lieu de logs JSON.
 
 Avec Docker Compose :
 
@@ -154,13 +160,14 @@ FROM dunglas/frankenphp
 
 ARG USER=appuser
 
-RUN \
-	# Utilisez "adduser -D ${USER}" pour les distributions basées sur Alpine
-	useradd ${USER}; \
+RUN <<-EOF
+	# Utiliser "adduser -D ${USER}" pour les distributions basées sur Alpine
+	useradd ${USER}
 	# Ajouter la capacité supplémentaire de se lier aux ports 80 et 443
-	setcap CAP_NET_BIND_SERVICE=+eip /usr/local/bin/frankenphp; \
+	setcap CAP_NET_BIND_SERVICE=+eip /usr/local/bin/frankenphp
 	# Donner l'accès en écriture à /config/caddy et /data/caddy
 	chown -R ${USER}:${USER} /config/caddy /data/caddy
+EOF
 
 USER ${USER}
 ```
@@ -176,13 +183,14 @@ FROM dunglas/frankenphp
 
 ARG USER=appuser
 
-RUN \
-	# Utiliser "adduser -D ${USER}" pour les distros basées sur Alpine
-	useradd ${USER}; \
+RUN <<-EOF
+	# Utiliser "adduser -D ${USER}" pour les distributions basées sur Alpine
+	useradd ${USER}
 	# Supprimer la capacité par défaut
-	setcap -r /usr/local/bin/frankenphp; \
-	# Donner un accès en écriture à /config/caddy et /data/caddy
+	setcap -r /usr/local/bin/frankenphp
+	# Donner l'accès en écriture à /config/caddy et /data/caddy
 	chown -R ${USER}:${USER} /config/caddy /data/caddy
+EOF
 
 USER ${USER}
 ```
@@ -190,12 +198,15 @@ USER ${USER}
 Ensuite, définissez la variable d'environnement `SERVER_NAME` pour utiliser un port non privilégié.
 Exemple : `:8000`
 
-## Mises à jour
+## Mises à jour des images Docker de FrankenPHP
 
 Les images Docker sont construites :
 
 - lorsqu'une nouvelle version est taguée
 - tous les jours à 4h UTC, si de nouvelles versions des images officielles PHP sont disponibles
+
+Les tags comme `latest` ou `1-php8.6` sont déplacés vers les nouvelles images, tandis que les digests ne changent jamais.
+Pour épingler une image exacte, référencez-la par son digest. Les binaires autonomes suivent [une politique de mise à jour similaire](production.md#mises-à-jour-des-binaires-autonomes).
 
 ## Renforcer la sécurité des images
 
@@ -214,58 +225,44 @@ RUN install-php-extensions pdo_mysql pdo_pgsql #...
 
 # Copiez les bibliothèques partagées de frankenphp et toutes les extensions installées vers un emplacement temporaire
 # Vous pouvez également effectuer cette étape manuellement en analysant la sortie ldd du binaire frankenphp et de chaque fichier .so d'extension
-RUN apt-get update && apt-get install -y libtree && \
-    EXT_DIR="$(php -r 'echo ini_get("extension_dir");')" && \
-    FRANKENPHP_BIN="$(which frankenphp)"; \
-    LIBS_TMP_DIR="/tmp/libs"; \
-    mkdir -p "$LIBS_TMP_DIR"; \
-    for target in "$FRANKENPHP_BIN" $(find "$EXT_DIR" -maxdepth 2 -type f -name "*.so"); do \
-        libtree -pv "$target" | sed 's/.*── \(.*\) \[.*/\1/' | grep -v "^$target" | while IFS= read -r lib; do \
-            [ -z "$lib" ] && continue; \
-            base=$(basename "$lib"); \
-            destfile="$LIBS_TMP_DIR/$base"; \
-            if [ ! -f "$destfile" ]; then \
-                cp "$lib" "$destfile"; \
-            fi; \
-        done; \
-    done
+RUN <<-EOF
+	apt-get update
+	apt-get install -y --no-install-recommends libtree
+	mkdir -p /tmp/libs
+	for target in $(which frankenphp) \
+		$(find "$(php -r 'echo ini_get("extension_dir");')" -maxdepth 2 -name "*.so"); do
+		libtree -pv "$target" 2>/dev/null | grep -oP '(?:── )\K/\S+(?= \[)' | while IFS= read -r lib; do
+			[ -f "$lib" ] && cp -n "$lib" /tmp/libs/
+		done
+	done
+EOF
 
 
-# Image de base Debian distroless, assurez-vous que c'est la même version de Debian que l'image de base
+# Image de base Debian distroless, assurez-vous qu'elle correspond à la version de Debian du builder
 FROM gcr.io/distroless/base-debian13
-# Alternative d'image Docker renforcée
+# Alternative avec une image Docker renforcée
 # FROM dhi.io/debian:13
 
-# Emplacement de votre application et du Caddyfile à copier dans le conteneur
-ARG PATH_TO_APP="."
-ARG PATH_TO_CADDYFILE="./Caddyfile"
-
-# Copiez votre application dans /app
-# Pour un renforcement supplémentaire, assurez-vous que seuls les chemins accessibles en écriture sont détenus par l'utilisateur non-root
-COPY --chown=nonroot:nonroot "$PATH_TO_APP" /app
-COPY "$PATH_TO_CADDYFILE" /etc/caddy/Caddyfile
-
-# Copiez frankenphp et les bibliothèques nécessaires
 COPY --from=builder /usr/local/bin/frankenphp /usr/local/bin/frankenphp
 COPY --from=builder /usr/local/lib/php/extensions /usr/local/lib/php/extensions
 COPY --from=builder /tmp/libs /usr/lib
 
-# Copiez les fichiers de configuration php.ini
 COPY --from=builder /usr/local/etc/php/conf.d /usr/local/etc/php/conf.d
 COPY --from=builder /usr/local/etc/php/php.ini-production /usr/local/etc/php/php.ini
 
-# Répertoires de données Caddy — doivent être accessibles en écriture pour l'utilisateur non-root, même sur un système de fichiers racine en lecture seule
-ENV XDG_CONFIG_HOME=/config \
-    XDG_DATA_HOME=/data
-COPY --from=builder --chown=nonroot:nonroot /data/caddy /data/caddy
-COPY --from=builder --chown=nonroot:nonroot /config/caddy /config/caddy
+# Les répertoires de configuration et de données doivent être accessibles en écriture pour nonroot, même sur un système de fichiers racine en lecture seule
+ENV XDG_CONFIG_HOME=/config XDG_DATA_HOME=/data
+COPY --from=builder --chown=nonroot:nonroot /data /data
+COPY --from=builder --chown=nonroot:nonroot /config /config
+
+# Copiez votre application (qui reste la propriété de root) et le Caddyfile
+COPY . /app
+COPY Caddyfile /etc/caddy/Caddyfile
 
 USER nonroot
-
 WORKDIR /app
 
-# Point d'entrée pour exécuter frankenphp avec le Caddyfile fourni
-ENTRYPOINT ["/usr/local/bin/frankenphp", "run", "-c", "/etc/caddy/Caddyfile"]
+ENTRYPOINT ["/usr/local/bin/frankenphp", "run", "--config", "/etc/caddy/Caddyfile"]
 ```
 
 ## Versions de développement

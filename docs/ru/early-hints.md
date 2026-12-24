@@ -1,3 +1,8 @@
+---
+title: Отправка HTTP 103 Early Hints из PHP с помощью FrankenPHP
+description: FrankenPHP изначально поддерживает код состояния HTTP 103 Early Hints, что позволяет PHP-приложениям предварительно загружать ресурсы до готовности окончательного ответа.
+---
+
 # Early Hints
 
 FrankenPHP изначально поддерживает [Early Hints (103 HTTP статус код)](https://developer.chrome.com/blog/early-hints/).  

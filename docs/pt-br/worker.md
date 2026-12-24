@@ -1,5 +1,5 @@
 ---
-title: Modo worker do FrankenPHP: mantenha sua aplicação PHP em memória
+title: "Modo worker do FrankenPHP: mantenha sua aplicação PHP em memória"
 description: Execute o FrankenPHP no modo worker para manter sua aplicação PHP inicializada entre requisições, reduzir a sobrecarga de inicialização e servir respostas em milissegundos.
 ---
 
@@ -33,7 +33,7 @@ frankenphp php-server --worker /path/to/your/worker/script.php
 Se a sua aplicação PHP estiver [embutida no binário](embed.md), você pode adicionar um `Caddyfile` personalizado no diretório raiz da aplicação.
 Ele será usado automaticamente.
 
-Também é possível [reiniciar o worker em alterações de arquivo](config.md#watching-for-file-changes) com a opção `--watch`.
+Também é possível [reiniciar o worker em alterações de arquivo](config.md#monitorando-alterações-em-arquivos) com a opção `--watch`.
 O comando a seguir acionará uma reinicialização se qualquer arquivo terminado em `.php` no diretório `/path/to/your/app/` ou subdiretórios for modificado:
 
 ```bash
@@ -44,7 +44,7 @@ Este recurso é frequentemente usado em combinação com [hot reloading](hot-rel
 
 ## Modo worker para Symfony
 
-Consulte [a documentação do modo worker do Symfony com FrankenPHP](symfony.md#symfony-worker-mode-with-frankenphp).
+Consulte [a documentação do modo worker do Symfony com FrankenPHP](symfony.md#modo-worker-do-symfony-com-frankenphp).
 
 ## Modo worker para Laravel Octane
 
@@ -172,9 +172,9 @@ O trecho de código de worker anterior permite configurar um número máximo de 
 
 ### Reiniciar os workers manualmente
 
-Embora seja possível reiniciar os workers [em alterações de arquivo](config.md#watching-for-file-changes), também é possível reiniciar todos os workers
+Embora seja possível reiniciar os workers [em alterações de arquivo](config.md#monitorando-alterações-em-arquivos), também é possível reiniciar todos os workers
 graciosamente por meio da [API de administração do Caddy](https://caddyserver.com/docs/api). Se o administrador estiver habilitado no seu
-[Caddyfile](config.md#caddyfile-config), você pode acionar o endpoint de reinicialização com uma simples requisição POST como esta:
+[Caddyfile](config.md#configuração-do-caddyfile), você pode acionar o endpoint de reinicialização com uma simples requisição POST como esta:
 
 ```bash
 curl -X POST http://localhost:2019/frankenphp/workers/restart
@@ -188,7 +188,7 @@ ele não irá penalizar o script de worker e o reiniciará novamente.
 No entanto, se o script de worker continuar a falhar com um código de saída diferente de zero em um curto período de tempo
 (por exemplo, com um erro de digitação em um script), o FrankenPHP travará com o erro: `too many consecutive failures`.
 
-O número de falhas consecutivas pode ser configurado no seu [Caddyfile](config.md#caddyfile-config) com a opção `max_consecutive_failures`:
+O número de falhas consecutivas pode ser configurado no seu [Caddyfile](config.md#configuração-do-caddyfile) com a opção `max_consecutive_failures`:
 
 ```caddyfile
 frankenphp {
@@ -243,9 +243,9 @@ Todo o resto é compartilhado entre as requisições tratadas pela mesma thread,
 - **Variáveis globais**: Variáveis no escopo global do script de worker persistem entre as requisições.
 - **Caches em memória**: Quaisquer dados armazenados em memória (arrays, objetos) fora do manipulador de requisições persistem.
 - **Configurações do motor de tempo de execução**: Alterações feitas com `ini_set()`, `stream_context_set_default()`, `date_default_timezone_set()`, `chdir()`, `stream_wrapper_register()`, `set_error_handler()` ou `set_exception_handler()` permanecem em vigor para requisições posteriores. Nunca armazene valores específicos da requisição ou do usuário ali, como credenciais no contexto de fluxo padrão: passe um contexto explícito para cada chamada.
-- **Estado do motor e de extensões**: `error_get_last()`, `libxml_get_errors()` e `libxml_get_last_error()` retornam os erros deixados por uma requisição anterior. `http_get_last_response_headers()` retorna os cabeçalhos de resposta da última chamada HTTP feita na thread, mesmo por uma requisição anterior. `strtok()` continua a string que uma requisição anterior lhe deu. `mt_rand()`, `rand()`, `shuffle()`, `str_shuffle()` e `array_rand()` compartilham um gerador, semeado em seu primeiro uso ou por `mt_srand()` ou `srand()` e não resemeado entre as requisições: requisições posteriores continuam sua sequência. `lcg_value()` também usa um gerador semeado uma vez por thread, que o código PHP não pode resementar. Os erros, cabeçalhos e strings podem conter dados de outro cliente, e os valores aleatórios que um cliente vê podem permitir que ele preveja aqueles gerados posteriormente para outros clientes na mesma thread: reinicie-os conforme mostrado abaixo.
-- **Objetos em ciclos de referência**: O coletor de lixo os destrói quando o PHP o aciona, possivelmente enquanto uma requisição posterior está sendo tratada, para que seus destrutores sejam executados nessa requisição e sua saída vá para o seu cliente. Chame `gc_collect_cycles()` após o retorno de `frankenphp_handle_request()`, como no exemplo acima.
-- **Funções de encerramento (shutdown functions)**: Callbacks registrados com `register_shutdown_function()` são executados quando o script do worker para, não no final da requisição que os registrou, e permanecem na memória até lá. Se uma requisição parar o script (`exit()`, um erro fatal, um timeout), eles são executados dentro dessa requisição e sua saída e cabeçalhos vão para o seu cliente. Registre-os uma vez, fora do manipulador, e execute o trabalho por requisição no final do manipulador ou após o retorno de `frankenphp_handle_request()`.
+- **Estado do motor e de extensões**: `error_get_last()`, `libxml_get_errors()` e `libxml_get_last_error()` retornam os erros deixados por uma requisição anterior. `http_get_last_response_headers()` retorna os cabeçalhos de resposta da última chamada HTTP feita na thread, mesmo por uma requisição anterior. `strtok()` continua a string que uma requisição anterior lhe deu. `mt_rand()`, `rand()`, `shuffle()`, `str_shuffle()` e `array_rand()` compartilham um gerador, semeado em seu primeiro uso ou por `mt_srand()` ou `srand()` e não ressemeado entre as requisições: requisições posteriores continuam sua sequência. `lcg_value()` também usa um gerador semeado uma vez por thread, que o código PHP não pode ressemear. Os erros, cabeçalhos e strings podem conter dados de outro cliente, e os valores aleatórios que um cliente vê podem permitir que ele preveja aqueles gerados posteriormente para outros clientes na mesma thread: redefina-os conforme mostrado abaixo.
+- **Objetos em ciclos de referência**: O coletor de lixo os destrói quando o PHP o aciona, possivelmente enquanto uma requisição posterior está sendo tratada, portanto seus destrutores são executados nessa requisição e a saída deles vai para o cliente dela. Chame `gc_collect_cycles()` após o retorno de `frankenphp_handle_request()`, como no exemplo acima.
+- **Funções de encerramento (shutdown functions)**: Callbacks registrados com `register_shutdown_function()` são executados quando o script do worker para, não no final da requisição que os registrou, e permanecem na memória até lá. Se uma requisição parar o script (`exit()`, um erro fatal, um timeout), eles são executados dentro dessa requisição, e a saída e os cabeçalhos deles vão para o cliente dela. Registre-os uma vez, fora do manipulador, e execute o trabalho por requisição no final do manipulador ou após o retorno de `frankenphp_handle_request()`.
 - **Configurações de todo o processo**: `umask()` e `setlocale()` alteram todo o processo FrankenPHP, não apenas a thread atual. O modo worker não os restaura entre as requisições e, em qualquer modo, eles também afetam requisições executadas ao mesmo tempo. Defina-os uma vez na inicialização ou chame `chmod()` em arquivos criados em vez de alterar o umask.
 
 Isso é intencional e é o que torna o modo worker rápido. No entanto, exige atenção para evitar efeitos colaterais indesejados:
@@ -279,7 +279,7 @@ while (\frankenphp_handle_request($handler)) {
     error_clear_last();
     libxml_clear_errors(); // requer a extensão libxml
     http_clear_last_response_headers(); // PHP 8.4+
-    mt_srand(); // resemeia aleatoriamente, como fora do modo worker
+    mt_srand(); // ressemeia aleatoriamente, como fora do modo worker
 }
 ```
 

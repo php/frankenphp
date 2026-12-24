@@ -1,8 +1,13 @@
+---
+title: Recarregamento instantâneo do FrankenPHP para PHP, templates e assets
+description: Use o recarregamento instantâneo do FrankenPHP para atualizar código PHP, templates e assets de frontend no navegador sem atualização manual, com transformação opcional do DOM via Idiomorph.
+---
+
 # Recarregamento instantâneo
 
 FrankenPHP inclui um recurso de **recarregamento instantâneo** embutido, projetado para melhorar drasticamente a experiência do desenvolvedor.
 
-![Hot Reload](hot-reload.png)
+![Hot Reload](../hot-reload.png)
 
 Este recurso oferece um fluxo de trabalho semelhante ao **Hot Module Replacement (HMR)** em ferramentas modernas de JavaScript, como Vite ou webpack.
 Em vez de atualizar o navegador manualmente após cada alteração de arquivo (código PHP, templates, arquivos JavaScript e CSS...), o FrankenPHP atualiza o conteúdo da página em tempo real.
@@ -16,7 +21,7 @@ Dependendo da sua configuração, o navegador irá:
 - **Transformar o DOM** (preservando a posição de rolagem e o estado dos inputs) se o [Idiomorph](https://github.com/bigskysoftware/idiomorph) estiver carregado.
 - **Recarregar a página** (recarregamento ao vivo padrão) se o Idiomorph não estiver presente.
 
-## Configuração
+## Ativando o recarregamento instantâneo do FrankenPHP
 
 Para ativar o recarregamento instantâneo, habilite o Mercure e, em seguida, adicione a subdiretiva `hot_reload` à diretiva `php_server` no seu `Caddyfile`.
 
@@ -39,6 +44,9 @@ php_server {
 ```
 
 Por padrão, o FrankenPHP monitorará todos os arquivos no diretório de trabalho atual que correspondem a este padrão glob: `./**/*.{css,env,gif,htm,html,jpg,jpeg,js,mjs,php,png,svg,twig,webp,xml,yaml,yml}`
+
+Quando o recarregamento instantâneo está ativado, o padrão de `opcache.revalidate_freq` é `0`, portanto o OPcache verifica a cada requisição se um script foi alterado.
+Defini-lo em um arquivo `php.ini` ou por meio da diretiva `php_ini` tem precedência.
 
 É possível definir os arquivos a serem monitorados usando a sintaxe glob explicitamente:
 
@@ -76,7 +84,7 @@ php_server {
 }
 ```
 
-## Integração no lado do cliente
+## Integração no lado do cliente para o recarregamento instantâneo do FrankenPHP
 
 Enquanto o servidor detecta as alterações, o navegador precisa se inscrever nesses eventos para atualizar a página.
 O FrankenPHP expõe a URL do Hub Mercure a ser usada para se inscrever em alterações de arquivo através da variável de ambiente `$_SERVER['FRANKENPHP_HOT_RELOAD']`.
@@ -89,7 +97,7 @@ Para usá-la, adicione o seguinte ao seu layout principal:
 <title>FrankenPHP Hot Reload</title>
 <?php if (isset($_SERVER['FRANKENPHP_HOT_RELOAD'])): ?>
 <meta name="frankenphp-hot-reload:url" content="<?=$_SERVER['FRANKENPHP_HOT_RELOAD']?>">
-<script src="https://cdn.jsdelivr.net/npm/idiomorph"></script>
+<script src="https://cdn.jsdelivr.net/npm/idiomorph/dist/idiomorph.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/frankenphp-hot-reload/+esm" type="module"></script>
 <?php endif ?>
 ```
@@ -105,20 +113,21 @@ Em casos raros, como ao usar ferramentas de desenvolvimento [como a barra de dep
 Para fazer isso, adicione o atributo `data-frankenphp-hot-reload-preserve` ao elemento HTML relevante:
 
 ```html
-<div data-frankenphp-hot-reload-preserve><!-- My debug bar --></div>
+<div data-frankenphp-hot-reload-preserve><!-- Minha barra de depuração --></div>
 ```
 
-## Modo worker
+## Recarregamento instantâneo com o modo worker do FrankenPHP
 
 Se você estiver executando sua aplicação em [Modo Worker](https://frankenphp.dev/docs/worker/), seu script de aplicação permanece na memória.
 Isso significa que as alterações no seu código PHP não serão refletidas imediatamente, mesmo que o navegador recarregue.
 
-Para a melhor experiência do desenvolvedor, você deve combinar `hot_reload` com [a subdiretiva `watch` na diretiva `worker`](config.md#observando-alteracoes-de-arquivos).
+Para a melhor experiência do desenvolvedor, você deve combinar `hot_reload` com [a subdiretiva `watch` na diretiva `worker`](config.md#monitorando-alterações-em-arquivos).
 
 - `hot_reload`: atualiza o **navegador** quando os arquivos são alterados
 - `worker.watch`: reinicia o worker quando os arquivos são alterados
 
-```caddy
+```caddyfile
+# Caddyfile: combina o recarregamento instantâneo do FrankenPHP com o watch do worker para um fluxo de desenvolvimento completo
 localhost
 
 mercure {
@@ -135,7 +144,7 @@ php_server {
 }
 ```
 
-## Como funciona
+## Como funciona o recarregamento instantâneo do FrankenPHP
 
 1. **Monitoramento**: O FrankenPHP monitora o sistema de arquivos em busca de modificações usando a biblioteca [`e-dant/watcher`](https://github.com/e-dant/watcher) por baixo dos panos (contribuímos com o binding Go).
 2. **Reiniciar (Modo Worker)**: se `watch` estiver habilitado na configuração do worker, o worker PHP é reiniciado para carregar o novo código.

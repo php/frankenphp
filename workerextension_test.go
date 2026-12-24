@@ -3,7 +3,9 @@ package frankenphp
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http/httptest"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -79,6 +81,24 @@ func TestWorkerExtensionSendMessage(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "received message: Hello Workers", ret)
+}
+
+// a message sent with a writer has no request, so request callbacks must not read one
+func TestWorkerExtensionSendMessageWithWriter(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	externalWorker, o := WithExtensionWorkers("extensionWorkers", "testdata/message-request-worker.php", 1)
+
+	err := Init(o, WithLogger(logger))
+	require.NoError(t, err)
+	t.Cleanup(Shutdown)
+
+	ret, err := externalWorker.SendMessage(t.Context(), "read", httptest.NewRecorder())
+	require.NoError(t, err)
+	assert.Equal(t, "0:0", ret)
+
+	// frankenphp_finish_request() sends the response before the return value is known
+	_, err = externalWorker.SendMessage(t.Context(), "finish", httptest.NewRecorder())
+	require.NoError(t, err)
 }
 
 // an extension worker without a name is still the one SendRequest()
@@ -262,11 +282,43 @@ func TestWorkerExtensionSendMessageDuringReload(t *testing.T) {
 	wg.Wait()
 }
 
+func TestFallbackServerReloadDoesNotRaceWithContextCreation(t *testing.T) {
+	t.Cleanup(unregisterServers)
+	path := filepath.Join(testDataPath, "message-worker.php")
+	reload := func() {
+		s := registerServers(nil)
+		s.root = testDataPath
+		s.workersByPath[path] = &worker{fileName: path, server: s}
+		activateServers(s)
+	}
+	reload()
+	w := fallbackServer.Load().workersByPath[path]
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range 1000 {
+			reload()
+		}
+	})
+	defer wg.Wait()
+	req := httptest.NewRequest("GET", "/message-worker.php", nil)
+	for range 1000 {
+		assert.NotNil(t, newContextFromMessage("Hello Workers", nil, t.Context(), w).logger)
+		fc, err := newContextFromRequest(req, nil, fallbackServer.Load())
+		require.NoError(t, err)
+		assert.NotNil(t, fc.logger)
+		require.NotNil(t, fc.worker)
+		assert.Same(t, fc.server, fc.worker.server)
+	}
+}
+
 func TestWorkerExtensionRemovedWorkerIsNotScaled(t *testing.T) {
 	externalWorkers, o := WithExtensionWorkers("extensionWorkers", "testdata/message-worker.php", 1)
 
-	require.NoError(t, Init(o))
-	removed := externalWorkers.(*extensionWorkers).internalWorker.Load()
+	logger := slog.New(slog.DiscardHandler)
+	require.NoError(t, Init(o, WithLogger(logger)))
+	removed := externalWorkers.(*extensionWorkers).running()
+	server := fallbackServer.Load()
 	Shutdown()
 
 	require.NoError(t, Init(WithNumThreads(1), WithMaxThreads(2)))
@@ -276,6 +328,10 @@ func TestWorkerExtensionRemovedWorkerIsNotScaled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	fc := newContextFromMessage("Hello Workers", nil, ctx, removed)
+	assert.NotSame(t, server, fallbackServer.Load())
+	assert.Same(t, server, fc.server)
+	assert.Same(t, logger, fc.logger)
+
 	fc.startedAt = time.Now().Add(-time.Second)
 	numThreads := removed.countThreads()
 

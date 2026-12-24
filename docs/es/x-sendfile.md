@@ -1,3 +1,8 @@
+---
+title: Servir archivos grandes con X-Sendfile y X-Accel-Redirect en FrankenPHP
+description: Configura FrankenPHP para delegar en el servidor web la entrega de archivos estáticos grandes después de ejecutar código PHP, usando los encabezados X-Sendfile o X-Accel-Redirect.
+---
+
 # Sirviendo archivos estáticos grandes de manera eficiente (`X-Sendfile`/`X-Accel-Redirect`)
 
 Normalmente, los archivos estáticos pueden ser servidos directamente por el servidor web,
@@ -19,7 +24,7 @@ En los siguientes ejemplos, asumimos que el directorio raíz del proyecto es `pu
 y que queremos usar PHP para servir archivos almacenados fuera del directorio `public/`,
 desde un directorio llamado `private-files/`.
 
-## Configuración
+## Configurar X-Accel-Redirect en el Caddyfile de FrankenPHP
 
 Primero, agrega la siguiente configuración a tu `Caddyfile` para habilitar esta funcionalidad:
 
@@ -58,14 +63,4 @@ header('X-Accel-Redirect: file.txt');
 
 ## Proyectos que usan el componente Symfony HttpFoundation (Symfony, Laravel, Drupal...)
 
-Symfony HttpFoundation [soporta nativamente esta funcionalidad](https://symfony.com/doc/current/components/http_foundation.html#serving-files).
-Determinará automáticamente el valor correcto para el encabezado `X-Accel-Redirect` y lo agregará a la respuesta.
-
-```php
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
-
-BinaryFileResponse::trustXSendfileTypeHeader();
-$response = new BinaryFileResponse(__DIR__.'/../private-files/file.txt');
-
-// ...
-```
+Consulta [la documentación de Symfony](symfony.md#servir-archivos-estáticos-grandes-x-sendfile) para más detalles sobre el uso de esta funcionalidad con Symfony HttpFoundation.

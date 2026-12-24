@@ -148,3 +148,16 @@ On Linux, the created binary can be compressed using [UPX](https://upx.github.io
 
 On macOS, to reduce the size of the file before sending it, you can compress it.
 We recommend `xz`.
+
+## Protecting the source code
+
+The binary stores the application as a plain archive and extracts it to a directory at startup:
+anyone who has the binary can read the PHP files.
+
+To distribute the application without its source code, encode it with a PHP encoder before embedding it.
+Encoded files only run with the encoder's loader, which must be compiled into the binary as a PHP extension,
+or, with a [glibc-based build](static.md#glibc-based-mostly-static-build-with-dynamic-extension-support), loaded as a dynamic extension.
+
+[CaraPHPace](https://caraphpace.dev), a commercial encoder made by Kévin Dunglas, the creator of FrankenPHP,
+compiles its loader into fully static builds.
+See [its documentation](https://caraphpace.dev/docs/frankenphp#static-binaries-embedding-the-application).

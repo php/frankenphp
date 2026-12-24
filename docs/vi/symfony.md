@@ -23,6 +23,8 @@ Ngoài ra, bạn có thể chạy các dự án Symfony với FrankenPHP trực 
 
    root public/
    php_server {
+   	# Bỏ qua việc tra cứu tệp index của thư mục, Symfony định tuyến mọi thứ qua index.php
+   	try_files {path} index.php
    	# Tùy chọn: Bật chế độ worker để đạt hiệu năng tốt hơn
    	worker ./public/index.php
    }

@@ -104,8 +104,8 @@ func addKnownVariablesToServer(fc *frankenPHPContext, trackVarsArray *C.zval) {
 
 	C.frankenphp_register_server_vars(trackVarsArray, C.frankenphp_server_vars{
 		// approximate total length to avoid array re-hashing:
-		// 29 CGI vars + headers + environment
-		total_num_vars: C.size_t(29 + len(request.Header) + len(fc.env) + lengthOfEnv),
+		// 29 CGI vars + headers + environment (prepared/worker env added in C)
+		total_num_vars: C.size_t(29 + len(request.Header) + lengthOfEnv),
 
 		// CGI vars with variable values
 		remote_addr:         toUnsafeChar(ip),
@@ -248,7 +248,9 @@ func splitCgiPath(fc *frankenPHPContext) error {
 	// see if a php_server worker or global worker matches the request path
 	// aka: root + request path == worker.filename
 	if fc.worker = fc.server.workersByPath[fc.scriptFilename]; fc.worker == nil {
-		fc.worker = globalWorkersByPath[fc.scriptFilename]
+		if fallback := fallbackServer.Load(); fallback != nil && fallback != fc.server {
+			fc.worker = fallback.workersByPath[fc.scriptFilename]
+		}
 	}
 
 	return nil
@@ -520,7 +522,7 @@ func splitPos(path string, splitPath []string) int {
 // See: https://github.com/php/php-src/blob/345e04b619c3bc11ea17ee02cdecad6ae8ce5891/main/SAPI.h#L72
 //
 //export go_update_request_info
-func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) *C.char {
+func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) (*C.char, C.bool) {
 	thread := phpThreads[threadIndex]
 	fc := thread.handler.frankenPHPContext()
 	request := fc.request
@@ -529,8 +531,13 @@ func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) 
 	info.path_translated = thread.pinCString(fc.scriptFilename)
 
 	if request == nil {
-		return nil
+		return nil, true
 	}
+
+	// Only mark bodyless requests as already read when no bytes are declared,
+	// so middleware passing http.NoBody (or nil) with a positive ContentLength
+	// still hits go_read_post()'s incomplete-body rejection.
+	noBody := C.bool((request.Body == nil || request.Body == http.NoBody) && request.ContentLength <= 0)
 
 	preparedEnvLen := len(fc.env) + len(fc.server.env)
 	if preparedEnvLen != 0 {
@@ -555,10 +562,10 @@ func go_update_request_info(threadIndex C.uintptr_t, info *C.sapi_request_info) 
 	info.proto_num = C.int(request.ProtoMajor*1000 + request.ProtoMinor)
 
 	if authorizationHeader := request.Header["Authorization"]; len(authorizationHeader) > 0 && authorizationHeader[0] != "" {
-		return thread.pinCString(authorizationHeader[0])
+		return thread.pinCString(authorizationHeader[0]), noBody
 	}
 
-	return nil
+	return nil, noBody
 }
 
 // SanitizedPathJoin performs filepath.Join(root, reqPath) that

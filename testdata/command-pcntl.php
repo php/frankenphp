@@ -19,6 +19,14 @@ pcntl_signal(SIGUSR2, function () use (&$received) { $received['SIGUSR2']++; });
 pcntl_signal(SIGALRM, function () use (&$received) { $received['SIGALRM']++; });
 
 $pid = getmypid();
+
+foreach ([SIGTERM, SIGINT, SIGHUP, SIGQUIT] as $signal) {
+    pcntl_signal($signal, function ($sig) use (&$received) {
+        $received[$sig] = true;
+    });
+    posix_kill($pid, $signal);
+}
+
 $attempts = 0;
 $deadline = microtime(true) + 1.5;
 while (microtime(true) < $deadline) {
@@ -34,7 +42,7 @@ while (microtime(true) < $alarmDeadline && $received['SIGALRM'] === 0) {
     usleep(1000);
 }
 
-if ($received['SIGUSR1'] === 0 || $received['SIGUSR2'] === 0) {
+if ($received['SIGUSR1'] === 0 || $received['SIGUSR2'] === 0 || count($received) !== 7) {
     fwrite(STDERR, "missed user signals: " . json_encode($received) . " of $attempts attempts\n");
     exit(1);
 }

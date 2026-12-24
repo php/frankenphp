@@ -5,8 +5,6 @@ import "C"
 import (
 	"log/slog"
 	"runtime"
-	"slices"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -24,9 +22,8 @@ type regularThread struct {
 }
 
 var (
-	regularThreads       []*phpThread
+	regularThreads       threadPool
 	numRegularThreads    int
-	regularThreadMu      = &sync.RWMutex{}
 	regularRequestChan   = make(chan *frankenPHPContext)
 	queuedRegularThreads = atomic.Int32{}
 )
@@ -35,15 +32,14 @@ func convertToRegularThread(thread *phpThread) {
 	thread.setHandler(&regularThread{
 		thread: thread,
 		state:  thread.state,
-	})
-	attachRegularThread(thread)
+	}, &regularThreads)
 }
 
 // beforeScriptExecution returns the name of the script or an empty string on shutdown
 func (handler *regularThread) beforeScriptExecution() string {
 	switch handler.state.Get() {
 	case state.TransitionRequested:
-		detachRegularThread(handler.thread)
+		regularThreads.detach(handler.thread)
 		return handler.thread.transitionToNewHandler()
 
 	case state.TransitionComplete:
@@ -61,7 +57,7 @@ func (handler *regularThread) beforeScriptExecution() string {
 		return handler.waitForRequest()
 
 	case state.ShuttingDown:
-		detachRegularThread(handler.thread)
+		regularThreads.detach(handler.thread)
 		// signal to stop
 		return ""
 	}
@@ -132,21 +128,11 @@ func handleRequestWithRegularPHPThreads(fc *frankenPHPContext) error {
 
 	runtime.Gosched()
 
-	if queuedRegularThreads.Load() == 0 {
-		regularThreadMu.RLock()
-		for _, thread := range regularThreads {
-			select {
-			case thread.requestChan <- fc:
-				regularThreadMu.RUnlock()
-				<-fc.done
-				metrics.StopRequest()
+	if queuedRegularThreads.Load() == 0 && regularThreads.tryDispatch(fc) {
+		<-fc.done
+		metrics.StopRequest()
 
-				return nil
-			default:
-				// thread was not available
-			}
-		}
-		regularThreadMu.RUnlock()
+		return nil
 	}
 
 	// if no thread was available, mark the request as queued and fan it out to all threads
@@ -182,28 +168,4 @@ func handleRequestWithRegularPHPThreads(fc *frankenPHPContext) error {
 			return ErrMaxWaitTimeExceeded
 		}
 	}
-}
-
-func attachRegularThread(thread *phpThread) {
-	regularThreadMu.Lock()
-	regularThreads = append(regularThreads, thread)
-	regularThreadMu.Unlock()
-}
-
-func regularThreadsSnapshot() []*phpThread {
-	regularThreadMu.RLock()
-	defer regularThreadMu.RUnlock()
-
-	return slices.Clone(regularThreads)
-}
-
-func detachRegularThread(thread *phpThread) {
-	regularThreadMu.Lock()
-	for i, t := range regularThreads {
-		if t == thread {
-			regularThreads = append(regularThreads[:i], regularThreads[i+1:]...)
-			break
-		}
-	}
-	regularThreadMu.Unlock()
 }

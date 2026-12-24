@@ -1,10 +1,16 @@
+---
+title: "Immagine Docker di FrankenPHP: creazione, configurazione, estensione"
+description: Creare immagini Docker personalizzate di FrankenPHP, installare estensioni PHP e moduli Caddy, eseguirle come utente non root, rafforzarle con distroless e abilitare la modalità worker per impostazione predefinita.
+---
+
 # Creazione di un'immagine Docker personalizzata
 
-Le [immagini Docker](https://hub.docker.com/r/dunglas/frankenphp) sono basate su [immagini PHP ufficiali](https://hub.docker.com/_/php/).
+Le [immagini Docker di FrankenPHP](https://hub.docker.com/r/dunglas/frankenphp) sono basate su [immagini PHP ufficiali](https://hub.docker.com/_/php/).
 Per le architetture più diffuse vengono fornite varianti Debian e Alpine Linux.
 Si consigliano le varianti Debian.
 
-Sono fornite varianti per PHP 8.2, 8.3, 8.4 e 8.5.
+Sono fornite varianti per PHP 8.2, 8.3, 8.4, 8.5 e 8.6.
+Come le immagini ufficiali, le varianti PHP 8.6 non includono più l'estensione `mbstring` né PECL: [installarli](#come-installare-altre-estensioni-php) con `install-php-extensions`.
 
 I tag seguono questo schema: `dunglas/frankenphp:<frankenphp-version>-php<php-version>-<os>`
 
@@ -30,14 +36,14 @@ docker build -t my-php-app .
 docker run -it --rm --name my-running-app my-php-app
 ```
 
-## Come modificare la configurazione di FrankenPHP Docker
+## Come modificare la configurazione Docker di FrankenPHP
 
 Per comodità, [un `Caddyfile` predefinito](https://github.com/php/frankenphp/blob/main/caddy/frankenphp/Caddyfile) contenente
 le variabili di ambiente utili viene fornito nell'immagine.
 
 ## Come installare altre estensioni PHP
 
-Lo script [`docker-php-extension-installer`](https://github.com/mlocati/docker-php-extension-installer) è fornito nell'immagine di base.
+Lo strumento [`install-php-extensions`](https://github.com/mlocati/install-php-extensions) è fornito nell'immagine di base.
 Aggiungere ulteriori estensioni PHP è semplice:
 
 ```dockerfile
@@ -61,13 +67,13 @@ Il modo più semplice per installare moduli Caddy personalizzati è utilizzare [
 ```dockerfile
 FROM dunglas/frankenphp:builder AS builder
 
-# Copiare xcaddy nell'immagine
+# Copiare xcaddy nell'immagine builder
 COPY --from=caddy:builder /usr/bin/xcaddy /usr/bin/xcaddy
 
 # Occorre abilitare CGO per la build di FrankenPHP
 RUN CGO_ENABLED=1 \
     XCADDY_SETCAP=1 \
-    XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
+    XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
     CGO_CFLAGS=$(php-config --includes) \
     CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
     xcaddy build \
@@ -205,10 +211,13 @@ Le immagini Docker vengono create:
 - quando viene rilasciata una nuova versione
 - tutti i giorni alle 4:00 UTC, se sono disponibili nuove versioni delle immagini ufficiali di PHP
 
+I tag come `latest` o `1-php8.6` vengono spostati sulle nuove immagini, mentre i digest non cambiano mai.
+Per bloccare un'immagine esatta, farvi riferimento tramite digest. I binari autonomi seguono [una politica di aggiornamento simile](production.md#aggiornamenti-del-binario-autonomo).
+
 ## Rafforzamento delle immagini
 
-Per ridurre ulteriormente la superficie di attacco e le dimensioni delle immagini Docker di FrankenPHP, è anche possibile costruirle su
-[Google distroless](https://github.com/GoogleContainerTools/distroless) o su un'immagine
+Per ridurre ulteriormente la superficie di attacco e le dimensioni delle immagini Docker di FrankenPHP, è anche possibile costruirle su un'immagine
+[Google distroless](https://github.com/GoogleContainerTools/distroless) o
 [Docker rafforzata](https://www.docker.com/products/hardened-images).
 
 > [!WARNING]
@@ -224,7 +233,7 @@ FROM dunglas/frankenphp AS builder
 RUN install-php-extensions pdo_mysql pdo_pgsql #...
 
 # Copia le librerie condivise di frankenphp e tutte le estensioni installate in una posizione temporanea
-# You can also do this step manually by analyzing ldd output of frankenphp binary and each extension .so file
+# Si può anche eseguire questo passaggio manualmente, analizzando l'output di ldd del binario frankenphp e di ogni file .so delle estensioni
 RUN <<-EOF
 	apt-get update
 	apt-get install -y --no-install-recommends libtree
@@ -250,7 +259,7 @@ COPY --from=builder /tmp/libs /usr/lib
 COPY --from=builder /usr/local/etc/php/conf.d /usr/local/etc/php/conf.d
 COPY --from=builder /usr/local/etc/php/php.ini-production /usr/local/etc/php/php.ini
 
-# Configurazione e dati devono essere scrivibili da tutti, anche su un filesystem in sola lettura
+# Le cartelle di configurazione e dati devono essere scrivibili da nonroot, anche con un filesystem root in sola lettura
 ENV XDG_CONFIG_HOME=/config XDG_DATA_HOME=/data
 COPY --from=builder --chown=nonroot:nonroot /data /data
 COPY --from=builder --chown=nonroot:nonroot /config /config
@@ -267,7 +276,7 @@ ENTRYPOINT ["/usr/local/bin/frankenphp", "run", "--config", "/etc/caddy/Caddyfil
 
 ## Versioni di sviluppo
 
-Le versioni di sviluppo sono disponibili su [`dunglas/frankenphp-dev`](https://hub.docker.com/repository/docker/dunglas/frankenphp-dev).
+Le versioni di sviluppo sono disponibili nel repository Docker [`dunglas/frankenphp-dev`](https://hub.docker.com/repository/docker/dunglas/frankenphp-dev).
 Una nuova build viene attivata ogni volta che un commit viene inviato al ramo main del repository GitHub.
 
 I tag `latest*` puntano all'head del ramo `main`.

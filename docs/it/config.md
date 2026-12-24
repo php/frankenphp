@@ -188,13 +188,13 @@ php_server [<matcher>] {
 	root <directory> # Imposta la cartella root del sito. Predefinito: direttiva `root`.
 	split_path <delim...> # Imposta le sottostringhe per dividere l'URI in due parti. La prima sottostringa corrispondente che termina un segmento di percorso verrà utilizzata per separare le "path info" dal percorso. La prima parte viene suffissata con la sottostringa corrispondente e sarà considerata il nome effettivo della risorsa (script CGI). La seconda parte verrà impostata in PATH_INFO per l'utilizzo da parte dello script. Predefinito: `.php`
 	resolve_root_symlink false # Disabilita la risoluzione della directory `root` al suo valore effettivo valutando un collegamento simbolico, se presente (abilitato per impostazione predefinita).
-	name <name> # Imposta il nome per questo server, utilizzato per attribuire worker, metriche e log. Predefinito: il primo matcher host del percorso di inclusione o il primo indirizzo del listener.
+	name <name> # Imposta il nome per questo server, utilizzato per attribuire worker, metriche e log. Predefinito: il primo matcher host della route che lo contiene o il primo indirizzo del listener.
 	env <key> <value> # Imposta una variabile di ambiente aggiuntiva al valore specificato. Può essere specificata più volte per più variabili d'ambiente.
 	file_server off # Disabilita la direttiva file_server integrata.
 	file_server { # Configura la direttiva file_server integrata. Accetta tutte le opzioni di file_server eccetto root, ad es. `precompressed zstd br gzip`.
 		<options...>
 	}
-	request_body_timeout <duration> # Imposta un timeout di inattività sulle letture del corpo della richiesta: un client bloccato (POST lenta) viene disconnesso mentre un upload costante di qualsiasi dimensione ha successo. Predefinito: 60s. Impostare a 0 per disabilitare.
+	request_body_timeout <duration> # Imposta un timeout di inattività sulle letture del corpo della richiesta: un client in stallo (POST lenta) viene interrotto con un 408 e lo script non viene eseguito sul corpo parziale, mentre un upload costante di qualsiasi dimensione ha successo. Predefinito: 60s. Impostare a 0 per disabilitare.
 	worker { # Crea un worker specifico per questo server. Può essere specificato più volte per più worker.
 		file <path> # Imposta il percorso dello script worker, può essere relativo alla root di php_server
 		num <num> # Imposta il numero di thread PHP da avviare, predefinito: 2x il numero di CPU disponibili
@@ -332,12 +332,12 @@ Quando impostata, PHP caricherà tutti i file con estensione `.ini` presenti nel
 
 ### Disabilitazione dell'HTTPS
 
-Per impostazione predefinita, FrankenPHPabiliterà automaticamente l'HTTPS per tutti i nomi host, incluso `localhost`.
-Se desideri disabilitare l'HTTPS (ad esempio in un ambiente di sviluppo), puoi impostare la variabile d'ambiente `SERVER_NAME` su `http://` o `:80`:
+Per impostazione predefinita, FrankenPHP abiliterà automaticamente l'HTTPS per tutti i nomi host, incluso `localhost`.
+Se desideri disabilitare l'HTTPS (ad esempio in un ambiente di sviluppo), puoi impostare la variabile d'ambiente `SERVER_NAME` su `http://` o `:80`.
 
 In alternativa, puoi utilizzare tutti gli altri metodi descritti nella [documentazione di Caddy](https://caddyserver.com/docs/automatic-https#activation).
 
-Se desideri utilizzare l'HTTPS con l'indirizzo IP `127.0.0.1` anziché con il nome host `localhost`, leggi la sezione [problemi noti](known-issues.md#using-https127001-with-docker).
+Se desideri utilizzare l'HTTPS con l'indirizzo IP `127.0.0.1` anziché con il nome host `localhost`, leggi la sezione [problemi noti](known-issues.md#uso-di-https127001-con-docker).
 
 ### Full duplex (HTTP/1)
 
@@ -357,7 +357,8 @@ Questa è una configurazione opzionale (opt-in) che deve essere aggiunta alle op
 > [!CAUTION]
 >
 > L'abilitazione di questa opzione potrebbe causare un deadlock nei vecchi client HTTP/1.x che non supportano il full-duplex.
-> Questa configurazione può essere impostata anche tramite la variabile d'ambiente `CADDY_GLOBAL_OPTIONS`:
+
+Questa configurazione può essere impostata anche tramite la variabile d'ambiente `CADDY_GLOBAL_OPTIONS`:
 
 ```sh
 CADDY_GLOBAL_OPTIONS="servers {
@@ -380,6 +381,13 @@ request_body {
 Le richieste con un corpo più grande ricevono una risposta `413 Request Entity Too Large`.
 Se PHP legge il corpo prima che lo script inizi (richieste `POST` con un `Content-Type`, come i form e l'upload di file), lo script non viene eseguito.
 Se lo script legge il corpo autonomamente, tramite `php://input` o `request_parse_body()`, la lettura genera un'eccezione `FrankenPHP\RequestBodyTooLargeException` una volta raggiunto il limite, in modo che un corpo troncato non venga mai scambiato per uno completo.
+
+### Corpi delle richieste incompleti
+
+Se il corpo non può essere letto interamente (il client chiude la connessione prima della fine del corpo, il corpo termina prima del `Content-Length` annunciato, un corpo chunked non viene terminato, uno stream HTTP/2 o HTTP/3 viene reimpostato oppure `request_body_timeout` scade), FrankenPHP rifiuta la richiesta con una risposta `400 Bad Request`, o `408 Request Timeout` in caso di timeout.
+Se PHP legge il corpo prima che lo script inizi, lo script non viene eseguito.
+Se lo script legge il corpo autonomamente, tramite `php://input` o `request_parse_body()`, la lettura genera un'eccezione `FrankenPHP\RequestBodyIncompleteException`, in modo che un corpo troncato non venga mai scambiato per uno completo. Se non è ancora stato inviato alcun header, la risposta 400 o 408 sostituisce l'output dello script.
+`FrankenPHP\RequestBodyIncompleteException` e `FrankenPHP\RequestBodyTooLargeException` estendono entrambe `FrankenPHP\RequestBodyException`, quindi un solo `catch` le gestisce entrambe. Dopo una qualsiasi delle due, `php://input` viene letto come stringa vuota.
 
 ## Abilitazione della modalità di debug
 

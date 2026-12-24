@@ -4,6 +4,10 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/scanner"
+	"go/token"
 	"os"
 	"regexp"
 	"strconv"
@@ -31,6 +35,7 @@ func (cp *ConstantParser) parse(filename string) (constants []phpConstant, err e
 		err = errors.Join(err, file.Close())
 	}()
 
+	blockIotas := constBlockIotas(filename)
 	scanner := bufio.NewScanner(file)
 
 	lineNumber := 0
@@ -62,6 +67,8 @@ func (cp *ConstantParser) parse(filename string) (constants []phpConstant, err e
 
 			continue
 		}
+
+		line = stripLineComment(line)
 
 		if strings.HasPrefix(line, "const (") {
 			inConstBlock = true
@@ -113,62 +120,50 @@ func (cp *ConstantParser) parse(filename string) (constants []phpConstant, err e
 			}
 			expectConstDecl = false
 			expectClassConstDecl = false
-		} else if inConstBlock && (expectConstDecl || expectClassConstDecl || exportAllInBlock) {
-			if matches := constBlockDeclRegex.FindStringSubmatch(line); len(matches) == 3 {
-				name := matches[1]
-				value := normalizeConstValue(strings.TrimSpace(matches[2]))
-
-				constant := phpConstant{
-					Name:       name,
-					Value:      value,
-					IsIota:     value == "iota",
-					lineNumber: lineNumber,
-					ClassName:  currentClassName,
-				}
-
-				constant.PhpType = determineConstantType(value)
-
-				if constant.IsIota {
-					constant.Value = fmt.Sprintf("%d", currentConstantValue)
-					constant.PhpType = phpInt
-					currentConstantValue++
-					lastConstWasIota = true
-					lastConstValue = constant.Value
-				} else {
-					lastConstWasIota = false
-					lastConstValue = value
-				}
-
-				constants = append(constants, constant)
-				expectConstDecl = false
-				expectClassConstDecl = false
-			} else {
-				if matches := constNameRegex.FindStringSubmatch(line); len(matches) == 2 {
-					name := matches[1]
-
-					constant := phpConstant{
-						Name:       name,
-						Value:      "",
-						IsIota:     lastConstWasIota,
-						lineNumber: lineNumber,
-						ClassName:  currentClassName,
-					}
-
-					if lastConstWasIota {
-						constant.Value = fmt.Sprintf("%d", currentConstantValue)
-						constant.PhpType = phpInt
-						currentConstantValue++
-						lastConstValue = constant.Value
-					} else {
-						constant.Value = lastConstValue
-						constant.PhpType = determineConstantType(lastConstValue)
-					}
-
-					constants = append(constants, constant)
-					expectConstDecl = false
-					expectClassConstDecl = false
-				}
+		} else if inConstBlock {
+			iotaValue, ok := blockIotas[lineNumber]
+			if !ok {
+				continue
 			}
+
+			name := ""
+			value := lastConstValue
+			isIota := lastConstWasIota
+
+			if matches := constBlockDeclRegex.FindStringSubmatch(line); len(matches) == 3 {
+				name = matches[1]
+				value = normalizeConstValue(strings.TrimSpace(matches[2]))
+				isIota = value == "iota"
+			} else if matches := constNameRegex.FindStringSubmatch(line); len(matches) == 2 {
+				name = matches[1]
+			} else {
+				continue
+			}
+
+			lastConstValue = value
+			lastConstWasIota = isIota
+
+			if !expectConstDecl && !expectClassConstDecl && !exportAllInBlock {
+				continue
+			}
+
+			constant := phpConstant{
+				Name:       name,
+				Value:      value,
+				IsIota:     isIota,
+				lineNumber: lineNumber,
+				ClassName:  currentClassName,
+				PhpType:    determineConstantType(value),
+			}
+
+			if isIota {
+				constant.Value = fmt.Sprintf("%d", iotaValue)
+				constant.PhpType = phpInt
+			}
+
+			constants = append(constants, constant)
+			expectConstDecl = false
+			expectClassConstDecl = false
 		} else if (expectConstDecl || expectClassConstDecl) && !strings.HasPrefix(line, "//") && line != "" && !inConstBlock {
 			// we expected a const declaration but found something else, reset
 			expectConstDecl = false
@@ -178,6 +173,50 @@ func (cp *ConstantParser) parse(filename string) (constants []phpConstant, err e
 	}
 
 	return constants, scanner.Err()
+}
+
+// constBlockIotas maps the line of each constant declared in a const block to
+// the value of iota on that line. Syntax errors are ignored here because
+// SourceAnalyzer reports them.
+func constBlockIotas(filename string) map[int]int {
+	iotas := make(map[int]int)
+	fset := token.NewFileSet()
+
+	node, _ := parser.ParseFile(fset, filename, nil, parser.SkipObjectResolution)
+	if node == nil {
+		return iotas
+	}
+
+	for _, decl := range node.Decls {
+		genDecl, ok := decl.(*ast.GenDecl)
+		if !ok || genDecl.Tok != token.CONST || !genDecl.Lparen.IsValid() {
+			continue
+		}
+
+		for i, spec := range genDecl.Specs {
+			// ignore //line directives, the caller counts physical lines
+			iotas[fset.PositionFor(spec.Pos(), false).Line] = i
+		}
+	}
+
+	return iotas
+}
+
+func stripLineComment(line string) string {
+	file := token.NewFileSet().AddFile("", -1, len(line))
+
+	var s scanner.Scanner
+	s.Init(file, []byte(line), nil, scanner.ScanComments)
+
+	for {
+		pos, tok, _ := s.Scan()
+		switch tok {
+		case token.EOF:
+			return line
+		case token.COMMENT:
+			return strings.TrimSpace(line[:file.Offset(pos)])
+		}
+	}
 }
 
 // normalizeConstValue rewrites Go literals that neither C nor PHP understand.

@@ -165,9 +165,9 @@ volumes:
   caddy_config:
 ```
 
-Si vous avez besoin d'extensions PHP supplémentaires, consultez [Construire une image Docker personnalisée](docker.md#comment-installer-plus-d'extensions-php).
+Si vous avez besoin d'extensions PHP supplémentaires, consultez [Construire une image Docker personnalisée](docker.md#comment-installer-plus-dextensions-php).
 
-Pour les configurations Docker spécifiques à un framework, consultez [Symfony Docker](https://github.com/dunglas/symfony-docker) et [exécuter Laravel avec l'image Docker FrankenPHP](laravel.md#exécuter-laravel-avec-l'image-docker-frankenphp).
+Pour les configurations Docker spécifiques à un framework, consultez [Symfony Docker](https://github.com/dunglas/symfony-docker) et [exécuter Laravel avec l'image Docker FrankenPHP](laravel.md#exécuter-laravel-avec-limage-docker-de-frankenphp).
 
 ## Étape 5 : considérer le mode worker (optionnel)
 
@@ -185,9 +185,9 @@ example.com {
 }
 ```
 
-> [!ATTENTION]
+> [!CAUTION]
 >
-> Le mode worker maintient votre application en mémoire entre les requêtes. Assurez-vous que votre code ne dépend pas de la réinitialisation de l'état global entre les requêtes. Les frameworks comme [Symfony](worker.md#mode-worker-pour-symfony), [Laravel](laravel.md#laravel-octane) et [API Platform](https://api-platform.com) prennent en charge nativement ce mode.
+> Le mode worker maintient votre application en mémoire entre les requêtes. Assurez-vous que votre code ne dépend pas de la réinitialisation de l'état global entre les requêtes. Les frameworks comme [Symfony](worker.md#le-mode-worker-pour-symfony), [Laravel](laravel.md#laravel-octane) et [API Platform](https://api-platform.com) prennent en charge nativement ce mode.
 
 ## Ce que vous pouvez supprimer
 

@@ -1,3 +1,8 @@
+---
+title: FrankenPHPを使用してGoでPHP拡張モジュールを作成する
+description: FrankenPHPを使用してGoでPHP拡張モジュールを作成します。ボイラープレートを生成する拡張モジュールジェネレーター、PHP/Go間の変換用の型API、goroutineのサポートを備えています。
+---
+
 # GoでPHP拡張モジュールを作成する
 
 FrankenPHPでは、**GoでPHP拡張モジュールを作成する**ことができます。これにより、PHPから直接呼び出せる**高パフォーマンスなネイティブ関数**を作成できます。アプリケーションは既存または新しいGoライブラリを活用でき、**PHPコードから直接goroutineの**定評のある並行性モデルを使用できます。
@@ -33,7 +38,7 @@ FrankenPHPにはGoのみを使用して**PHP拡張モジュールを作成する
 GoでPHP拡張モジュールを書く最初のステップは、新しいGoモジュールの作成です。以下のコマンドを使用できます：
 
 ```console
-go mod init example.com/example
+go mod init example.com/myextension
 ```
 
 2番目のステップは、次のステップのために[PHPのソースを取得](https://www.php.net/downloads.php)することです。取得したら、Goモジュールのディレクトリ内ではなく、任意のディレクトリに展開します：
@@ -44,9 +49,10 @@ tar xf php-*
 
 ### 拡張モジュールの記述
 
-これでGoでネイティブ関数を書く準備が整いました。`stringext.go`という名前の新しいファイルを作成します。最初の関数は文字列を引数として取り、それを指定された回数だけ繰り返し、文字列を逆転するかどうかを示すブール値を受け取り、結果の文字列を返します。これは以下のようになります：
+これでGoでネイティブ関数を書く準備が整いました。`myextension.go`という名前の新しいファイルを作成します。最初の関数は文字列を引数として取り、それを指定された回数だけ繰り返し、文字列を逆転するかどうかを示すブール値を受け取り、結果の文字列を返します。これは以下のようになります：
 
 ```go
+// myextension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -82,6 +88,62 @@ func repeat_this(s *C.zend_string, count int64, reverse bool) unsafe.Pointer {
 
 前者は理解しやすいですが、後者は少し複雑かもしれません。このガイドの後半で型変換について詳しく説明します。
 
+### 拡張モジュールの生成
+
+ここでいよいよ、拡張モジュールを生成できるようになります。以下のコマンドでジェネレーターを実行できます：
+
+```console
+GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init myextension.go
+```
+
+> [!NOTE]
+> `GEN_STUB_SCRIPT`環境変数に、先ほどダウンロードしたPHPソースの`gen_stub.php`ファイルのパスを設定するのを忘れないでください。これは手動実装セクションで言及されているのと同じ`gen_stub.php`スクリプトです。
+
+すべてがうまくいけば、プロジェクトディレクトリに拡張モジュール用の以下のファイルが含まれるはずです：
+
+- **`myextension.go`** - 元のソースファイル（変更なし）
+- **`myextension_generated.go`** - Go関数を呼び出すCGOラッパーを含む生成ファイル
+- **`myextension.stub.php`** - IDEのオートコンプリート用PHPスタブファイル
+- **`myextension_arginfo.h`** - PHP引数情報
+- **`myextension.h`** - Cヘッダーファイル
+- **`myextension.c`** - C実装ファイル
+- **`README.md`** - ドキュメント
+
+> [!IMPORTANT]
+> **元のソースファイル（`myextension.go`）は一切変更されません。** ジェネレーターは、元の関数を呼び出すCGOラッパーを含む`_generated.go`ファイルを別途作成します。これにより、生成されたコードがソースファイルを汚染する心配なく、安全にバージョン管理を行うことができます。
+
+### 生成された拡張モジュールをFrankenPHPへ統合する
+
+拡張モジュールがコンパイルされ、FrankenPHPに統合される準備が整いました。これを行うには、FrankenPHPのコンパイル方法を学ぶために、FrankenPHPの[コンパイルドキュメント](compile.md)を参照してください。`--with`フラグを使用してモジュールを追加し、モジュールのパスを指定します：
+
+```console
+CGO_ENABLED=1 \
+XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
+CGO_CFLAGS=$(php-config --includes) \
+CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
+xcaddy build \
+    --output frankenphp \
+    --with example.com/myextension
+```
+
+### 生成された拡張モジュールのテスト
+
+作成した関数とクラスをテストするPHPファイルを作成しましょう。例えば、以下の内容で`index.php`ファイルを作成します：
+
+```php
+<?php
+
+// グローバル定数を使用
+var_dump(repeat_this('Hello World', 5, STR_REVERSE));
+
+// クラス定数を使用
+$processor = new StringProcessor();
+echo $processor->process('Hello World', StringProcessor::MODE_LOWERCASE);  // "hello world"
+echo $processor->process('Hello World', StringProcessor::MODE_UPPERCASE);  // "HELLO WORLD"
+```
+
+前のセクションで示したように拡張モジュールをFrankenPHPに統合し、`./frankenphp php-server`を使用してこのテストファイルを実行することで、拡張モジュールが動作しているのを確認できるはずです。
+
 ### 型変換
 
 C/PHPとGoの間でメモリ表現が同じ変数型もありますが、直接使用するにはより多くのロジックが必要な型もあります。これは拡張モジュールを書く際の最も挑戦的な部分かもしれません。Zendエンジンの内部仕組みや、変数がPHP内でどのように格納されているかを理解する必要があるためです。以下の表は、知っておくべき重要な情報をまとめています：
@@ -114,13 +176,14 @@ C/PHPとGoの間でメモリ表現が同じ変数型もありますが、直接�
 
 FrankenPHPは、`frankenphp.AssociativeArray`を介するか、またはマップやスライスへの直接変換によって、PHP配列のネイティブサポートを提供します。
 
-`AssociativeArray`は、`Map: map[string]any`フィールドとオプションの`Order: []string`フィールドで構成される[ハッシュマップ](https://ja.wikipedia.org/wiki/ハッシュマップ)を表します（PHPの「連想配列」とは異なり、Goのマップは順序付けられていません）。
+`AssociativeArray`は、`Map: map[string]any`フィールドとオプションの`Order: []string`フィールドで構成される[ハッシュマップ](https://en.wikipedia.org/wiki/Hash_table)を表します（PHPの「連想配列」とは異なり、Goのマップは順序付けられていません）。
 
 順序や関連付けが必要ない場合は、`[]any`スライスまたは順序なしの`map[string]any`マップに直接変換することも可能です。
 
 **Goでの配列の作成と操作:**
 
 ```go
+// PHP配列とGoのマップ/スライス間の変換
 package example
 
 // #include <Zend/zend_types.h>
@@ -180,7 +243,7 @@ func process_data_unordered_map(arr *C.zend_array) unsafe.Pointer {
 // export_php:function process_data_packed(array $input): array
 func process_data_packed(arr *C.zend_array) unsafe.Pointer {
 	// PHPのpacked配列をGoに変換
-	goSlice, err := frankenphp.GoPackedArray(unsafe.Pointer(arr))
+	goSlice, err := frankenphp.GoPackedArray[any](unsafe.Pointer(arr))
     if err != nil {
         // エラーを処理
     }
@@ -205,13 +268,13 @@ func process_data_packed(arr *C.zend_array) unsafe.Pointer {
 
 ##### 利用可能なメソッド：packedとassociative
 
-- `frankenphp.PHPAssociativeArray(arr frankenphp.AssociativeArray) unsafe.Pointer` - キーと値のペアを持つ順序付けられたPHP配列に変換
-- `frankenphp.PHPMap(arr map[string]any) unsafe.Pointer` - マップを順序なしのキーと値のペアを持つPHP配列に変換
-- `frankenphp.PHPPackedArray(slice []any) unsafe.Pointer` - スライスをインデックス付きの値のみを持つPHP packed配列に変換
-- `frankenphp.GoAssociativeArray(arr unsafe.Pointer, ordered bool) frankenphp.AssociativeArray` - PHP配列を順序付けられたGo `AssociativeArray`（順序付きマップ）に変換
-- `frankenphp.GoMap(arr unsafe.Pointer) map[string]any` - PHP配列を順序なしのGoマップに変換
-- `frankenphp.GoPackedArray(arr unsafe.Pointer) []any` - PHP配列をGoスライスに変換
-- `frankenphp.IsPacked(zval *C.zend_array) bool` - PHP配列がpacked（インデックスのみ）かassociative（キーと値のペア）かを確認
+- `frankenphp.PHPAssociativeArray[T any](arr frankenphp.AssociativeArray[T]) unsafe.Pointer` - キーと値のペアを持つ順序付けられたPHP配列に変換
+- `frankenphp.PHPMap[T any](arr map[string]T) unsafe.Pointer` - マップを順序なしのキーと値のペアを持つPHP配列に変換
+- `frankenphp.PHPPackedArray[T any](slice []T) unsafe.Pointer` - スライスをインデックス付きの値のみを持つPHP packed配列に変換
+- `frankenphp.GoAssociativeArray[T any](arr unsafe.Pointer) (frankenphp.AssociativeArray[T], error)` - PHP配列を順序付けられたGo `AssociativeArray`（順序付きマップ）に変換
+- `frankenphp.GoMap[T any](arr unsafe.Pointer) (map[string]T, error)` - PHP配列を順序なしのGoマップに変換
+- `frankenphp.GoPackedArray[T any](arr unsafe.Pointer) ([]T, error)` - PHP配列をGoスライスに変換
+- `frankenphp.IsPacked(arr unsafe.Pointer) bool` - PHP配列がpacked（インデックスのみ）かassociative（キーと値のペア）かを確認
 
 ### Callablesの操作
 
@@ -220,6 +283,7 @@ FrankenPHPは、`frankenphp.CallPHPCallable`ヘルパーを使用してPHPのcal
 これを示すために、callableと配列を受け取り、配列の各要素にcallableを適用し、結果を新しい配列で返す独自の`array_map()`関数を作成してみましょう：
 
 ```go
+// Goで定義した拡張関数からPHPのcallableを呼び出す
 // export_php:function my_array_map(array $data, callable $callback): array
 func my_array_map(arr *C.zend_array, callback *C.zval) unsafe.Pointer {
 	goSlice, err := frankenphp.GoPackedArray[any](unsafe.Pointer(arr))
@@ -243,29 +307,31 @@ func my_array_map(arr *C.zend_array, callback *C.zval) unsafe.Pointer {
 <?php
 
 $result = my_array_map([1, 2, 3], function($x) { return $x * 2; });
-// $result will be [2, 4, 6]
+// $result は [2, 4, 6] になる
 
 $result = my_array_map(['hello', 'world'], 'strtoupper');
-// $result will be ['HELLO', 'WORLD']
+// $result は ['HELLO', 'WORLD'] になる
 ```
 
 ### ネイティブPHPクラスの宣言
 
-ジェネレーターは、PHPオブジェクトを作成するために使用できる**不透明クラス（opaque classes）**をGo構造体として宣言することをサポートしています。`//export_php:class`ディレクティブコメントを使用してPHPクラスを定義できます。例：
+ジェネレーターは、PHPオブジェクトを作成するために使用できる**不透明クラス**（opaque classes）をGo構造体として宣言することをサポートしています。`//export_php:class`ディレクティブコメントを使用してPHPクラスを定義できます。例：
 
 ```go
+// Go構造体を基にしたPHPクラスの宣言
 package example
 
 //export_php:class User
 type UserStruct struct {
-    Name string
-    Age  int
+    Name   string
+    Age    int
+    Active bool
 }
 ```
 
 #### 不透明クラスとは何ですか？
 
-**不透明クラス（opaque classes）**は、内部構造（プロパティ）がPHPコードから隠されているクラスです。これは以下を意味します：
+**不透明クラス**（opaque classes）は、内部構造（プロパティ）がPHPコードから隠されているクラスです。これは以下を意味します：
 
 - **プロパティへの直接アクセス不可** ：PHPから直接プロパティを読み書きできません（`$user->name`は機能しません）
 - **メソッド経由のみで操作** - すべてのやりとりはGoで定義したメソッドを通じて行う必要があります
@@ -280,6 +346,7 @@ type UserStruct struct {
 プロパティは直接アクセスできないため、不透明クラスとやりとりするには **メソッドを定義する必要があります** 。`//export_php:method`ディレクティブを使用して動作を定義します：
 
 ```go
+// Goを基にしたPHPクラスにメソッドを定義する
 package example
 
 // #include <Zend/zend_types.h>
@@ -292,8 +359,9 @@ import (
 
 //export_php:class User
 type UserStruct struct {
-    Name string
-    Age  int
+    Name   string
+    Age    int
+    Active bool
 }
 
 //export_php:method User::getName(): string
@@ -322,6 +390,7 @@ func (us *UserStruct) SetNamePrefix(prefix *C.zend_string) {
 ジェネレーターは、PHPシグネチャにおける`?`プレフィックスを使用したnullableパラメータをサポートしています。パラメータがnullableの場合、Go関数内ではポインタとして扱われ、PHP側で値が`null`だったかどうかを確認できます：
 
 ```go
+// GoのメソッドでPHPのnullableパラメータを処理する
 package example
 
 // #include <Zend/zend_types.h>
@@ -346,10 +415,7 @@ func (us *UserStruct) UpdateInfo(name *C.zend_string, age *int64, active *bool) 
 
     // activeが渡された（nullではない）かチェック
     if active != nil {
-        // us.Active は UserStruct のフィールドとして定義されていると仮定
-        // 実際のGoコードでは、UserStructにActiveフィールドを追加する必要があります
-        // 例: Active bool
-        // us.Active = *active
+        us.Active = *active
     }
 }
 ```
@@ -399,6 +465,7 @@ $user->updateInfo(null, 25, null);          // Nameとactiveがnull
 `//export_php:const`ディレクティブを使用してグローバルなPHP定数を作成できます：
 
 ```go
+// GoからグローバルなPHP定数をエクスポートする
 package example
 
 //export_php:const
@@ -422,6 +489,7 @@ const (
 `//export_php:classconst ClassName`ディレクティブを使用して、特定のPHPクラスに属する定数を作成できます：
 
 ```go
+// GoからPHPのクラス定数をエクスポートする
 package example
 
 //export_php:classconst User
@@ -464,6 +532,7 @@ echo Order::STATE_PENDING;   // 0
 Go側のコードでは、いつも通り定数を使用できます。例えば、先ほど作成した`repeat_this()`関数を取り上げ、最後の引数を整数に変更してみましょう：
 
 ```go
+// 1つの拡張モジュールで関数、クラス、メソッド、定数を組み合わせる
 package example
 
 // #include <Zend/zend_types.h>
@@ -476,10 +545,10 @@ import (
 )
 
 //export_php:const
-const (
-	STR_REVERSE = iota
-	STR_NORMAL
-)
+const STR_REVERSE = iota
+
+//export_php:const
+const STR_NORMAL = iota
 
 //export_php:classconst StringProcessor
 const MODE_LOWERCASE = 1
@@ -505,7 +574,7 @@ func repeat_this(s *C.zend_string, count int64, mode int) unsafe.Pointer {
 
 //export_php:class StringProcessor
 type StringProcessorStruct struct {
-	// internal fields
+	// 内部フィールド
 }
 
 //export_php:method StringProcessor::process(string $input, int $mode): string
@@ -523,64 +592,6 @@ func (sp *StringProcessorStruct) Process(input *C.zend_string, mode int64) unsaf
 }
 ```
 
-### 拡張モジュールの生成
-
-ここでいよいよ、拡張モジュールを生成できるようになります。以下のコマンドでジェネレーターを実行できます：
-
-```console
-GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extension.go
-```
-
-> [!NOTE]
-> `GEN_STUB_SCRIPT`環境変数に、先ほどダウンロードしたPHPソースの`gen_stub.php`ファイルのパスを設定するのを忘れないでください。これは手動実装セクションで言及されているのと同じ`gen_stub.php`スクリプトです。
-
-すべてがうまくいけば、プロジェクトディレクトリに拡張モジュール用の以下のファイルが含まれるはずです：
-
-- **`my_extension.go`** - 元のソースファイル（変更なし）
-- **`my_extension_generated.go`** - Go関数を呼び出すCGOラッパーを含む生成ファイル
-- **`my_extension.stub.php`** - IDEのオートコンプリート用PHPスタブファイル
-- **`my_extension_arginfo.h`** - PHP引数情報
-- **`my_extension.h`** - Cヘッダーファイル
-- **`my_extension.c`** - C実装ファイル
-- **`README.md`** - ドキュメント
-
-> [!IMPORTANT]
-> **元のソースファイル（`my_extension.go`）は一切変更されません。** ジェネレーターは、元の関数を呼び出すCGOラッパーを含む`_generated.go`ファイルを別途作成します。これにより、生成されたコードがソースファイルを汚染する心配なく、安全にバージョン管理を行うことができます。
-
-### 生成された拡張モジュールをFrankenPHPへ統合する
-
-拡張モジュールがコンパイルされ、FrankenPHPに統合される準備が整いました。これを行うには、FrankenPHPのコンパイル方法を学ぶために、FrankenPHPの[コンパイルドキュメント](compile.md)を参照してください。`--with`フラグを使用してモジュールを追加し、モジュールのパスを指定します：
-
-```console
-CGO_ENABLED=1 \
-XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
-CGO_CFLAGS=$(php-config --includes) \
-CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
-xcaddy build \
-    --output frankenphp \
-    --with github.com/my-account/my-module/build
-```
-
-このとき、生成ステップで作成された`/build`サブディレクトリを指していることに注意してください。ただし、これは必須ではなく、生成されたファイルをモジュールのディレクトリにコピーして、直接それを指定することも可能です。
-
-### 生成された拡張モジュールのテスト
-
-作成した関数とクラスをテストするPHPファイルを作成しましょう。例えば、以下の内容で`index.php`ファイルを作成します：
-
-```php
-<?php
-
-// グローバル定数を使用
-var_dump(repeat_this('Hello World', 5, STR_REVERSE));
-
-// クラス定数を使用
-$processor = new StringProcessor();
-echo $processor->process('Hello World', StringProcessor::MODE_LOWERCASE);  // "hello world"
-echo $processor->process('Hello World', StringProcessor::MODE_UPPERCASE);  // "HELLO WORLD"
-```
-
-前のセクションで示したように拡張モジュールをFrankenPHPに統合し、`./frankenphp php-server`を使用してこのテストファイルを実行することで、拡張モジュールが動作しているのを確認できるはずです。
-
 ### 名前空間の使用
 
 ジェネレーターは、`//export_php:namespace`ディレクティブを使用して、PHP拡張の関数、クラス、定数を名前空間の下に整理することをサポートしています。これにより、名前の競合を回避し、拡張のAPIをより適切に整理できます。
@@ -590,6 +601,7 @@ echo $processor->process('Hello World', StringProcessor::MODE_UPPERCASE);  // "H
 Goファイルの先頭で`//export_php:namespace`ディレクティブを使用して、エクスポートされるすべてのシンボルを特定の名前空間の下に配置します：
 
 ```go
+// エクスポートするシンボルをPHPの名前空間に配置する
 //export_php:namespace My\Extension
 package example
 
@@ -606,7 +618,7 @@ func hello() string {
 
 //export_php:class User
 type UserStruct struct {
-    // internal fields
+    // 内部フィールド
 }
 
 //export_php:method User::getName(): string
@@ -653,8 +665,10 @@ echo My\Extension\STATUS_ACTIVE; // 1
 モジュール内で、PHPから呼び出される新しいネイティブ関数を定義する必要があります。これを行うには、例えば`extension.go`のように任意の名前でファイルを作成し、以下のコードを追加します：
 
 ```go
+// extension.go
 package example
 
+// #cgo linux CFLAGS: -D_GNU_SOURCE
 // #include "extension.h"
 import "C"
 import (
@@ -686,6 +700,7 @@ PHPがGo関数を呼び出せるようにするには、対応するPHP関数を
 
 ```php
 <?php
+// extension.stub.php
 
 /** @generate-class-entries */
 
@@ -707,6 +722,7 @@ php ../php-src/build/gen_stub.php extension.stub.php
 今度は、GoとC間をつなぐブリッジを書く必要があります。モジュールディレクトリに`extension.h`という名前のファイルを作成し、以下の内容を書きます：
 
 ```c
+// extension.h
 #ifndef _EXTENSION_H
 #define _EXTENSION_H
 
@@ -726,6 +742,7 @@ extern zend_module_entry ext_module_entry;
 まずは必要なヘッダーのインクルードから始めましょう：
 
 ```c
+// extension.c
 #include <php.h>
 #include "extension.h"
 #include "extension_arginfo.h"
@@ -774,14 +791,15 @@ zend_module_entry ext_module_entry = {
 
 ```php
 <?php
+// extension.stub.php
 
 /** @generate-class-entries */
 
 /**
- * Converts a string to uppercase.
+ * 文字列を大文字に変換します。
  *
- * @param string $string The string to convert.
- * @return string The uppercase version of the string.
+ * @param string $string 変換する文字列。
+ * @return string 大文字に変換された文字列。
  */
 function go_upper(string $string): string {}
 ```
@@ -792,6 +810,7 @@ function go_upper(string $string): string {}
 `gen_stub.php`スクリプトでスタブファイルを再生成すると、`extension_arginfo.h`ファイルは以下のようになるはずです：
 
 ```c
+// extension_arginfo.h（生成済み）
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_go_upper, 0, 1, IS_STRING, 0)
     ZEND_ARG_TYPE_INFO(0, string, IS_STRING, 0)
 ZEND_END_ARG_INFO()
@@ -813,6 +832,7 @@ Go関数はPHPの文字列を引数として直接受け取ることはできま
 ヘッダーファイルはシンプルなままです：
 
 ```c
+// extension.h
 #ifndef _EXTENSION_H
 #define _EXTENSION_H
 
@@ -848,6 +868,7 @@ PHP_FUNCTION(go_upper)
 Go側の関数では`*C.zend_string`を引数として受け取り、FrankenPHPのヘルパー関数を使用してGoの文字列に変換し、処理を行ったうえで、結果を新たな`*C.zend_string`として返します。メモリ管理と変換の複雑さは、ヘルパー関数がすべて対応してくれます。
 
 ```go
+// extension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -881,12 +902,12 @@ func go_upper(s *C.zend_string) *C.zend_string {
 
 ```console
 CGO_ENABLED=1 \
-XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx" \
+XCADDY_GO_BUILD_FLAGS="-ldflags='-w -s' -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim" \
 CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 これで完了です！拡張モジュールがFrankenPHPに統合され、PHPコードで利用できるようになりました。

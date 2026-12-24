@@ -34,10 +34,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #ifndef PHP_WIN32
+#include <dlfcn.h>
 #include <unistd.h>
 #endif
 #if defined(__linux__)
 #include <sys/prctl.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <mach-o/getsect.h>
+#include <mach/mach.h>
 #elif defined(__FreeBSD__)
 #include <pthread_np.h>
 #include <sys/procctl.h>
@@ -131,6 +136,7 @@ bool should_filter_var = 0;
 bool original_user_abort_setting = 0;
 frankenphp_interned_strings_t frankenphp_strings = {0};
 HashTable *main_thread_env = NULL;
+static HashTable *main_thread_server_base = NULL;
 
 #if defined(__ELF__) && defined(__GNUC__)
 #define THREAD_LOCAL __thread __attribute__((tls_model("local-exec")))
@@ -173,7 +179,200 @@ static pid_t fork_parent_pid = 0;
 
 static void frankenphp_fork_prepare(void) { fork_parent_pid = getpid(); }
 
+#if defined(ZTS) && !defined(ZEND_SIGNALS)
+/* Only the PHP CLI thread has access to pcntl's thread-local signal queue. */
+static THREAD_LOCAL bool cli_active;
+
+#ifdef __APPLE__
+/* pthread_kill takes a non-reentrant lock when targeting another thread. */
+extern int __pthread_kill(mach_port_t, int);
+#define cli_self() pthread_mach_thread_np(pthread_self())
+#define cli_kill __pthread_kill
+#define cli_resent(i) ((i)->si_pid == getpid())
+
+static _Atomic(__typeof__(&sigaction)) libc_sigaction = sigaction;
+static __typeof__(sigaction) cli_sigaction;
+static __typeof__(&sigprocmask) volatile libc_sigprocmask = sigprocmask;
+
+/* Keep dispatch thread-local but honor explicit process-wide masks. */
+static int cli_sigprocmask(int how, const sigset_t *set, sigset_t *old) {
+  const char *name = cli_active ? get_active_function_name() : NULL;
+  if (!cli_active || (name && !strcmp(name, "pcntl_sigprocmask"))) {
+    return libc_sigprocmask(how, set, old);
+  }
+  return pthread_sigmask(how, set, old);
+}
+
+/* Mach-O binds libphp and independently loaded pcntl bundles to libSystem. */
+static void bind_cli_image(const struct mach_header *mh, intptr_t slide) {
+  Dl_info info, php;
+  if (!dladdr(php_module_startup, &php) ||
+      (mh != php.dli_fbase &&
+       (!dladdr(mh, &info) || !strstr(info.dli_fname, "pcntl")))) {
+    return;
+  }
+
+  /* The GOT is read-only. Lazy imports live in writable data. */
+  mach_port_t task = mach_task_self();
+  int prot = VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY;
+  for (int lazy = 0; lazy <= 1; lazy++) {
+    unsigned long size;
+    void **slots = (void **)getsectiondata(
+        (const void *)mh, lazy ? "__DATA" : "__DATA_CONST",
+        lazy ? "__la_symbol_ptr" : "__got", &size);
+
+    for (size_t i = 0; slots && i < size / sizeof(*slots); i++) {
+      if (slots[i] != libc_sigaction && slots[i] != libc_sigprocmask) {
+        continue;
+      }
+
+      vm_address_t addr = (vm_address_t)&slots[i];
+      if (!lazy && vm_protect(task, addr, sizeof(*slots), false, prot)) {
+        continue;
+      }
+
+      slots[i] = slots[i] == libc_sigprocmask ? (void *)cli_sigprocmask
+                                              : (void *)cli_sigaction;
+      if (!lazy) {
+        vm_protect(task, addr, sizeof(*slots), false, VM_PROT_READ);
+      }
+    }
+  }
+}
+
+static void bind_cli_pcntl(void) {
+  _dyld_register_func_for_add_image(bind_cli_image);
+}
+
+#else
+#define cli_self pthread_self
+#define cli_kill pthread_kill
+#define cli_resent(i) ((i)->si_code != SI_USER && (i)->si_pid == getpid())
+#define cli_sigaction sigaction
+
+#if __has_feature(memory_sanitizer)
+/* Let MSan track the previous action and signal handler arguments. */
+extern __typeof__(sigaction) __interceptor_sigaction;
+static _Atomic(__typeof__(&sigaction)) libc_sigaction = __interceptor_sigaction;
+#else
+extern __typeof__(sigaction) __sigaction __attribute__((weak));
+static _Atomic(__typeof__(&sigaction)) libc_sigaction = __sigaction;
+#endif
+
+#if defined(RTLD_DEEPBIND) && PHP_VERSION_ID < 80500
+/* Before PHP 8.5, glibc's deep binding lets pcntl.so bypass our sigaction
+ * wrapper. PHP changed the CLI default in php/php-src#18612. */
+void *dlopen(const char *path, int flags) {
+  __typeof__(&dlopen) next = dlsym(RTLD_NEXT, "dlopen");
+  const char *suffix = path ? strrchr(path, '/') : NULL;
+  if (suffix && !strcmp(suffix, "/pcntl.so")) {
+    flags &= ~RTLD_DEEPBIND;
+  }
+  return next(path, flags);
+}
+#endif
+#endif /* __APPLE__ */
+
+typedef void (*cli_signal_handler)(int, siginfo_t *, void *);
+
+static _Atomic(__typeof__(cli_self())) cli_thread;
+static struct cli_signal {
+  _Atomic(cli_signal_handler) handler;
+  atomic_uint users;
+  atomic_uint busy;
+  siginfo_t info;
+} cli_signals[NSIG];
+
+static void frankenphp_mark_fork_child(void) {
+  is_forked_child = true;
+  cli_thread = cli_self();
+
+  /* Only the calling thread survives fork(). */
+  for (int i = 1; i < NSIG; i++) {
+    cli_signals[i].users = 0;
+    cli_signals[i].busy = 0;
+    cli_signals[i].info.si_signo = 0;
+  }
+}
+
+static void forward_cli_signal(int sig, siginfo_t *info, void *context) {
+  int saved_errno = errno;
+  struct cli_signal *s = &cli_signals[sig];
+
+  atomic_fetch_add(&s->users, 1);
+  cli_signal_handler handler = atomic_load(&s->handler);
+  if (handler) {
+    bool local = cli_self() == cli_thread;
+
+    /* Preserve the original sender when forwarding. A synchronous wait can
+     * consume the wakeup, so saved metadata must never block delivery. */
+    if (!atomic_exchange(&s->busy, true)) {
+      if (!local) {
+        s->info = *info;
+      } else if (s->info.si_signo && cli_resent(info)) {
+        *info = s->info;
+        s->info.si_signo = 0;
+      }
+      s->busy = false;
+    }
+
+    if (local) {
+      handler(sig, info, context);
+    } else {
+      cli_kill(cli_thread, sig);
+    }
+  }
+
+  atomic_fetch_sub(&s->users, 1);
+  errno = saved_errno;
+}
+
+/* Install the forwarder directly, without exposing pcntl's raw handler. */
+int cli_sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
+  __typeof__(&sigaction) next = libc_sigaction;
+  if (!next) {
+    /* Shared musl hides __sigaction. */
+    next = dlsym(RTLD_NEXT, "sigaction");
+    libc_sigaction = next;
+  }
+
+  if (!cli_active || !act || !(act->sa_flags & SA_SIGINFO) ||
+      (sig != SIGTERM && sig != SIGINT && sig != SIGHUP && sig != SIGQUIT &&
+       sig != SIGUSR1 && sig != SIGUSR2 && sig != SIGALRM)) {
+    return next(sig, act, old);
+  }
+
+  /* pcntl also restores SIG_DFL during request shutdown, outside PHP code. */
+  if (act->sa_handler != SIG_DFL) {
+    const char *name = get_active_function_name();
+    if (!name || strcmp(name, "pcntl_signal")) {
+      return next(sig, act, old);
+    }
+  }
+
+  struct cli_signal *s = &cli_signals[sig];
+  if (act->sa_handler != SIG_IGN && act->sa_handler != SIG_DFL) {
+    struct sigaction copy = *act;
+    s->handler = act->sa_sigaction;
+    copy.sa_flags |= SA_ONSTACK;
+    copy.sa_sigaction = forward_cli_signal;
+    return next(sig, &copy, old);
+  }
+
+  /* Drain senders before pcntl restores SIG_DFL and the CLI thread exits. */
+  if (atomic_exchange(&s->handler, NULL)) {
+    while (atomic_load(&s->users)) {
+      sched_yield();
+    }
+    s->info.si_signo = 0;
+  }
+
+  return next(sig, act, old);
+}
+
+#else
 static void frankenphp_mark_fork_child(void) { is_forked_child = true; }
+#endif /* ZTS && !ZEND_SIGNALS */
 
 #if defined(FRANKENPHP_KQUEUE_PARENT_DEATH)
 /* Watcher thread for platforms without a kernel parent-death signal.
@@ -417,7 +616,7 @@ void frankenphp_update_local_thread_context(bool is_worker) {
   PG(ignore_user_abort) = is_worker ? 1 : original_user_abort_setting;
 }
 
-static void frankenphp_update_request_context() {
+static bool frankenphp_update_request_context() {
   /* the server context is stored on the go side, still SG(server_context) needs
    * to not be NULL */
   frankenphp_local_server_ctx.thread_index = thread_index;
@@ -425,13 +624,15 @@ static void frankenphp_update_request_context() {
   /* status It is not reset by zend engine, set it to 200. */
   SG(sapi_headers).http_response_code = 200;
 
-  char *authorization_header =
+  struct go_update_request_info_return info =
       go_update_request_info(thread_index, &SG(request_info));
 
   /* let PHP handle basic auth */
-  if (UNEXPECTED(authorization_header != NULL)) {
-    php_handle_auth_data(authorization_header);
+  if (UNEXPECTED(info.r0 != NULL)) {
+    php_handle_auth_data(info.r0);
   }
+
+  return info.r1;
 }
 
 static void frankenphp_free_request_context() {
@@ -776,8 +977,15 @@ static void frankenphp_copy_prepared_env(HashTable *ht) {
 
 void get_full_env(zval *track_vars_array) {
   HashTable *ht = Z_ARR_P(track_vars_array);
-  zend_hash_extend(ht, zend_hash_num_elements(main_thread_env), 0);
-  zend_hash_copy(ht, main_thread_env, NULL);
+  if (EXPECTED(zend_hash_num_elements(ht) == 0)) {
+    HashTable *dup = zend_array_dup(main_thread_env);
+    zend_array_release(ht);
+    ZVAL_ARR(track_vars_array, dup);
+    ht = dup;
+  } else {
+    zend_hash_extend(ht, zend_hash_num_elements(main_thread_env), 0);
+    zend_hash_copy(ht, main_thread_env, NULL);
+  }
 
   /* $_ENV outlives worker requests, it must not capture the env of the
    * request that first used it */
@@ -796,7 +1004,7 @@ static int frankenphp_worker_request_startup() {
   ZVAL_COPY_VALUE(&orig_user_error_handler, &EG(user_error_handler));
   ZVAL_UNDEF(&EG(user_error_handler));
 
-  frankenphp_update_request_context();
+  bool request_has_no_body = frankenphp_update_request_context();
 
   zend_try {
     php_output_activate();
@@ -807,6 +1015,11 @@ static int frankenphp_worker_request_startup() {
 
     /* Keep the current execution context */
     sapi_activate();
+    /* Optimization: skip sapi_deactivate()'s post-body drain CGO round-trip on
+     * bodyless requests */
+    if (request_has_no_body) {
+      SG(post_read) = true;
+    }
 
 #ifdef ZEND_MAX_EXECUTION_TIMERS
     /* the worker script's php_request_startup() already installed the timeout
@@ -1488,6 +1701,14 @@ static const zend_function_entry frankenphp_cli_functions[] = {
 static PHP_MINIT_FUNCTION(frankenphp_cli) {
   register_frankenphp_symbols(module_number);
 
+#if defined(ZTS) && !defined(PHP_WIN32) && !defined(ZEND_SIGNALS)
+  cli_thread = cli_self();
+  cli_active = true;
+#ifdef __APPLE__
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, bind_cli_pcntl);
+#endif
+#endif
   return SUCCESS;
 }
 
@@ -1683,7 +1904,7 @@ static inline void frankenphp_register_trusted_var(zend_string *z_key,
   if (value == NULL) {
     zval empty;
     ZVAL_EMPTY_STRING(&empty);
-    zend_hash_update_ind(ht, z_key, &empty);
+    zend_hash_update(ht, z_key, &empty);
     return;
   }
   size_t new_val_len = val_len;
@@ -1693,7 +1914,7 @@ static inline void frankenphp_register_trusted_var(zend_string *z_key,
                                new_val_len, &new_val_len)) {
     zval z_value;
     ZVAL_STRINGL_FAST(&z_value, value, new_val_len);
-    zend_hash_update_ind(ht, z_key, &z_value);
+    zend_hash_update(ht, z_key, &z_value);
   }
 }
 
@@ -1701,8 +1922,41 @@ static inline void frankenphp_register_trusted_var(zend_string *z_key,
 void frankenphp_register_server_vars(zval *track_vars_array,
                                      frankenphp_server_vars vars) {
   HashTable *ht = Z_ARRVAL_P(track_vars_array);
-  zend_hash_extend(ht, vars.total_num_vars, 0);
-  zend_hash_copy(ht, main_thread_env, NULL);
+  /* Account for REQUEST_TIME / REQUEST_TIME_FLOAT, optional PHP_AUTH_* entries
+   * added by PHP after register_server_variables(), and prepared/worker env
+   * without double-counting scoped worker keys shared with prepared_env. */
+  size_t total_vars = vars.total_num_vars + 2;
+  if (UNEXPECTED(SG(request_info).auth_user != NULL)) {
+    total_vars++;
+  }
+  if (UNEXPECTED(SG(request_info).auth_password != NULL)) {
+    total_vars++;
+  }
+  if (UNEXPECTED(SG(request_info).auth_digest != NULL)) {
+    total_vars++;
+  }
+  /* worker_env is only copied along with prepared_env */
+  if (prepared_env != NULL) {
+    size_t extra_env = zend_hash_num_elements(prepared_env);
+    if (worker_env != NULL && zend_hash_num_elements(worker_env) > extra_env) {
+      extra_env = zend_hash_num_elements(worker_env);
+    }
+    total_vars += extra_env;
+  }
+  uint32_t base_size = main_thread_server_base->nTableSize;
+  if (EXPECTED(zend_hash_num_elements(ht) == 0 && total_vars <= base_size &&
+               total_vars > (base_size >> 1))) {
+    /* main_thread_server_base is IS_ARRAY_IMMUTABLE and matches this request's
+     * HashTable size class, so zend_array_dup() copies the OS env + static CGI
+     * entries in one memcpy without overallocating or rehashing. */
+    HashTable *dup = zend_array_dup(main_thread_server_base);
+    zend_array_release(ht);
+    ZVAL_ARR(track_vars_array, dup);
+    ht = dup;
+  } else {
+    zend_hash_extend(ht, total_vars, 0);
+    zend_hash_copy(ht, main_thread_server_base, NULL);
+  }
 
   // update values with variable strings
 #define FRANKENPHP_REGISTER_VAR(name)                                          \
@@ -1734,23 +1988,15 @@ void frankenphp_register_server_vars(zval *track_vars_array,
 
 #undef FRANKENPHP_REGISTER_VAR
 
-  /* update values with hard-coded zend_strings */
+  /* update values with hard-coded zend_strings (constant CGI entries are
+   * already populated from main_thread_server_base) */
   zval zv;
-  ZVAL_STR(&zv, frankenphp_strings.cgi11);
-  zend_hash_update_ind(ht, frankenphp_strings.gateway_interface, &zv);
-  ZVAL_STR(&zv, frankenphp_strings.frankenphp);
-  zend_hash_update_ind(ht, frankenphp_strings.server_software, &zv);
   ZVAL_STR(&zv, vars.request_scheme);
-  zend_hash_update_ind(ht, frankenphp_strings.request_scheme, &zv);
+  zend_hash_update(ht, frankenphp_strings.request_scheme, &zv);
   ZVAL_STR(&zv, vars.ssl_protocol);
-  zend_hash_update_ind(ht, frankenphp_strings.ssl_protocol, &zv);
+  zend_hash_update(ht, frankenphp_strings.ssl_protocol, &zv);
   ZVAL_STR(&zv, vars.https);
-  zend_hash_update_ind(ht, frankenphp_strings.https, &zv);
-
-  /* update values with always empty strings */
-  ZVAL_EMPTY_STRING(&zv);
-  zend_hash_update_ind(ht, frankenphp_strings.auth_type, &zv);
-  zend_hash_update_ind(ht, frankenphp_strings.remote_ident, &zv);
+  zend_hash_update(ht, frankenphp_strings.https, &zv);
 }
 
 /** Create an immutable zend_string that lasts for the whole process **/
@@ -2079,7 +2325,7 @@ static void *php_thread(void *arg) {
     while ((scriptName = go_frankenphp_before_script_execution(thread_index))) {
       has_attempted_shutdown = false;
 
-      frankenphp_update_request_context();
+      bool request_has_no_body = frankenphp_update_request_context();
 
       if (UNEXPECTED(php_request_startup() == FAILURE)) {
         /* only the request failed, the thread can serve the next one */
@@ -2094,6 +2340,12 @@ static void *php_thread(void *arg) {
         frankenphp_free_request_context();
         go_frankenphp_after_script_execution(thread_index, EG(exit_status));
         continue;
+      }
+
+      /* Optimization: skip sapi_deactivate()'s post-body drain CGO round-trip
+       * on bodyless requests */
+      if (request_has_no_body) {
+        SG(post_read) = true;
       }
 
 #if PHP_VERSION_ID < 80500
@@ -2187,6 +2439,15 @@ static void *php_thread(void *arg) {
    * the slot's &EG() pointers. Clearing first means any concurrent
    * force-kill either ran before us or sees a zero slot. */
   go_frankenphp_clear_force_kill_slot(thread_index);
+
+#ifdef ZEND_MAX_EXECUTION_TIMERS
+  /* PHP creates the timer of a thread as it starts but only deletes it at the
+   * end of a request: one that never ran a script would leave it behind */
+  if (EG(pid) == getpid()) {
+    timer_delete(EG(max_execution_timer_timer));
+    EG(pid) = 0;
+  }
+#endif
 
   /* free all global PHP memory reserved for this thread */
 #ifdef ZTS
@@ -2292,6 +2553,37 @@ static void *php_main(void *arg) {
     main_thread_env = pemalloc(sizeof(HashTable), 1);
     zend_hash_init(main_thread_env, 8, NULL, NULL, 1);
     go_init_os_env(main_thread_env);
+    GC_SET_REFCOUNT(main_thread_env, 2);
+    GC_ADD_FLAGS(main_thread_env, IS_ARRAY_IMMUTABLE);
+
+    /* Pre-build an immutable $_SERVER base containing main_thread_env plus the
+     * constant CGI entries, sized for 29 CGI vars (cgi.go), 2 REQUEST_TIME*
+     * entries, and ~9 typical HTTP headers (zend_hash_init rounds up to the
+     * next power of 2) so zend_array_dup() initializes $_SERVER in a single
+     * memcpy without rehashing or overallocating. */
+    const uint32_t expected_cgi_and_header_vars = 29 + 2 + 9;
+    uint32_t base_cap =
+        zend_hash_num_elements(main_thread_env) + expected_cgi_and_header_vars;
+    main_thread_server_base = pemalloc(sizeof(HashTable), 1);
+    zend_hash_init(main_thread_server_base, base_cap, NULL, NULL, 1);
+    zend_hash_extend(main_thread_server_base, base_cap, 0);
+    zend_hash_copy(main_thread_server_base, main_thread_env, NULL);
+
+    zval zv;
+    ZVAL_STR(&zv, frankenphp_strings.cgi11);
+    zend_hash_update(main_thread_server_base,
+                     frankenphp_strings.gateway_interface, &zv);
+    ZVAL_STR(&zv, frankenphp_strings.frankenphp);
+    zend_hash_update(main_thread_server_base,
+                     frankenphp_strings.server_software, &zv);
+    ZVAL_STR(&zv, frankenphp_strings.empty);
+    zend_hash_update(main_thread_server_base, frankenphp_strings.auth_type,
+                     &zv);
+    zend_hash_update(main_thread_server_base, frankenphp_strings.remote_ident,
+                     &zv);
+
+    GC_SET_REFCOUNT(main_thread_server_base, 2);
+    GC_ADD_FLAGS(main_thread_server_base, IS_ARRAY_IMMUTABLE);
   }
 
   frankenphp_sapi_module.startup(&frankenphp_sapi_module);

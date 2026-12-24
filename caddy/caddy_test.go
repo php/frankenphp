@@ -2239,6 +2239,7 @@ func TestDd(t *testing.T) {
 					match *
 				}
 			}
+		}
 		`, "caddyfile")
 
 	// simulate Symfony's dd()

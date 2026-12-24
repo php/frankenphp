@@ -1,3 +1,8 @@
+---
+title: Exécuter Symfony avec FrankenPHP (Docker, mode worker, rechargement à chaud)
+description: Comment exécuter une application Symfony avec FrankenPHP en utilisant Symfony Docker, une installation locale, le mode worker, le rechargement à chaud, AssetMapper et X-Sendfile.
+---
+
 # Symfony
 
 ## Exécuter Symfony avec Symfony Docker
@@ -18,6 +23,8 @@ Vous pouvez également exécuter vos projets Symfony avec FrankenPHP depuis votr
 
    root public/
    php_server {
+   	# Ignorer la recherche d'index de répertoire, Symfony route tout via index.php
+   	try_files {path} index.php
    	# Optionnel : activer le mode worker pour de meilleures performances
    	worker ./public/index.php
    }
@@ -128,7 +135,7 @@ La directive `precompressed` indique à Caddy de rechercher les versions pré-co
 FrankenPHP permet de [servir efficacement des fichiers statiques volumineux](x-sendfile.md) après l'exécution de code PHP (pour le contrôle d'accès, les statistiques, etc.).
 
 Symfony HttpFoundation [prend en charge nativement cette fonctionnalité](https://symfony.com/doc/current/components/http_foundation.html#serving-files).
-Après avoir [configuré votre `Caddyfile`](x-sendfile.md#configuration), il déterminera automatiquement la bonne valeur de l'en-tête `X-Accel-Redirect` et l'ajoutera à la réponse :
+Après avoir [configuré votre `Caddyfile`](x-sendfile.md#configurer-x-accel-redirect-dans-le-caddyfile-de-frankenphp), il déterminera automatiquement la bonne valeur de l'en-tête `X-Accel-Redirect` et l'ajoutera à la réponse :
 
 ```php
 use Symfony\Component\HttpFoundation\BinaryFileResponse;

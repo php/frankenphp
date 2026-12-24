@@ -1,5 +1,5 @@
 ---
-title: FrankenPHP worker mode: keep your PHP app in memory
+title: "FrankenPHP worker mode: keep your PHP app in memory"
 description: Run FrankenPHP in worker mode to keep your PHP application bootstrapped between requests, cut bootstrap overhead, and serve responses in milliseconds.
 ---
 
@@ -242,7 +242,7 @@ Everything else is shared between the requests handled by the same thread, as in
 - **Class static properties**: Static properties on classes persist between requests.
 - **Global variables**: Variables in the global scope of the worker script persist between requests.
 - **In-memory caches**: Any data stored in memory (arrays, objects) outside the request handler persists.
-- **Runtime engine settings**: Changes made with `ini_set()`, `stream_context_set_default()`, `date_default_timezone_set()`, `chdir()`, `stream_wrapper_register()`, `set_error_handler()` or `set_exception_handler()` stay in effect for later requests. Never store request- or user-specific values there, such as credentials in the default stream context: pass an explicit context to each call instead.
+- **Runtime engine settings**: Changes made with `ini_set()`, `stream_context_set_default()`, `date_default_timezone_set()`, `chdir()`, `stream_wrapper_register()`, `set_error_handler()` or `set_exception_handler()` stay in effect for later requests. Never store request- or user-specific values there, such as credentials in the default stream context: pass an explicit context to each call instead. This includes `set_time_limit()`, which changes `max_execution_time`: after a request calls `set_time_limit(0)`, later requests on its thread have no time limit.
 - **Engine and extension state**: `error_get_last()`, `libxml_get_errors()` and `libxml_get_last_error()` return the errors an earlier request left behind. `http_get_last_response_headers()` returns the response headers of the last HTTP call made on the thread, even by an earlier request. `strtok()` continues the string an earlier request gave it. `mt_rand()`, `rand()`, `shuffle()`, `str_shuffle()` and `array_rand()` share one generator, seeded at its first use or by `mt_srand()` or `srand()` and not reseeded between requests: later requests continue its sequence. `lcg_value()` also uses a generator seeded once per thread, which PHP code can't reseed. The errors, headers and strings can contain another client's data, and the random values a client sees can let it predict those generated later for other clients on the same thread: reset them as shown below.
 - **Objects in reference cycles**: The garbage collector destroys them when PHP triggers it, possibly while a later request is handled, so their destructors run in that request and their output goes to its client. Call `gc_collect_cycles()` after `frankenphp_handle_request()` returns, as in the example above.
 - **Shutdown functions**: Callbacks registered with `register_shutdown_function()` run when the worker script stops, not at the end of the request that registered them, and stay in memory until then. If a request stops the script (`exit()`, a fatal error, a timeout), they run inside that request and their output and headers go to its client. Register them once, outside the handler, and run per-request work at the end of the handler or after `frankenphp_handle_request()` returns.
@@ -274,8 +274,10 @@ PHP provides functions to reset the engine and extension state listed above:
 $handler = static function () {
     // ...
 };
+$timeLimit = (int) ini_get('max_execution_time');
 
 while (\frankenphp_handle_request($handler)) {
+    set_time_limit($timeLimit);
     error_clear_last();
     libxml_clear_errors(); // requires the libxml extension
     http_clear_last_response_headers(); // PHP 8.4+

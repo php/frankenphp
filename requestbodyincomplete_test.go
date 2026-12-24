@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -367,4 +368,168 @@ func TestRequestBodyRereadAfterError(t *testing.T) {
 			})
 		}
 	}, &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1)}})
+}
+
+// Bodyless requests, fixed-length bodies, chunked bodies, and custom readers
+// with ContentLength == 0 must deliver the exact body bytes in both classic and
+// worker modes without leaking post_read state across requests.
+func TestRequestBodyDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts *testOptions
+	}{
+		{
+			name: "classic",
+			opts: &testOptions{realServer: true, nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1)}},
+		},
+		{
+			name: "worker",
+			opts: &testOptions{realServer: true, workerScript: "input.php", nbWorkers: 1, nbParallelRequests: 1},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runTest(t, func(handler func(http.ResponseWriter, *http.Request), ts *httptest.Server, _ int) {
+				client := ts.Client()
+				url := ts.URL + "/input.php"
+
+				// Direct handler calls with nil Body and http.NoBody.
+				for _, bodyCase := range []struct {
+					name string
+					body io.ReadCloser
+				}{
+					{"direct nil body", nil},
+					{"direct http.NoBody", http.NoBody},
+				} {
+					t.Run(bodyCase.name, func(t *testing.T) {
+						req := httptest.NewRequest(http.MethodPost, "http://example.com/input.php", nil)
+						req.Body = bodyCase.body
+						req.ContentLength = 0
+
+						body, resp := testRequest(req, handler, t)
+						assert.Equal(t, http.StatusOK, resp.StatusCode)
+						assert.Equal(t, "", body)
+					})
+				}
+
+				// Over real HTTP: interleave bodyless requests with non-chunked and chunked bodies.
+				for _, httpCase := range []struct {
+					name    string
+					method  string
+					payload string
+					chunked bool
+				}{
+					{"GET bodyless", http.MethodGet, "", false},
+					{"POST fixed-length", http.MethodPost, "fixed-length-post-body", false},
+					{"POST bodyless", http.MethodPost, "", false},
+					{"POST chunked", http.MethodPost, "chunked-post-body-payload", true},
+					{"GET bodyless after chunked", http.MethodGet, "", false},
+					{"PUT chunked", http.MethodPut, "chunked-put-body-payload", true},
+					{"PUT fixed-length", http.MethodPut, "fixed-length-put-body", false},
+				} {
+					t.Run(httpCase.name, func(t *testing.T) {
+						var bodyReader io.Reader
+						if httpCase.payload != "" {
+							if httpCase.chunked {
+								// Wrap in io.NopCloser so http.NewRequest does not infer ContentLength,
+								// forcing Transfer-Encoding: chunked (ContentLength == -1).
+								bodyReader = io.NopCloser(strings.NewReader(httpCase.payload))
+							} else {
+								bodyReader = strings.NewReader(httpCase.payload)
+							}
+						}
+
+						req, err := http.NewRequest(httpCase.method, url, bodyReader)
+						require.NoError(t, err)
+						if httpCase.chunked {
+							req.ContentLength = -1
+						}
+
+						resp, err := client.Do(req)
+						require.NoError(t, err)
+						defer func() {
+							require.NoError(t, resp.Body.Close())
+						}()
+
+						got, err := io.ReadAll(resp.Body)
+						require.NoError(t, err)
+						assert.Equal(t, http.StatusOK, resp.StatusCode)
+						assert.Equal(t, httpCase.payload, string(got))
+					})
+				}
+
+				t.Run("custom reader with zero ContentLength", func(t *testing.T) {
+					req := httptest.NewRequest(http.MethodPost, "http://example.com/input.php", nil)
+					req.Body = io.NopCloser(strings.NewReader("custom-body-bytes"))
+					req.ContentLength = 0
+
+					body, resp := testRequest(req, handler, t)
+					assert.Equal(t, http.StatusOK, resp.StatusCode)
+					assert.Equal(t, "custom-body-bytes", body)
+				})
+			}, tc.opts)
+		})
+	}
+}
+
+// Middleware passing http.NoBody or a nil Body with a positive ContentLength
+// must still fail incomplete-body validation rather than returning an empty body.
+func TestNoBodyWithPositiveContentLengthRejected(t *testing.T) {
+	t.Run("classic", func(t *testing.T) {
+		runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+			for _, bodyCase := range []struct {
+				name string
+				body io.ReadCloser
+			}{
+				{"http.NoBody", http.NoBody},
+				{"nil body", nil},
+			} {
+				t.Run(bodyCase.name, func(t *testing.T) {
+					marker := filepath.Join(t.TempDir(), "marker")
+					req := httptest.NewRequest(http.MethodPut, "http://example.com/read-input-then-touch.php?marker="+marker, nil)
+					req.Body = bodyCase.body
+					req.ContentLength = 16
+					req.Header.Set("Content-Type", "application/json")
+
+					w := httptest.NewRecorder()
+					handler(w, req)
+
+					assert.Equal(t, http.StatusBadRequest, w.Code)
+					waitForThread(t, handler)
+					assert.NoFileExists(t, marker)
+					assert.FileExists(t, marker+"-caught")
+				})
+			}
+		}, &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1)}})
+	})
+
+	t.Run("worker", func(t *testing.T) {
+		runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+			for _, bodyCase := range []struct {
+				name string
+				body io.ReadCloser
+			}{
+				{"http.NoBody", http.NoBody},
+				{"nil body", nil},
+			} {
+				t.Run(bodyCase.name, func(t *testing.T) {
+					req := httptest.NewRequest(http.MethodPut, "http://example.com/worker-read-input.php", nil)
+					req.Body = bodyCase.body
+					req.ContentLength = 16
+					req.Header.Set("Content-Type", "application/json")
+
+					w := httptest.NewRecorder()
+					handler(w, req)
+
+					assert.Equal(t, http.StatusBadRequest, w.Code)
+				})
+			}
+
+			// Worker remains healthy after rejecting incomplete bodies.
+			req := httptest.NewRequest(http.MethodPut, "http://example.com/worker-read-input.php", strings.NewReader("hello"))
+			req.Header.Set("Content-Type", "application/json")
+			body, resp := testRequest(req, handler, t)
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, "count=3 finally=2 read=5", body)
+		}, &testOptions{workerScript: "worker-read-input.php", nbWorkers: 1, nbParallelRequests: 1})
+	})
 }

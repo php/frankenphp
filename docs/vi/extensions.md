@@ -38,7 +38,7 @@ Tương tự phần triển khai thủ công bên dưới, bạn cần [tải m�
 Bước đầu tiên để viết PHP extension bằng Go là tạo một Go module mới bằng lệnh sau:
 
 ```console
-go mod init example.com/example
+go mod init example.com/myextension
 ```
 
 Bước thứ hai là [tải mã nguồn PHP](https://www.php.net/downloads.php) cho các bước kế tiếp. Sau khi tải về, hãy giải nén vào một thư mục tùy chọn, không nằm bên trong Go module của bạn:
@@ -49,10 +49,10 @@ tar xf php-*
 
 ### Viết extension
 
-Mọi thứ đã sẵn sàng để viết hàm gốc đầu tiên bằng Go. Tạo một tệp mới tên là `stringext.go`. Hàm đầu tiên của chúng ta sẽ nhận một chuỗi làm tham số, số lần lặp lại chuỗi đó, một giá trị boolean cho biết có đảo ngược chuỗi hay không, và trả về chuỗi kết quả:
+Mọi thứ đã sẵn sàng để viết hàm gốc đầu tiên bằng Go. Tạo một tệp mới tên là `myextension.go`. Hàm đầu tiên của chúng ta sẽ nhận một chuỗi làm tham số, số lần lặp lại chuỗi đó, một giá trị boolean cho biết có đảo ngược chuỗi hay không, và trả về chuỗi kết quả:
 
 ```go
-// stringext.go
+// myextension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -93,7 +93,7 @@ Có hai điểm quan trọng cần lưu ý ở đây:
 Đây là lúc điều kỳ diệu diễn ra: extension của bạn có thể được sinh ra bằng lệnh sau:
 
 ```console
-GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extension.go
+GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init myextension.go
 ```
 
 > [!NOTE]
@@ -101,16 +101,16 @@ GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extensio
 
 Nếu mọi thứ suôn sẻ, thư mục dự án của bạn sẽ chứa các tệp sau cho extension:
 
-- **`my_extension.go`** - Tệp mã nguồn gốc của bạn (giữ nguyên không thay đổi)
-- **`my_extension_generated.go`** - Tệp được sinh ra chứa các hàm bọc CGO gọi tới hàm của bạn
-- **`my_extension.stub.php`** - Tệp stub PHP hỗ trợ tự động hoàn thành trong IDE
-- **`my_extension_arginfo.h`** - Thông tin tham số cho PHP
-- **`my_extension.h`** - Tệp header C
-- **`my_extension.c`** - Tệp triển khai C
+- **`myextension.go`** - Tệp mã nguồn gốc của bạn (giữ nguyên không thay đổi)
+- **`myextension_generated.go`** - Tệp được sinh ra chứa các hàm bọc CGO gọi tới hàm của bạn
+- **`myextension.stub.php`** - Tệp stub PHP hỗ trợ tự động hoàn thành trong IDE
+- **`myextension_arginfo.h`** - Thông tin tham số cho PHP
+- **`myextension.h`** - Tệp header C
+- **`myextension.c`** - Tệp triển khai C
 - **`README.md`** - Tài liệu hướng dẫn
 
 > [!IMPORTANT]
-> **Tệp mã nguồn gốc của bạn (`my_extension.go`) không bao giờ bị chỉnh sửa.** Trình sinh mã tạo riêng một tệp `_generated.go` chứa các lớp bọc CGO gọi tới hàm gốc của bạn. Nhờ vậy bạn có thể quản lý phiên bản (Git) tệp mã nguồn một cách sạch sẽ mà không lo mã sinh tự động làm bẩn tệp.
+> **Tệp mã nguồn gốc của bạn (`myextension.go`) không bao giờ bị chỉnh sửa.** Trình sinh mã tạo riêng một tệp `_generated.go` chứa các lớp bọc CGO gọi tới hàm gốc của bạn. Nhờ vậy bạn có thể quản lý phiên bản (Git) tệp mã nguồn một cách sạch sẽ mà không lo mã sinh tự động làm bẩn tệp.
 
 ### Tích hợp extension đã sinh vào FrankenPHP
 
@@ -123,10 +123,8 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module/build
+    --with example.com/myextension
 ```
-
-Lưu ý rằng bạn đang trỏ tới thư mục con `/build` được tạo trong bước sinh mã. Tuy nhiên điều này không bắt buộc: bạn cũng có thể sao chép các tệp đã sinh ra thư mục chính của module và trỏ trực tiếp tới đó.
 
 ### Kiểm thử extension vừa sinh
 
@@ -164,7 +162,7 @@ Bảng dưới đây tóm tắt những gì bạn cần biết:
 | `array`            | `map[string]any`              | ❌                   | `frankenphp.GoMap()`              | `frankenphp.PHPMap()`              | ✅                     |
 | `array`            | `[]any`                       | ❌                   | `frankenphp.GoPackedArray()`      | `frankenphp.PHPPackedArray()`      | ✅                     |
 | `mixed`            | `*C.zval`                     | ❌                   | `frankenphp.GoValue()`            | `frankenphp.PHPValue()`            | ✅                     |
-| `callable`         | `*C.zval`                     | ❌                   | -                                 | frankenphp.CallPHPCallable()       | ✅                     |
+| `callable`         | `*C.zval`                     | ❌                   | -                                 | `frankenphp.CallPHPCallable()`     | ✅                     |
 | `object`           | `struct`                      | ❌                   | _Chưa được triển khai_            | _Chưa được triển khai_             | ❌                     |
 
 > [!NOTE]
@@ -207,7 +205,7 @@ func process_data_ordered_map(arr *C.zend_array) unsafe.Pointer {
 
 	// duyệt các phần tử theo đúng thứ tự
 	for _, key := range associativeArray.Order {
-		value, _ = associativeArray.Map[key]
+		value, _ := associativeArray.Map[key]
 		// xử lý key và value
 	}
 
@@ -246,7 +244,7 @@ func process_data_unordered_map(arr *C.zend_array) unsafe.Pointer {
 // export_php:function process_data_packed(array $input): array
 func process_data_packed(arr *C.zend_array) unsafe.Pointer {
 	// Chuyển mảng packed (danh sách chỉ số) PHP sang Go
-	goSlice, err := frankenphp.GoPackedArray(unsafe.Pointer(arr))
+	goSlice, err := frankenphp.GoPackedArray[any](unsafe.Pointer(arr))
     if err != nil {
         // xử lý lỗi
     }
@@ -271,13 +269,13 @@ func process_data_packed(arr *C.zend_array) unsafe.Pointer {
 
 ##### Các phương thức khả dụng: mảng packed và mảng kết hợp
 
-- `frankenphp.PHPAssociativeArray(arr frankenphp.AssociativeArray) unsafe.Pointer` - Chuyển đổi thành mảng PHP có thứ tự với cặp key-value
-- `frankenphp.PHPMap(arr map[string]any) unsafe.Pointer` - Chuyển map thành mảng PHP không thứ tự với cặp key-value
-- `frankenphp.PHPPackedArray(slice []any) unsafe.Pointer` - Chuyển slice thành mảng packed PHP chỉ gồm chỉ số tuần tự
-- `frankenphp.GoAssociativeArray(arr unsafe.Pointer, ordered bool) frankenphp.AssociativeArray` - Chuyển mảng PHP sang `AssociativeArray` có thứ tự trong Go (map kèm thứ tự)
-- `frankenphp.GoMap(arr unsafe.Pointer) map[string]any` - Chuyển mảng PHP sang Go map không thứ tự
-- `frankenphp.GoPackedArray(arr unsafe.Pointer) []any` - Chuyển mảng PHP sang Go slice
-- `frankenphp.IsPacked(zval *C.zend_array) bool` - Kiểm tra xem mảng PHP là dạng packed (chỉ số tuần tự) hay kết hợp (cặp key-value)
+- `frankenphp.PHPAssociativeArray[T any](arr frankenphp.AssociativeArray[T]) unsafe.Pointer` - Chuyển đổi thành mảng PHP có thứ tự với cặp key-value
+- `frankenphp.PHPMap[T any](arr map[string]T) unsafe.Pointer` - Chuyển map thành mảng PHP không thứ tự với cặp key-value
+- `frankenphp.PHPPackedArray[T any](slice []T) unsafe.Pointer` - Chuyển slice thành mảng packed PHP chỉ gồm chỉ số tuần tự
+- `frankenphp.GoAssociativeArray[T any](arr unsafe.Pointer) (frankenphp.AssociativeArray[T], error)` - Chuyển mảng PHP sang `AssociativeArray` có thứ tự trong Go (map kèm thứ tự)
+- `frankenphp.GoMap[T any](arr unsafe.Pointer) (map[string]T, error)` - Chuyển mảng PHP sang Go map không thứ tự
+- `frankenphp.GoPackedArray[T any](arr unsafe.Pointer) ([]T, error)` - Chuyển mảng PHP sang Go slice
+- `frankenphp.IsPacked(arr unsafe.Pointer) bool` - Kiểm tra xem mảng PHP là dạng packed (chỉ số tuần tự) hay kết hợp (cặp key-value)
 
 ### Làm việc với callable
 
@@ -326,8 +324,9 @@ package example
 
 //export_php:class User
 type UserStruct struct {
-    Name string
-    Age  int
+    Name   string
+    Age    int
+    Active bool
 }
 ```
 
@@ -361,8 +360,9 @@ import (
 
 //export_php:class User
 type UserStruct struct {
-    Name string
-    Age  int
+    Name   string
+    Age    int
+    Active bool
 }
 
 //export_php:method User::getName(): string
@@ -912,7 +912,7 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 Thế là xong! Extension của bạn đã được tích hợp vào FrankenPHP và sẵn sàng sử dụng trong mã PHP.

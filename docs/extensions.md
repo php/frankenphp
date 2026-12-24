@@ -38,7 +38,7 @@ As covered in the manual implementation section below as well, you need to [get 
 The first step to writing a PHP extension in Go is to create a new Go module. You can use the following command for this:
 
 ```console
-go mod init example.com/example
+go mod init example.com/myextension
 ```
 
 The second step is to [get the PHP sources](https://www.php.net/downloads.php) for the next steps. Once you have them, decompress them into the directory of your choice, not inside your Go module:
@@ -49,10 +49,10 @@ tar xf php-*
 
 ### Writing the extension
 
-Everything is now set up to write your native function in Go. Create a new file named `stringext.go`. Our first function will take a string as an argument, the number of times to repeat it, a boolean to indicate whether to reverse the string, and return the resulting string. This should look like this:
+Everything is now set up to write your native function in Go. Create a new file named `myextension.go`. Our first function will take a string as an argument, the number of times to repeat it, a boolean to indicate whether to reverse the string, and return the resulting string. This should look like this:
 
 ```go
-// stringext.go
+// myextension.go
 package example
 
 // #include <Zend/zend_types.h>
@@ -93,7 +93,7 @@ While the first point speaks for itself, the second may be harder to grasp. We t
 This is where the magic happens, and your extension can now be generated. You can run the generator with the following command:
 
 ```console
-GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extension.go
+GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init myextension.go
 ```
 
 > [!NOTE]
@@ -101,16 +101,16 @@ GEN_STUB_SCRIPT=php-src/build/gen_stub.php frankenphp extension-init my_extensio
 
 If everything went well, your project directory should contain the following files for your extension:
 
-- **`my_extension.go`** - Your original source file (remains unchanged)
-- **`my_extension_generated.go`** - Generated file with CGO wrappers that call your functions
-- **`my_extension.stub.php`** - PHP stub file for IDE autocompletion
-- **`my_extension_arginfo.h`** - PHP argument information
-- **`my_extension.h`** - C header file
-- **`my_extension.c`** - C implementation file
+- **`myextension.go`** - Your original source file (remains unchanged)
+- **`myextension_generated.go`** - Generated file with CGO wrappers that call your functions
+- **`myextension.stub.php`** - PHP stub file for IDE autocompletion
+- **`myextension_arginfo.h`** - PHP argument information
+- **`myextension.h`** - C header file
+- **`myextension.c`** - C implementation file
 - **`README.md`** - Documentation
 
 > [!IMPORTANT]
-> **Your source file (`my_extension.go`) is never modified.** The generator creates a separate `_generated.go` file containing CGO wrappers that call your original functions. This means you can safely version control your source file without worrying about generated code polluting it.
+> **Your source file (`myextension.go`) is never modified.** The generator creates a separate `_generated.go` file containing CGO wrappers that call your original functions. This means you can safely version control your source file without worrying about generated code polluting it.
 
 ### Integrating the generated extension into FrankenPHP
 
@@ -123,10 +123,8 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module/build
+    --with example.com/myextension
 ```
-
-Note that you point to the `/build` subdirectory that was created during the generation step. However, this is not mandatory: you can also copy the generated files to your module directory and point to it directly.
 
 ### Testing your generated extension
 
@@ -164,7 +162,7 @@ This table summarizes what you need to know:
 | `array`            | `map[string]any`              | ❌                | `frankenphp.GoMap()`              | `frankenphp.PHPMap()`              | ✅                    |
 | `array`            | `[]any`                       | ❌                | `frankenphp.GoPackedArray()`      | `frankenphp.PHPPackedArray()`      | ✅                    |
 | `mixed`            | `*C.zval`                     | ❌                | `frankenphp.GoValue()`            | `frankenphp.PHPValue()`            | ✅                    |
-| `callable`         | `*C.zval`                     | ❌                | -                                 | frankenphp.CallPHPCallable()       | ✅                    |
+| `callable`         | `*C.zval`                     | ❌                | -                                 | `frankenphp.CallPHPCallable()`     | ✅                    |
 | `object`           | `struct`                      | ❌                | _Not yet implemented_             | _Not yet implemented_              | ❌                    |
 
 > [!NOTE]
@@ -207,7 +205,7 @@ func process_data_ordered_map(arr *C.zend_array) unsafe.Pointer {
 
 	// loop over the entries in order
 	for _, key := range associativeArray.Order {
-		value, _ = associativeArray.Map[key]
+		value, _ := associativeArray.Map[key]
 		// do something with key and value
 	}
 
@@ -246,7 +244,7 @@ func process_data_unordered_map(arr *C.zend_array) unsafe.Pointer {
 // export_php:function process_data_packed(array $input): array
 func process_data_packed(arr *C.zend_array) unsafe.Pointer {
 	// Convert PHP packed array to Go
-	goSlice, err := frankenphp.GoPackedArray(unsafe.Pointer(arr))
+	goSlice, err := frankenphp.GoPackedArray[any](unsafe.Pointer(arr))
     if err != nil {
         // handle error
     }
@@ -271,13 +269,13 @@ func process_data_packed(arr *C.zend_array) unsafe.Pointer {
 
 ##### Available methods: packed and associative
 
-- `frankenphp.PHPAssociativeArray(arr frankenphp.AssociativeArray) unsafe.Pointer` - Convert to an ordered PHP array with key-value pairs
-- `frankenphp.PHPMap(arr map[string]any) unsafe.Pointer` - Convert a map to an unordered PHP array with key-value pairs
-- `frankenphp.PHPPackedArray(slice []any) unsafe.Pointer` - Convert a slice to a PHP packed array with indexed values only
-- `frankenphp.GoAssociativeArray(arr unsafe.Pointer, ordered bool) frankenphp.AssociativeArray` - Convert a PHP array to an ordered Go `AssociativeArray` (map with order)
-- `frankenphp.GoMap(arr unsafe.Pointer) map[string]any` - Convert a PHP array to an unordered Go map
-- `frankenphp.GoPackedArray(arr unsafe.Pointer) []any` - Convert a PHP array to a Go slice
-- `frankenphp.IsPacked(zval *C.zend_array) bool` - Check if a PHP array is packed (indexed only) or associative (key-value pairs)
+- `frankenphp.PHPAssociativeArray[T any](arr frankenphp.AssociativeArray[T]) unsafe.Pointer` - Convert to an ordered PHP array with key-value pairs
+- `frankenphp.PHPMap[T any](arr map[string]T) unsafe.Pointer` - Convert a map to an unordered PHP array with key-value pairs
+- `frankenphp.PHPPackedArray[T any](slice []T) unsafe.Pointer` - Convert a slice to a PHP packed array with indexed values only
+- `frankenphp.GoAssociativeArray[T any](arr unsafe.Pointer) (frankenphp.AssociativeArray[T], error)` - Convert a PHP array to an ordered Go `AssociativeArray` (map with order)
+- `frankenphp.GoMap[T any](arr unsafe.Pointer) (map[string]T, error)` - Convert a PHP array to an unordered Go map
+- `frankenphp.GoPackedArray[T any](arr unsafe.Pointer) ([]T, error)` - Convert a PHP array to a Go slice
+- `frankenphp.IsPacked(arr unsafe.Pointer) bool` - Check if a PHP array is packed (indexed only) or associative (key-value pairs)
 
 ### Working with callables
 
@@ -326,8 +324,9 @@ package example
 
 //export_php:class User
 type UserStruct struct {
-    Name string
-    Age  int
+    Name   string
+    Age    int
+    Active bool
 }
 ```
 
@@ -361,8 +360,9 @@ import (
 
 //export_php:class User
 type UserStruct struct {
-    Name string
-    Age  int
+    Name   string
+    Age    int
+    Active bool
 }
 
 //export_php:method User::getName(): string
@@ -912,7 +912,7 @@ CGO_CFLAGS=$(php-config --includes) \
 CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)" \
 xcaddy build \
     --output frankenphp \
-    --with github.com/my-account/my-module
+    --with example.com/myextension
 ```
 
 That's it! Your extension is now integrated into FrankenPHP and can be used in your PHP code.

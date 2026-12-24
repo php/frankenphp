@@ -1,3 +1,8 @@
+---
+title: Incorporando aplicações PHP como binários independentes com FrankenPHP
+description: Como empacotar uma aplicação PHP (incluindo Symfony ou Laravel) como um binário estático e autocontido com o FrankenPHP, o interpretador PHP, extensões PHP e o Caddy.
+---
+
 # Aplicações PHP como binários independentes
 
 O FrankenPHP tem a capacidade de incorporar o código-fonte e os assets de
@@ -11,7 +16,7 @@ Saiba mais sobre esse recurso
 [na apresentação feita por Kévin na SymfonyCon 2023](https://dunglas.dev/2023/12/php-and-symfony-apps-as-standalone-binaries/).
 
 Para incorporar aplicações Laravel,
-[leia esta entrada específica na documentação](laravel.md#aplicacoes-laravel-como-binarios-independentes).
+[leia esta entrada específica na documentação](laravel.md#aplicações-laravel-como-binários-independentes).
 
 ## Preparando sua aplicação
 
@@ -30,9 +35,9 @@ Por exemplo, para uma aplicação Symfony, você pode usar os seguintes comandos
 
 ```console
 # Exporta o projeto para se livrar de .git/, etc.
-mkdir $TMPDIR/minha-aplicacao-preparada
-git archive HEAD | tar -x -C $TMPDIR/minha-aplicacao-preparada
-cd $TMPDIR/minha-aplicacao-preparada
+mkdir $TMPDIR/my-prepared-app
+git archive HEAD | tar -x -C $TMPDIR/my-prepared-app
+cd $TMPDIR/my-prepared-app
 
 # Define as variáveis de ambiente adequadas
 echo APP_ENV=prod > .env.local
@@ -55,7 +60,7 @@ composer dump-env prod
 Para personalizar
 [a configuração](config.md), você pode colocar um arquivo `Caddyfile` e um
 arquivo `php.ini` no diretório principal da aplicação a ser incorporada
-(`$TMPDIR/minha-aplicacao-preparada` no exemplo anterior).
+(`$TMPDIR/my-prepared-app` no exemplo anterior).
 
 ## Criando um binário do Linux
 
@@ -66,6 +71,7 @@ Docker que fornecemos.
    aplicação:
 
    ```dockerfile
+   # static-build.Dockerfile
    FROM --platform=linux/amd64 dunglas/frankenphp:static-builder-gnu
    # Se você pretende executar o binário em sistemas musl-libc, use o static-builder-musl
 
@@ -89,16 +95,16 @@ Docker que fornecemos.
 2. Construa:
 
    ```console
-   docker build -t aplicacao-estatica -f static-build.Dockerfile .
+   docker build -t static-app -f static-build.Dockerfile .
    ```
 
 3. Extraia o binário:
 
    ```console
-   docker cp $(docker create --name aplicacao-estatica-tmp aplicacao-estatica):/go/src/app/dist/frankenphp-linux-x86_64 minha-aplicacao ; docker rm aplicacao-estatica-tmp
+   docker cp $(docker create --name static-app-tmp static-app):/go/src/app/dist/frankenphp-linux-x86_64 my-app ; docker rm static-app-tmp
    ```
 
-O binário resultante é o arquivo `minha-aplicacao` no diretório atual.
+O binário resultante é o arquivo `my-app` no diretório atual.
 
 ## Criando um binário para outros sistemas operacionais
 
@@ -108,40 +114,40 @@ script de shell que fornecemos:
 ```console
 git clone https://github.com/php/frankenphp
 cd frankenphp
-EMBED=/caminho/para/sua/aplicacao ./build-static.sh
+EMBED=/path/to/your/app ./build-static.sh
 ```
 
 O binário resultante é o arquivo `frankenphp-<os>-<arch>` no diretório `dist/`.
 
 ## Usando o binário
 
-É isso! O arquivo `minha-aplicacao` (ou `dist/frankenphp-<os>-<arch>` em outros
+É isso! O arquivo `my-app` (ou `dist/frankenphp-<os>-<arch>` em outros
 sistemas operacionais) contém sua aplicação independente!
 
 Para iniciar a aplicação web, execute:
 
 ```console
-./minha-aplicacao php-server
+./my-app php-server
 ```
 
 Se a sua aplicação contiver um [worker script](worker.md), inicie o worker com
 algo como:
 
 ```console
-./minha-aplicacao php-server --worker public/index.php
+./my-app php-server --worker public/index.php
 ```
 
 Para habilitar HTTPS (um certificado Let's Encrypt é criado automaticamente),
 HTTP/2 e HTTP/3, especifique o nome de domínio a ser usado:
 
 ```console
-./minha-aplicacao php-server --domain localhost
+./my-app php-server --domain localhost
 ```
 
 Você também pode executar os scripts PHP CLI incorporados ao seu binário:
 
 ```console
-./minha-aplicacao php-cli bin/console
+./my-app php-cli bin/console
 ```
 
 ## Extensões PHP
@@ -162,6 +168,6 @@ personalizar o binário (extensões, versão do PHP...).
 
 No Linux, o binário criado pode ser compactado usando [UPX](https://upx.github.io) definindo a variável de ambiente `COMPRESS=1` no momento da compilação.
 
-No Mac, para reduzir o tamanho do arquivo antes de enviá-lo, você pode
+No macOS, para reduzir o tamanho do arquivo antes de enviá-lo, você pode
 compactá-lo.
 Recomendamos usar `xz`.

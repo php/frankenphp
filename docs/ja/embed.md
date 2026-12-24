@@ -1,3 +1,8 @@
+---
+title: FrankenPHPでPHPアプリをスタンドアロンバイナリとして埋め込む
+description: SymfonyやLaravelを含むPHPアプリケーションを、FrankenPHP、PHPインタープリター、PHP拡張モジュール、Caddyとともに自己完結型の静的バイナリとしてパッケージ化する方法。
+---
+
 # PHPアプリのスタンドアロンバイナリ化
 
 FrankenPHPには、PHPアプリケーションのソースコードやアセットを静的な自己完結型バイナリに埋め込む機能があります。
@@ -6,7 +11,7 @@ FrankenPHPには、PHPアプリケーションのソースコードやアセッ�
 
 この機能について詳しくは、[SymfonyCon 2023でKévinが行ったプレゼンテーション](https://dunglas.dev/2023/12/php-and-symfony-apps-as-standalone-binaries/)をご覧ください。
 
-Laravelアプリケーションの埋め込みについては、[こちらの専用ドキュメント](laravel.md#laravel-apps-as-standalone-binaries)をお読みください。
+Laravelアプリケーションの埋め込みについては、[こちらの専用ドキュメント](laravel.md#laravelアプリのスタンドアロンバイナリ化)をお読みください。
 
 ## アプリの準備
 
@@ -54,6 +59,7 @@ Linux用バイナリを作成する最も簡単な方法は、提供されてい
 1. アプリのリポジトリに`static-build.Dockerfile`というファイルを作成します：
 
    ```dockerfile
+   # static-build.Dockerfile
    FROM --platform=linux/amd64 dunglas/frankenphp:static-builder-gnu
    # バイナリをmusl-libcシステムで実行する場合は、static-builder-musl を使用してください
 
@@ -140,5 +146,5 @@ HTTPS（Let's Encrypt証明書は自動作成）、HTTP/2、HTTP/3を有効に�
 
 Linux では、ビルド時に環境変数 `COMPRESS=1` を設定することで、作成されたバイナリを [UPX](https://upx.github.io) で圧縮できます。
 
-Macでは、送信前にファイルサイズを減らすために圧縮できます。
+macOSでは、送信前にファイルサイズを減らすために圧縮できます。
 `xz`の使用をお勧めします。

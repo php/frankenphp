@@ -35,7 +35,7 @@ Nếu phiên bản Docker của bạn thấp hơn 23.0, quá trình build sẽ g
 ## Chạy bộ kiểm thử
 
 ```console
-export CGO_CFLAGS=-O0 -g $(php-config --includes) CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)"
+export CGO_CFLAGS="-O0 -g $(php-config --includes)" CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)"
 go test -race -v ./...
 ```
 
@@ -245,7 +245,7 @@ docker buildx bake -f docker-bake.hcl --pull --no-cache --push
 8. Bên trong container, bạn có thể dùng GDB và các công cụ tương tự:
 
    ```console
-   go test -tags -c -ldflags=-w
+   go test -tags nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim -c -ldflags=-w
    gdb --args frankenphp.test -test.run ^MyTest$
    ```
 

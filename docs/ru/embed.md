@@ -1,3 +1,8 @@
+---
+title: Встраивание PHP-приложений в автономные бинарные файлы с FrankenPHP
+description: Как упаковать PHP-приложение (включая Symfony или Laravel) в самодостаточный статический бинарный файл с FrankenPHP, интерпретатором PHP, расширениями PHP и Caddy.
+---
+
 # PHP-приложения как автономные бинарные файлы
 
 FrankenPHP позволяет встраивать исходный код и ресурсы PHP-приложений в статический автономный бинарный файл.
@@ -31,7 +36,8 @@ cd $TMPDIR/my-prepared-app
 echo APP_ENV=prod > .env.local
 echo APP_DEBUG=0 >> .env.local
 
-# Удалить тесты и другие ненужные файлы
+# Удалить тесты и другие ненужные файлы для экономии места
+# Либо добавьте эти файлы с атрибутом export-ignore в ваш файл .gitattributes
 rm -Rf tests/
 
 # Установить зависимости
@@ -52,6 +58,7 @@ composer dump-env prod
 1. Создайте файл `static-build.Dockerfile` в репозитории вашего приложения:
 
    ```dockerfile
+   # static-build.Dockerfile
    FROM --platform=linux/amd64 dunglas/frankenphp:static-builder-gnu
    # Если вы планируете запускать бинарный файл на системах с musl-libc, используйте static-builder-musl
 
@@ -138,4 +145,4 @@ EMBED=/path/to/your/app ./build-static.sh
 
 На Linux созданный бинарный файл можно сжать с помощью [UPX](https://upx.github.io), задав переменную окружения `COMPRESS=1` во время сборки.
 
-На Mac для уменьшения размера файла перед отправкой его можно сжать. Рекомендуется использовать `xz`.
+На macOS для уменьшения размера файла перед отправкой его можно сжать. Рекомендуется использовать `xz`.

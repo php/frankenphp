@@ -130,6 +130,8 @@ You can also run command-line scripts with:
 frankenphp php-cli /path/to/your/script.php
 ```
 
+You can omit `php-cli` when the script name doesn't match a FrankenPHP command, as in `frankenphp artisan schedule:run`.
+
 For the deb and rpm packages, you can also start the systemd service:
 
 ```console

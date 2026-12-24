@@ -12,7 +12,7 @@ Como alternativa, [compilações totalmente e principalmente estáticas](static.
 
 > [!NOTE]
 >
-> Para compilar o FrankenPHP no Windows, siga [a seção de Desenvolvimento no Windows da documentação de contribuição](https://frankenphp.dev/docs/contributing/#windows-development).
+> Para compilar o FrankenPHP no Windows, siga [a seção de Desenvolvimento no Windows da documentação de contribuição](https://frankenphp.dev/docs/contributing/#desenvolvimento-no-windows).
 
 ## Instalar o PHP
 

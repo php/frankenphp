@@ -49,7 +49,7 @@ Nếu bạn đang [nhúng FrankenPHP vào một ứng dụng Go tiêu chuẩn kh
 
 ## Tương tác với worker
 
-Khi worker pool đã hoạt động, bạn có thể đẩy tác vụ sang cho nó xử lý. Việc này có thể thực hiện ngay trong [các hàm gốc xuất sang PHP](https://frankenphp.dev/docs/extensions/#writing-the-extension), hoặc từ bất kỳ logic Go nào như bộ lập lịch cron, trình lắng nghe sự kiện (MQTT, Kafka) hay bất kỳ goroutine nào khác.
+Khi worker pool đã hoạt động, bạn có thể đẩy tác vụ sang cho nó xử lý. Việc này có thể thực hiện ngay trong [các hàm gốc xuất sang PHP](https://frankenphp.dev/docs/extensions/#viết-extension), hoặc từ bất kỳ logic Go nào như bộ lập lịch cron, trình lắng nghe sự kiện (MQTT, Kafka) hay bất kỳ goroutine nào khác.
 
 ### Chế độ không giao diện HTTP (Headless): `SendMessage`
 

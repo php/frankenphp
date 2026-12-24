@@ -1,3 +1,8 @@
+---
+title: Сборка Docker-образов FrankenPHP с помощью GitHub Actions
+description: Используйте GitHub Actions для автоматической сборки и публикации Docker-образов FrankenPHP в реестре при создании pull request, слиянии в main и выпуске релизов с тегами.
+---
+
 # Использование GitHub Actions
 
 Этот репозиторий автоматически собирает и публикует Docker-образы в [Docker Hub](https://hub.docker.com/r/dunglas/frankenphp) для каждого одобренного pull request или вашего собственного форка после настройки.

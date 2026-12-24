@@ -5,6 +5,7 @@ import "C"
 import (
 	"fmt"
 	"os"
+	"slices"
 	"unsafe"
 )
 
@@ -38,5 +39,8 @@ func ExecuteScriptCLI(script string, args []string, opts ...Option) int {
 	argc, argv := convertArgs(args)
 	defer freeArgs(argv)
 
-	return int(C.frankenphp_execute_script_cli(cScript, argc, (**C.char)(unsafe.Pointer(&argv[0])), false))
+	// PHP's save_ps_args() may rewrite the argv array, keep the original pointers for freeArgs()
+	cArgv := slices.Clone(argv)
+
+	return int(C.frankenphp_execute_script_cli(cScript, argc, (**C.char)(unsafe.Pointer(&cArgv[0])), false))
 }

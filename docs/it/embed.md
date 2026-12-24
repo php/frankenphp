@@ -1,3 +1,8 @@
+---
+title: Incorporare app PHP come binari autonomi con FrankenPHP
+description: Come impacchettare un'applicazione PHP (anche Symfony o Laravel) come binario statico autonomo con FrankenPHP, l'interprete PHP, le estensioni PHP e Caddy.
+---
+
 # App PHP come file binari autonomi
 
 FrankenPHP ha la capacità di incorporare il codice sorgente e le risorse delle applicazioni PHP in un binario statico e autonomo.
@@ -6,7 +11,7 @@ Grazie a questa funzionalità, le applicazioni PHP possono essere distribuite co
 
 Scopri di più su questa funzionalità [nella presentazione fatta da Kévin alla SymfonyCon 2023](https://dunglas.dev/2023/12/php-and-symfony-apps-as-standalone-binaries/).
 
-Per incorporare applicazioni Laravel, [leggi questa specifica voce della documentazione](laravel.md#app-laravel-come-binari-autonomi).
+Per incorporare applicazioni Laravel, [leggi questa specifica voce della documentazione](laravel.md#app-laravel-come-file-binari-autonomi).
 
 ## Preparazione dell'app
 
@@ -19,7 +24,7 @@ Ad esempio, probabilmente si vorrà:
 - Abilitare la modalità di produzione dell'applicazione (se presente)
 - Eliminare i file non necessari, come `.git` o i test per ridurre la dimensione del file binario finale
 
-Ad esempio, per un'app Symfony, si può utilizzare i seguenti comandi:
+Ad esempio, per un'app Symfony, si possono utilizzare i seguenti comandi:
 
 ```console
 # Esporta il progetto per togliere .git/ e altri file
@@ -31,7 +36,7 @@ cd $TMPDIR/my-prepared-app
 echo APP_ENV=prod > .env.local
 echo APP_DEBUG=0 >> .env.local
 
-# Rimuove i test e altri file superflui, per salvare spazio
+# Rimuove i test e altri file superflui, per risparmiare spazio
 # In alternativa, aggiungere i percorsi all'attributo export-ignore dentro al file .gitattributes
 rm -Rf tests/
 
@@ -69,7 +74,7 @@ Il modo più semplice per creare un binario Linux è utilizzare il builder forni
 
    > [!CAUTION]
    >
-   > Alcuni file `.dockerignore` (ad esempio quello di [Symfony](https://github.com/dunglas/symfony-docker/blob/main/.dockerignore)
+   > Alcuni file `.dockerignore` (ad esempio il [`.dockerignore` predefinito di Symfony Docker](https://github.com/dunglas/symfony-docker/blob/main/.dockerignore))
    > ignorano la cartella `vendor/` e i file `.env`. Assicurarsi di modificare o rimuovere il file `.dockerignore` prima della build.
 
 2. Build:
@@ -139,7 +144,7 @@ Per personalizzare le estensioni, si può usare la variabile di ambiente `PHP_EX
 
 ## Distribuire il binario
 
-Su Linux, il file binario creato viene compresso con [UPX](https://upx.github.io).
+Su Linux, il file binario creato può essere compresso con [UPX](https://upx.github.io) impostando la variabile d'ambiente `COMPRESS=1` durante la build.
 
-Su Mac, per ridurre la dimensione del file prima di inviarlo, lo si può comprimere.
+Su macOS, per ridurre la dimensione del file prima di inviarlo, lo si può comprimere.
 Consigliamo di usare `xz`.

@@ -1,5 +1,5 @@
 ---
-title: Статическая сборка FrankenPHP: PHP-сервер как единый бинарный файл
+title: "Статическая сборка FrankenPHP: PHP-сервер как единый бинарный файл"
 description: Создавайте статические или преимущественно статические бинарные файлы FrankenPHP со встроенным PHP и Caddy на Linux и macOS, настраивайте расширения и загружайте динамические модули с glibc.
 ---
 
@@ -21,12 +21,14 @@ FrankenPHP также поддерживает [встраивание PHP-пр�
 
 Мы предоставляем Docker-образы для сборки статических бинарных файлов для Linux:
 
+Приведенные ниже команды выбирают одну платформу Linux, соответствующую архитектуре вашей машины, чтобы образ сборщика можно было загрузить в локальное хранилище образов Docker.
+
 ### Полностью статичная сборка на основе musl
 
 Для полностью статичного бинарного файла, который работает в любом дистрибутиве Linux без зависимостей, но не поддерживает динамическую загрузку расширений:
 
 ```console
-docker buildx bake --load static-builder-musl
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-musl
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-musl
 cp "output/frankenphp-linux-$(uname -m)" frankenphp
 ```
@@ -42,7 +44,7 @@ docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/
 Для бинарного файла, который поддерживает динамическую загрузку PHP-расширений, при этом имея выбранные расширения, скомпилированные статически:
 
 ```console
-docker buildx bake --load static-builder-gnu
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-gnu
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-gnu
 cp "output/frankenphp-linux-$(uname -m)" frankenphp
 ```
@@ -61,7 +63,7 @@ cp "output/frankenphp-linux-$(uname -m)" frankenphp
 
 Чтобы уменьшить размер бинарного файла и сократить поверхность атаки, вы можете выбрать список расширений для сборки, используя переменную `PHP_EXTENSIONS`.
 
-Например, выполните следующую команду, чтобы собрать только расширение `opcache`:
+Например, выполните следующую команду, чтобы собрать только расширения `opcache` и `pdo_sqlite`:
 
 ```console
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log -e PHP_EXTENSIONS=opcache,pdo_sqlite dunglas/frankenphp:static-builder-musl
@@ -146,7 +148,7 @@ cd frankenphp
 Пример шагов для [расширения Xdebug](https://xdebug.org):
 
 ```console
-docker buildx bake --load static-builder-gnu
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-gnu
 docker run --rm -v "$PWD/dist:/go/src/app/dist" -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-gnu
 docker run --rm -it -v "$PWD/dist:/go/src/app/dist" dunglas/frankenphp:static-builder-gnu /bin/bash
 cd /go/src/app/dist/buildroot/bin

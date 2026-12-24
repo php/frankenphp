@@ -13,7 +13,7 @@ description: 在 Linux 和 macOS 上创建带有嵌入式 PHP 和 Caddy 的静�
 完全静态的本地可执行文件无需任何依赖，甚至可以在 [`scratch` Docker 镜像](https://docs.docker.com/build/building/base-images/#create-a-minimal-base-image-using-scratch) 上运行。
 然而，它们无法加载动态 PHP 扩展（例如 Xdebug），并且由于使用了 musl libc，存在一些限制。
 
-大部分静态二进制文件只需要 `glibc` 即可加载动态扩展。
+大部分静态二进制文件只需要 `glibc`，并且可以加载动态扩展。
 
 在可能的情况下，我们建议使用基于 glibc 的大部分静态构建。
 
@@ -23,12 +23,14 @@ FrankenPHP 还支持 [将 PHP 应用程序嵌入到静态二进制文件中](emb
 
 我们提供 Docker 镜像来构建 Linux 静态二进制文件：
 
+以下命令会选择与你机器架构匹配的单个 Linux 平台，以便将构建器镜像加载到 Docker 的本地镜像存储中。
+
 ### 基于 musl 的完全静态构建
 
 对于一个在任何 Linux 发行版上运行且无需依赖，但不支持动态加载扩展的完全静态二进制文件：
 
 ```console
-docker buildx bake --load static-builder-musl
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-musl
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-musl
 cp "output/frankenphp-linux-$(uname -m)" frankenphp
 ```
@@ -44,7 +46,7 @@ docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/
 对于一个支持动态加载 PHP 扩展，同时仍然将所选扩展静态编译的二进制文件：
 
 ```console
-docker buildx bake --load static-builder-gnu
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-gnu
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-gnu
 cp "output/frankenphp-linux-$(uname -m)" frankenphp
 ```
@@ -64,7 +66,7 @@ cp "output/frankenphp-linux-$(uname -m)" frankenphp
 
 为了减小二进制文件的大小并减少攻击面，您可以使用 `PHP_EXTENSIONS` 变量选择要构建的扩展列表。
 
-例如，运行以下命令仅构建 `opcache` 扩展：
+例如，运行以下命令仅构建 `opcache` 和 `pdo_sqlite` 扩展：
 
 ```console
 docker run --rm -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log -e PHP_EXTENSIONS=opcache,pdo_sqlite dunglas/frankenphp:static-builder-musl
@@ -128,7 +130,7 @@ cd frankenphp
 
 - `FRANKENPHP_VERSION`: 要使用的 FrankenPHP 版本
 - `PHP_VERSION`: 要使用的 PHP 版本
-- `PHP_EXTENSIONS`: 要构建的 PHP 扩展（[支持的扩展列表](https://static-php.dev/guide/extensions.html)）
+- `PHP_EXTENSIONS`: 要构建的 PHP 扩展（[支持的扩展列表](https://static-php.dev/en/guide/extensions.html)）
 - `PHP_EXTENSION_LIBS`: 要构建的额外库，为扩展添加额外的功能
 - `XCADDY_ARGS`: 传递给 [xcaddy](https://github.com/caddyserver/xcaddy) 的参数，例如用于添加额外的 Caddy 模块
 - `EMBED`: 要嵌入二进制文件的 PHP 应用程序的路径
@@ -149,7 +151,7 @@ cd frankenphp
 以下是 [Xdebug 扩展](https://xdebug.org) 的示例步骤：
 
 ```console
-docker buildx bake --load static-builder-gnu
+docker buildx bake --load --set "*.platform=linux/$(uname -m)" static-builder-gnu
 docker run --rm -v "$PWD/dist:/go/src/app/dist" -v "$PWD/output:/output" -e OUTPUT_DIR=/output -e SPC_LOGS_DIR=/output/log dunglas/frankenphp:static-builder-gnu
 docker run --rm -it -v "$PWD/dist:/go/src/app/dist" dunglas/frankenphp:static-builder-gnu /bin/bash
 cd /go/src/app/dist/buildroot/bin

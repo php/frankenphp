@@ -1,3 +1,8 @@
+---
+title: "FrankenPHP iç yapısı: iş parçacıkları, durum makinesi ve CGO"
+description: "FrankenPHP içeride nasıl çalışır: PHP ZTS iş parçacığı havuzu, Go durum makinesi, PHP SAPI ile CGO sınırı, otomatik ölçekleme ve iş parçacığı başına ortam sanal alanı."
+---
+
 # İç yapı
 
 Bu belge FrankenPHP'nin iç mimarisini açıklar; odak noktası iş parçacığı yönetimi, durum makinesi ve Go ile C/PHP arasındaki CGO sınırıdır.
@@ -197,8 +202,8 @@ FrankenPHP, talebe göre PHP iş parçacığı sayısını otomatik ölçekleyeb
 
 ### Otomatik ölçekleme yapılandırması
 
-- `num_threads`: Açılışta başlatılan başlangıç iş parçacığı sayısı
-- `max_threads`: İzin verilen en fazla iş parçacığı sayısı (otomatik ölçeklenenler dahil)
+- `num_threads`: Hiçbir worker'ın sunmadığı istekler için açılışta başlatılan iş parçacıkları; worker iş parçacıkları bunun üzerine eklenir
+- `max_threads`: İzin verilen en fazla iş parçacığı sayısı (worker'lar ve otomatik ölçeklenen iş parçacıkları dahil)
 
 ### Yukarı ölçekleme
 
@@ -216,14 +221,14 @@ Ayrılmış bir goroutine tamponlanmamış bir `scaleChan`'den okur:
 
 Ayrı bir goroutine periyodik olarak (her 5 sn) boştaki otomatik ölçeklenmiş iş parçacıklarını kontrol eder. `Ready` durumunda `maxIdleTime`'dan (varsayılan 5 sn) daha uzun süre boşta kalan iş parçacıkları `Inactive`'e dönüştürülür (döngü başına en fazla 10). Tamamen durdurulmazlar: bunun için bir kod yolu vardır ancak şu anda devre dışıdır; çünkü bazı PECL eklentileri bellek sızdırır ve iş parçacıklarının temiz kapanmasını engeller.
 
-## İş parçacığı başına ortam sanal alanı
+## Her iş parçacığı için ortam sanal alanı
 
 FrankenPHP ortam değişkenlerini iş parçacığı başına sanal alana alır:
 
 1. Başlangıçta ana iş parçacığı `os.Environ()`'u `main_thread_env` (bir PHP `HashTable`) içine anlık görüntüler.
 2. `$_SERVER`, `main_thread_env`'in bir kopyası artı isteğe özgü değişkenlerden oluşturulur (`frankenphp_register_server_vars` içinde). Her istek için, worker betiğinin her yinelemesi dahil, yeniden kurulur.
 3. `$_ENV` aynı anlık görüntüden PHP'nin `php_import_environment_variables` kancası aracılığıyla doldurulur. Düzenli modda bu her betik yürütmesinde bir kez olur; worker modunda worker betiği başladığında bir kez olur ve worker istekleri arasında **yeniden kurulmaz**; bu yüzden `$_ENV` yazmaları istekler arasında sızar (bkz. [Worker modu](worker.md)).
-4. `frankenphp_putenv()` / `frankenphp_getenv()` `main_thread_env`'den tembel başlatılan iş parçacığı yerel `sandboxed_env` üzerinde çalışır; global C ortamındaki yarış koşullarını önler.
+4. `frankenphp_getenv()` bir değişkeni iş parçacığı yerel katmanlarda arar, ilk eşleşme geçerli olur: `sandboxed_env` (`putenv()` yazmaları ve silmeleri), `prepared_env` (geçerli isteğin `env` değeri, her worker isteğinden sonra serbest bırakılır), `worker_env` (worker betiğinin `env` değeri, tüm istekleri boyunca korunur), ardından `main_thread_env`. `putenv()` yazmaları yalnızca `sandboxed_env` içine gider ve süreç geneli işletim sistemi ortamını **asla** değiştirmez; bu nedenle bir isteğin ayarladığı değer Go/Caddy tarafında, çocuk süreçlerde (`proc_open`, `exec`, ...) veya diğer iş parçacıklarında görünmez. Bu ayrıca global C ortamındaki yarış koşullarını önler.
 5. `reset_sandboxed_environment()` her PHP betik yürütmesinden sonra `sandboxed_env`'i serbest bırakır. Düzenli modda bu istek başınadır; worker modunda yalnızca worker betiğinin kendisi çıktığında çalışır, bu yüzden `putenv()` yazmaları betik yeniden başlayana kadar aynı iş parçacığındaki sonraki worker isteklerinde görünür.
 
 ## İstek akışı (düzenli mod)
