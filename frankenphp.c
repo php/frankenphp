@@ -190,7 +190,8 @@ extern int __pthread_kill(mach_port_t, int);
 #define cli_kill __pthread_kill
 #define cli_resent(i) ((i)->si_pid == getpid())
 
-static _Atomic(__typeof__(&sigaction)) libc_sigaction = sigaction;
+/* volatile keeps the compiler from calling the rebound symbols directly. */
+static volatile _Atomic(__typeof__(&sigaction)) libc_sigaction = sigaction;
 static __typeof__(sigaction) cli_sigaction;
 static __typeof__(&sigprocmask) volatile libc_sigprocmask = sigprocmask;
 
