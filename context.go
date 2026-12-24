@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -79,7 +80,23 @@ func NewRequestWithContext(r *http.Request, opts ...RequestOption) (*http.Reques
 	return r.WithContext(c), nil
 }
 
+// markEarlyData adds "Early-Data: 1" to requests sent before the end of the TLS handshake, as RFC 8470 requires from gateways:
+// they can be replayed, and over HTTP/3 the client has not proven that it owns its address.
+func markEarlyData(request *http.Request) *http.Request {
+	if request.TLS == nil || request.TLS.HandshakeComplete {
+		return request
+	}
+
+	r := *request
+	r.Header = make(http.Header, len(request.Header)+1)
+	maps.Copy(r.Header, request.Header)
+	r.Header["Early-Data"] = []string{"1"}
+
+	return &r
+}
+
 func newContextFromRequest(request *http.Request, responseWriter http.ResponseWriter, s *Server, opts ...RequestOption) (*frankenPHPContext, error) {
+	request = markEarlyData(request)
 	fc := &frankenPHPContext{
 		ctx:            request.Context(),
 		done:           make(chan any),
