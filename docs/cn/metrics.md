@@ -12,7 +12,7 @@ description: FrankenPHP 通过 Caddy 公开的 Prometheus 兼容指标列表，�
 
 当启用 [Caddy 指标](https://caddyserver.com/docs/metrics) 时，FrankenPHP 公开以下指标：
 
-- `frankenphp_total_threads`：PHP 线程的总数。
+- `frankenphp_total_threads`：已启动的 PHP 线程数，包括通过自动扩展添加的线程。
 - `frankenphp_busy_threads`：当前正在处理请求的 PHP 线程数（运行中的 worker 始终占用一个线程）。
 - `frankenphp_queue_depth`：常规排队请求的数量。
 - `frankenphp_total_workers{worker="[worker_name]"}`：worker 的总数。

@@ -10,36 +10,22 @@ description: Lista de métricas compatíveis com o Prometheus expostas pelo Fran
 
 ## Exportação para o Prometheus
 
-Quando as [métricas do Caddy](https://caddyserver.com/docs/metrics) estão
-habilitadas, o FrankenPHP expõe as seguintes métricas:
+Quando as [métricas do Caddy](https://caddyserver.com/docs/metrics) estão habilitadas, o FrankenPHP expõe as seguintes métricas:
 
-- `frankenphp_total_threads`: O número total de threads PHP.
-- `frankenphp_busy_threads`: O número de threads PHP processando uma requisição
-  no momento (workers em execução sempre consomem uma thread).
+- `frankenphp_total_threads`: O número de threads PHP iniciadas, incluindo aquelas adicionadas pelo escalonamento automático.
+- `frankenphp_busy_threads`: O número de threads PHP processando uma requisição no momento (workers em execução sempre consomem uma thread).
 - `frankenphp_queue_depth`: O número de requisições regulares na fila.
-- `frankenphp_total_workers{worker="[worker_name]"}`: O número total de
-  workers.
-- `frankenphp_busy_workers{worker="[worker_name]"}`: O número de workers
-  processando uma requisição no momento.
-- `frankenphp_worker_request_time{worker="[worker_name]"}`: O tempo gasto no
-  processamento de requisições por todos os workers.
-- `frankenphp_worker_request_count{worker="[worker_name]"}`: O número de
-  requisições processadas por todos os workers.
-- `frankenphp_ready_workers{worker="[worker_name]"}`: O número de workers que
-  chamaram `frankenphp_handle_request` pelo menos uma vez.
-- `frankenphp_worker_crashes{worker="[worker_name]"}`: O número de vezes que
-  um worker foi encerrado inesperadamente.
-- `frankenphp_worker_restarts{worker="[worker_name]"}`: O número de vezes que
-  um worker foi reiniciado deliberadamente.
-- `frankenphp_worker_queue_depth{worker="[worker_name]"}`: O número de
-  requisições na fila.
-- `frankenphp_opcache_restarts{reason="[reason]"}`: (experimental) O número de
-  reinicializações agendadas da memória compartilhada do opcache, por motivo
-  (`oom`, `hash`, `manual`). PHP 8.4 e superior.
+- `frankenphp_total_workers{worker="[worker_name]"}`: O número total de workers.
+- `frankenphp_busy_workers{worker="[worker_name]"}`: O número de workers processando uma requisição no momento.
+- `frankenphp_worker_request_time{worker="[worker_name]"}`: O tempo gasto no processamento de requisições por todos os workers.
+- `frankenphp_worker_request_count{worker="[worker_name]"}`: O número de requisições processadas por todos os workers.
+- `frankenphp_ready_workers{worker="[worker_name]"}`: O número de workers que chamaram `frankenphp_handle_request` pelo menos uma vez.
+- `frankenphp_worker_crashes{worker="[worker_name]"}`: O número de vezes que um worker foi encerrado inesperadamente.
+- `frankenphp_worker_restarts{worker="[worker_name]"}`: O número de vezes que um worker foi reiniciado deliberadamente.
+- `frankenphp_worker_queue_depth{worker="[worker_name]"}`: O número de requisições na fila.
+- `frankenphp_opcache_restarts{reason="[reason]"}`: (experimental) O número de reinicializações agendadas da memória compartilhada do opcache, por motivo (`oom`, `hash`, `manual`). PHP 8.4 e superior.
 
-Para métricas de worker, o placeholder `[worker_name]` é substituído pelo
-nome do worker no Caddyfile; caso contrário, o caminho absoluto do arquivo do
-worker será usado.
+Para métricas de worker, o placeholder `[worker_name]` é substituído pelo nome do worker no Caddyfile, caso contrário, o caminho absoluto do arquivo do worker será usado.
 
 O opcache agenda uma reinicialização quando seu cache está cheio e mais de `opcache.max_wasted_percentage` dele foi desperdiçado por invalidações. A reinicialização é executada no início da próxima requisição; o cache fica desativado até lá, e threads PHP em execução ainda podem referenciar a memória antiga, o que pode travar o processo. O contador deve permanecer em zero: aumente `opcache.memory_consumption`, `opcache.max_accelerated_files` ou `opcache.max_wasted_percentage`. `manual` nunca deve aparecer, pois o FrankenPHP sobrescreve `opcache_reset()`. Cada reinicialização também é registrada nos logs. Esta métrica será removida quando o opcache lidar com reinicializações de forma segura em ZTS.
 
