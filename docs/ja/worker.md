@@ -44,7 +44,7 @@ frankenphp php-server --worker /path/to/your/worker/script.php --watch="/path/to
 
 ## Symfonyのワーカーモード
 
-[FrankenPHP Symfonyワーカーモードのドキュメント](symfony.md#frankenphpでのsymfonyワーカーモード)を参照してください。
+[FrankenPHP Symfonyワーカーモードのドキュメント](symfony.md#symfony-worker-mode-with-frankenphp)を参照してください。
 
 ## Laravel Octaneのワーカーモード
 
@@ -174,7 +174,7 @@ PHPはもともと長時間実行されるプロセス向けに設計されて�
 
 [ファイルの変更を監視](config.md#ファイルの変更監視)してワーカーを再起動することも可能ですが、
 [Caddy admin API](https://caddyserver.com/docs/api)を使用してすべてのワーカーをグレースフルに（安全に）再起動することも可能です。adminが
-[Caddyfile](config.md#caddyfileの設定)で有効になっている場合、次のような単純なPOSTリクエストで再起動エンドポイントにpingできます：
+[Caddyfile](config.md#caddyfile-config)で有効になっている場合、次のような単純なPOSTリクエストで再起動エンドポイントにpingできます：
 
 ```bash
 curl -X POST http://localhost:2019/frankenphp/workers/restart
@@ -188,7 +188,7 @@ curl -X POST http://localhost:2019/frankenphp/workers/restart
 しかし、スクリプトにタイプミスがあるなど短時間で何度もゼロ以外の終了コードで失敗し続ける場合、
 FrankenPHPは`too many consecutive failures`というエラーとともにクラッシュします。
 
-連続失敗の回数上限は、[Caddyfile](config.md#caddyfileの設定)の`max_consecutive_failures`オプションで設定できます：
+連続失敗の回数上限は、[Caddyfile](config.md#caddyfile-config)の`max_consecutive_failures`オプションで設定できます：
 
 ```caddyfile
 frankenphp {
@@ -242,7 +242,7 @@ $handler = static function () use ($workerServer) {
 - **クラスの静的プロパティ**: クラスの静的プロパティはリクエスト間で永続します。
 - **グローバル変数**: ワーカースクリプトのグローバルスコープ内の変数はリクエスト間で永続します。
 - **インメモリキャッシュ**: リクエストハンドラーの外部のメモリ（配列、オブジェクト）に保存されたデータは永続します。
-- **ランタイムエンジン設定**: `ini_set()`、`stream_context_set_default()`、`date_default_timezone_set()`、`chdir()`、`stream_wrapper_register()`、`set_error_handler()`、または`set_exception_handler()`で行われた変更は、それ以降のリクエストでも有効なままになります。デフォルトのストリームコンテキストに資格情報などのリクエスト固有またはユーザー固有の値を保存しないでください。代わりに、各呼び出しに明示的なコンテキストを渡してください。
+- **ランタイムエンジン設定**: `ini_set()`、`stream_context_set_default()`、`date_default_timezone_set()`、`chdir()`、`stream_wrapper_register()`、`set_error_handler()`、または`set_exception_handler()`で行われた変更は、それ以降のリクエストでも有効なままになります。デフォルトのストリームコンテキストに資格情報などのリクエスト固有またはユーザー固有の値を保存しないでください。代わりに、各呼び出しに明示的なコンテキストを渡してください。これには`max_execution_time`を変更する`set_time_limit()`も含まれます。あるリクエストが`set_time_limit(0)`を呼び出した場合、そのスレッド上の以降のリクエストには時間制限がなくなります。
 - **エンジンおよび拡張機能の状態**: `error_get_last()`、`libxml_get_errors()`、`libxml_get_last_error()`は、前のリクエストが残したエラーを返します。`http_get_last_response_headers()`は、前のリクエストによるものであっても、スレッドで行われた最後のHTTP呼び出しのレスポンスヘッダーを返します。`strtok()`は、前のリクエストが渡した文字列を継続します。`mt_rand()`、`rand()`、`shuffle()`、`str_shuffle()`、`array_rand()`は、初回使用時または`mt_srand()`や`srand()`によってシードされ、リクエスト間で再シードされない単一のジェネレーターを共有します。以降のリクエストはそのシーケンスを継続します。`lcg_value()`もスレッドごとに一度シードされるジェネレーターを使用しますが、PHPコードで再シードすることはできません。エラー、ヘッダー、文字列には他のクライアントのデータが含まれる可能性があり、クライアントに表示されるランダムな値によって、同じスレッド上の他のクライアント向けに後から生成される値を予測される可能性があります。以下に示すようにそれらをリセットしてください。
 - **参照サイクルのオブジェクト**: ガベージコレクタがPHPによってトリガーされたとき（おそらく後のリクエストの処理中）にそれらを破棄するため、デストラクターはそのリクエスト内で実行され、その出力はそのクライアントに送信されます。上記の例のように、`frankenphp_handle_request()`が戻った後に`gc_collect_cycles()`を呼び出してください。
 - **シャットダウン関数**: `register_shutdown_function()`で登録されたコールバックは、それを登録したリクエストの終了時ではなく、ワーカースクリプトが停止するときに実行され、それまでメモリに残り続けます。リクエストがスクリプトを停止させた場合（`exit()`、致命的なエラー、タイムアウト）、それらはそのリクエスト内で実行され、その出力とヘッダーはクライアントに送信されます。ハンドラーの外側で一度だけ登録し、リクエストごとの処理はハンドラーの終了時または`frankenphp_handle_request()`が戻った後に実行してください。
@@ -274,8 +274,10 @@ PHPには、上記に挙げたエンジンや拡張機能の状態をリセッ�
 $handler = static function () {
     // ...
 };
+$timeLimit = (int) ini_get('max_execution_time');
 
 while (\frankenphp_handle_request($handler)) {
+    set_time_limit($timeLimit);
     error_clear_last();
     libxml_clear_errors(); // libxml拡張機能が必要です
     http_clear_last_response_headers(); // PHP 8.4+

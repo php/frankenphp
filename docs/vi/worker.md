@@ -242,7 +242,7 @@ Mọi thứ khác đều được dùng chung giữa các request chạy trên c
 - **Thuộc tính tĩnh của lớp**: Các thuộc tính `static` trên class sẽ tồn tại xuyên suốt giữa các request.
 - **Biến toàn cục**: Các biến thuộc phạm vi toàn cục của script worker sẽ tồn tại giữa các request.
 - **Bộ nhớ đệm trong RAM**: Mọi dữ liệu lưu trong bộ nhớ (mảng, đối tượng) bên ngoài request handler sẽ được giữ lại.
-- **Thiết lập runtime của engine**: Các thay đổi thực hiện qua `ini_set()`, `stream_context_set_default()`, `date_default_timezone_set()`, `chdir()`, `stream_wrapper_register()`, `set_error_handler()` hoặc `set_exception_handler()` sẽ tiếp tục có hiệu lực với các request sau. Không bao giờ lưu giá trị riêng theo request hoặc người dùng tại đây, chẳng hạn thông tin xác thực trong stream context mặc định: thay vào đó hãy truyền context tường minh cho từng lời gọi.
+- **Thiết lập runtime của engine**: Các thay đổi thực hiện qua `ini_set()`, `stream_context_set_default()`, `date_default_timezone_set()`, `chdir()`, `stream_wrapper_register()`, `set_error_handler()` hoặc `set_exception_handler()` sẽ tiếp tục có hiệu lực với các request sau. Không bao giờ lưu giá trị riêng theo request hoặc người dùng tại đây, chẳng hạn thông tin xác thực trong stream context mặc định: thay vào đó hãy truyền context tường minh cho từng lời gọi. Điều này bao gồm cả `set_time_limit()`, vốn thay đổi `max_execution_time`: sau khi một request gọi `set_time_limit(0)`, các request sau trên cùng thread đó sẽ không bị giới hạn thời gian.
 - **Trạng thái của engine và extension**: `error_get_last()`, `libxml_get_errors()` và `libxml_get_last_error()` trả về các lỗi còn sót lại từ request trước đó. `http_get_last_response_headers()` trả về response header của lệnh gọi HTTP gần nhất trên thread đó, kể cả từ request trước. `strtok()` tiếp tục chuỗi mà request trước đã truyền vào. `mt_rand()`, `rand()`, `shuffle()`, `str_shuffle()` và `array_rand()` dùng chung một bộ sinh số, được đặt hạt giống (seed) ở lần sử dụng đầu tiên hoặc bởi `mt_srand()` hay `srand()` và không được đặt lại seed giữa các request: các request sau sẽ tiếp tục dãy số của nó. `lcg_value()` cũng dùng một bộ sinh số chỉ được đặt seed một lần cho mỗi thread, và mã PHP không thể đặt lại seed này. Các lỗi, header và chuỗi này có thể chứa dữ liệu của client khác, và các giá trị ngẫu nhiên mà một client nhìn thấy có thể giúp client đó dự đoán những giá trị được sinh ra sau này cho các client khác trên cùng thread: hãy đặt lại chúng như hướng dẫn bên dưới.
 - **Đối tượng trong vòng tham chiếu (reference cycle)**: Bộ thu gom rác (GC) chỉ hủy chúng khi PHP kích hoạt GC, có thể xảy ra ngay trong lúc đang xử lý một request sau đó, khiến hàm hủy (`__destruct`) chạy trong request kia và đẩy đầu ra về phía client đó. Hãy gọi `gc_collect_cycles()` ngay sau khi `frankenphp_handle_request()` trả về, giống như ví dụ ở trên.
 - **Các hàm shutdown**: Các callback đăng ký bằng `register_shutdown_function()` chỉ chạy khi script worker dừng lại, không phải lúc kết thúc request đã đăng ký chúng, và sẽ nằm trong bộ nhớ cho đến lúc đó. Nếu một request làm dừng script (`exit()`, lỗi nghiêm trọng hoặc quá hạn timeout), chúng sẽ chạy trong request đó và đầu ra cùng header sẽ gửi về client tương ứng. Hãy đăng ký chúng một lần duy nhất bên ngoài handler, còn các tác vụ theo từng request thì chạy ở cuối handler hoặc sau khi `frankenphp_handle_request()` trả về.
@@ -274,8 +274,10 @@ PHP cung cấp sẵn các hàm để đặt lại trạng thái của engine và
 $handler = static function () {
     // ...
 };
+$timeLimit = (int) ini_get('max_execution_time');
 
 while (\frankenphp_handle_request($handler)) {
+    set_time_limit($timeLimit);
     error_clear_last();
     libxml_clear_errors(); // yêu cầu có extension libxml
     http_clear_last_response_headers(); // PHP 8.4+

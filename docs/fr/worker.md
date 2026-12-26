@@ -33,7 +33,7 @@ frankenphp php-server --worker /path/to/your/worker/script.php
 Si votre application PHP est [intégrée dans le binaire](embed.md), vous pouvez ajouter un `Caddyfile` personnalisé dans le répertoire racine de l'application.
 Il sera utilisé automatiquement.
 
-Il est également possible de [redémarrer le worker en cas de changement de fichier](config.md#surveillance-pour-les-modifications-de-fichiers) avec l'option `--watch`.
+Il est également possible de [redémarrer le worker en cas de changement de fichier](config.md#surveillance-des-modifications-de-fichiers) avec l'option `--watch`.
 La commande suivante déclenchera un redémarrage si un fichier se terminant par `.php` dans le répertoire `/path/to/your/app/` ou ses sous-répertoires est modifié :
 
 ```bash
@@ -44,7 +44,7 @@ Cette fonctionnalité est souvent utilisée en combinaison avec le [rechargement
 
 ## Le mode worker pour Symfony
 
-Consultez [la documentation du mode worker de Symfony pour FrankenPHP](symfony.md#le-mode-worker-de-symfony-avec-frankenphp).
+Consultez [la documentation du mode worker de Symfony pour FrankenPHP](symfony.md#mode-worker-de-symfony-avec-frankenphp).
 
 ## Le mode worker pour Laravel Octane
 
@@ -172,7 +172,7 @@ Le code du worker précédent permet de configurer un nombre maximal de requête
 
 ### Redémarrer les workers manuellement
 
-Bien qu'il soit possible de redémarrer les workers [en cas de changement de fichier](config.md#surveillance-pour-les-modifications-de-fichiers), il est également possible de redémarrer tous les workers
+Bien qu'il soit possible de redémarrer les workers [en cas de changement de fichier](config.md#surveillance-des-modifications-de-fichiers), il est également possible de redémarrer tous les workers
 de manière élégante via l'[API Admin de Caddy](https://caddyserver.com/docs/api). Si l'administration est activée dans votre
 [Caddyfile](config.md#configuration-du-caddyfile), vous pouvez envoyer un ping à l'endpoint de redémarrage avec une simple requête POST comme celle-ci :
 
@@ -242,7 +242,7 @@ Tout le reste est partagé entre les requêtes traitées par le même thread, co
 - **Propriétés statiques des classes** : les propriétés statiques des classes persistent entre les requêtes.
 - **Variables globales** : les variables de la portée globale du script worker persistent entre les requêtes.
 - **Caches en mémoire** : toutes les données stockées en mémoire (tableaux, objets) en dehors du gestionnaire de requêtes persistent.
-- **Paramètres du moteur d'exécution** : les modifications apportées avec `ini_set()`, `stream_context_set_default()`, `date_default_timezone_set()`, `chdir()`, `stream_wrapper_register()`, `set_error_handler()` ou `set_exception_handler()` restent en vigueur pour les requêtes ultérieures. Ne stockez jamais de valeurs spécifiques à une requête ou à un utilisateur, telles que des identifiants dans le contexte de flux par défaut : passez plutôt un contexte explicite à chaque appel.
+- **Paramètres du moteur d'exécution** : les modifications apportées avec `ini_set()`, `stream_context_set_default()`, `date_default_timezone_set()`, `chdir()`, `stream_wrapper_register()`, `set_error_handler()` ou `set_exception_handler()` restent en vigueur pour les requêtes ultérieures. Ne stockez jamais de valeurs spécifiques à une requête ou à un utilisateur, telles que des identifiants dans le contexte de flux par défaut : passez plutôt un contexte explicite à chaque appel. Cela inclut `set_time_limit()`, qui modifie `max_execution_time` : après qu'une requête a appelé `set_time_limit(0)`, les requêtes ultérieures sur son thread n'ont plus de limite de temps.
 - **État du moteur et des extensions** : `error_get_last()`, `libxml_get_errors()` et `libxml_get_last_error()` renvoient les erreurs laissées par une requête précédente. `http_get_last_response_headers()` renvoie les en-têtes de réponse du dernier appel HTTP effectué sur le thread, même par une requête précédente. `strtok()` continue la chaîne fournie par une requête précédente. `mt_rand()`, `rand()`, `shuffle()`, `str_shuffle()` et `array_rand()` partagent un générateur unique, initialisé lors de sa première utilisation ou par `mt_srand()` ou `srand()` et non réinitialisé entre les requêtes : les requêtes ultérieures poursuivent sa séquence. `lcg_value()` utilise également un générateur initialisé une fois par thread, que le code PHP ne peut pas réinitialiser. Les erreurs, en-têtes et chaînes peuvent contenir les données d'un autre client, et les valeurs aléatoires vues par un client peuvent lui permettre de prédire celles générées ultérieurement pour d'autres clients sur le même thread : réinitialisez-les comme indiqué ci-dessous.
 - **Objets dans des cycles de référence** : le ramasse-miettes les détruit lorsque PHP le déclenche, éventuellement pendant le traitement d'une requête ultérieure, de sorte que leurs destructeurs s'exécutent dans cette requête et que leur sortie va à son client. Appelez `gc_collect_cycles()` après le retour de `frankenphp_handle_request()`, comme dans l'exemple ci-dessus.
 - **Fonctions d'arrêt (shutdown functions)** : les rappels enregistrés avec `register_shutdown_function()` s'exécutent lorsque le script worker s'arrête, et non à la fin de la requête qui les a enregistrés, et restent en mémoire jusque-là. Si une requête arrête le script (`exit()`, une erreur fatale, un dépassement de délai), ils s'exécutent à l'intérieur de cette requête et leur sortie et leurs en-têtes vont à son client. Enregistrez-les une seule fois, en dehors du gestionnaire, et exécutez le travail propre à chaque requête à la fin du gestionnaire ou après le retour de `frankenphp_handle_request()`.
@@ -274,8 +274,10 @@ PHP fournit des fonctions pour réinitialiser l'état du moteur et des extension
 $handler = static function () {
     // ...
 };
+$timeLimit = (int) ini_get('max_execution_time');
 
 while (\frankenphp_handle_request($handler)) {
+    set_time_limit($timeLimit);
     error_clear_last();
     libxml_clear_errors(); // nécessite l'extension libxml
     http_clear_last_response_headers(); // PHP 8.4+

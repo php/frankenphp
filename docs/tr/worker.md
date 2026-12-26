@@ -44,7 +44,7 @@ Bu özellik genellikle [hot reloading](hot-reload.md) ile birlikte kullanılır.
 
 ## Symfony için Worker Modu
 
-Bkz. [FrankenPHP Symfony worker modu dokümantasyonu](symfony.md#frankenphp-ile-symfony-worker-modu).
+Bkz. [FrankenPHP Symfony worker modu dokümantasyonu](symfony.md#symfony-worker-mode-with-frankenphp).
 
 ## Laravel Octane için Worker Modu
 
@@ -242,7 +242,7 @@ Bunun dışındaki her şey, uzun süren bir CLI betiğinde olduğu gibi, aynı 
 - **Sınıf statik özellikleri**: Sınıflardaki statik özellikler istekler arasında kalıcı olur.
 - **Küresel değişkenler**: Worker betiğinin küresel kapsamındaki değişkenler istekler arasında kalıcı olur.
 - **Bellek içi önbellekler**: İstek işleyicisi dışında bellekte depolanan herhangi bir veri (diziler, nesneler) kalıcı olur.
-- **Çalışma zamanı motoru ayarları**: `ini_set()`, `stream_context_set_default()`, `date_default_timezone_set()`, `chdir()`, `stream_wrapper_register()`, `set_error_handler()` veya `set_exception_handler()` ile yapılan değişiklikler sonraki istekler için geçerliliğini korur. Varsayılan akış bağlamındaki kimlik bilgileri gibi isteğe veya kullanıcıya özgü değerleri asla orada saklamayın: bunun yerine her çağrıya açık bir bağlam geçirin.
+- **Çalışma zamanı motoru ayarları**: `ini_set()`, `stream_context_set_default()`, `date_default_timezone_set()`, `chdir()`, `stream_wrapper_register()`, `set_error_handler()` veya `set_exception_handler()` ile yapılan değişiklikler sonraki istekler için geçerliliğini korur. Varsayılan akış bağlamındaki kimlik bilgileri gibi isteğe veya kullanıcıya özgü değerleri asla orada saklamayın: bunun yerine her çağrıya açık bir bağlam geçirin. Bu, `max_execution_time` değerini değiştiren `set_time_limit()`'i de içerir: bir istek `set_time_limit(0)` çağırdıktan sonra, iş parçacığındaki sonraki isteklerin zaman sınırı kalmaz.
 - **Motor ve eklenti durumu**: `error_get_last()`, `libxml_get_errors()` ve `libxml_get_last_error()` önceki bir isteğin geride bıraktığı hataları döndürür. `http_get_last_response_headers()`, önceki bir istek tarafından bile olsa, iş parçacığında yapılan son HTTP çağrısının yanıt başlıklarını döndürür. `strtok()`, önceki bir isteğin kendisine verdiği dizeye kaldığı yerden devam eder. `mt_rand()`, `rand()`, `shuffle()`, `str_shuffle()` ve `array_rand()` ilk kullanımda veya `mt_srand()` ya da `srand()` tarafından tohumlanan ve istekler arasında yeniden tohumlanmayan tek bir üreteci paylaşır: sonraki istekler onun dizisini devam ettirir. `lcg_value()` da PHP kodunun yeniden tohumlayamayacağı, iş parçacığı başına bir kez tohumlanan bir üreteç kullanır. Hatalar, başlıklar ve dizeler başka bir istemcinin verilerini içerebilir ve bir istemcinin gördüğü rastgele değerler, aynı iş parçacığındaki diğer istemciler için daha sonra üretilecek olanları tahmin etmesine izin verebilir: bunları aşağıda gösterildiği gibi sıfırlayın.
 - **Referans döngülerindeki nesneler**: Çöp toplayıcı bunları PHP onu tetiklediğinde yok eder; bu durum muhtemelen sonraki bir istek işlenirken gerçekleşir, bu nedenle yıkıcıları (destructor) o istek sırasında çalışır ve çıktıları o istemciye gider. Yukarıdaki örnekte olduğu gibi, `frankenphp_handle_request()` döndükten sonra `gc_collect_cycles()` çağırın.
 - **Kapatma fonksiyonları**: `register_shutdown_function()` ile kaydedilen geri çağırımlar, bunları kaydeden isteğin sonunda değil, worker betiği durduğunda çalışır ve o ana kadar bellekte kalır. Bir istek betiği durdurursa (`exit()`, kritik bir hata, bir zaman aşımı), bu istek içinde çalışırlar ve çıktıları ile başlıkları o istemciye gider. Bunları işleyicinin dışında bir kez kaydedin ve istek başına yapılacak işlemleri işleyicinin sonunda veya `frankenphp_handle_request()` döndükten sonra çalıştırın.
@@ -274,8 +274,10 @@ PHP, yukarıda listelenen motor ve eklenti durumunu sıfırlamak için fonksiyon
 $handler = static function () {
     // ...
 };
+$timeLimit = (int) ini_get('max_execution_time');
 
 while (\frankenphp_handle_request($handler)) {
+    set_time_limit($timeLimit);
     error_clear_last();
     libxml_clear_errors(); // libxml eklentisini gerektirir
     http_clear_last_response_headers(); // PHP 8.4+

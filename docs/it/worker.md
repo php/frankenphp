@@ -168,7 +168,7 @@ for ($nbRequests = 0; !$maxRequests || $nbRequests < $maxRequests; ++$nbRequests
 Poiché PHP non è stato originariamente progettato per processi di lunga durata, molte librerie e codice legacy perdono ancora memoria.
 Una soluzione alternativa all'utilizzo di questo tipo di codice in modalità worker consiste nel riavviare lo script worker dopo aver elaborato un certo numero di richieste:
 
-Il precedente script worker consente di configurare un numero massimo di richieste da gestire impostando una variabile di ambiente denominata `MAX_REQUESTS`.
+ Il precedente script worker consente di configurare un numero massimo di richieste da gestire impostando una variabile di ambiente denominata `MAX_REQUESTS`.
 
 ### Riavvia i worker manualmente
 
@@ -242,7 +242,7 @@ Tutto il resto è condiviso tra le richieste gestite dallo stesso thread, propri
 - **Proprietà statiche delle classi**: le proprietà statiche sulle classi persistono tra le richieste.
 - **Variabili globali**: le variabili nell'ambito globale dello script worker persistono tra le richieste.
 - **Cache in memoria**: tutti i dati archiviati in memoria (array, oggetti) all'esterno del gestore delle richieste persistono.
-- **Impostazioni del motore di runtime**: le modifiche apportate con `ini_set()`, `stream_context_set_default()`, `date_default_timezone_set()`, `chdir()`, `stream_wrapper_register()`, `set_error_handler()` o `set_exception_handler()` rimangono in vigore per le richieste successive. Non archiviare mai valori specifici della richiesta o dell'utente in queste impostazioni, come le credenziali nel contesto del flusso predefinito: passa invece un contesto esplicito a ogni chiamata.
+- **Impostazioni del motore di runtime**: le modifiche apportate con `ini_set()`, `stream_context_set_default()`, `date_default_timezone_set()`, `chdir()`, `stream_wrapper_register()`, `set_error_handler()` o `set_exception_handler()` rimangono in vigore per le richieste successive. Non archiviare mai valori specifici della richiesta o dell'utente in queste impostazioni, come le credenziali nel contesto del flusso predefinito: passa invece un contesto esplicito a ogni chiamata. Questo include `set_time_limit()`, che modifica `max_execution_time`: dopo che una richiesta ha chiamato `set_time_limit(0)`, le richieste successive sul suo thread non hanno alcun limite di tempo.
 - **Stato del motore e delle estensioni**: `error_get_last()`, `libxml_get_errors()` e `libxml_get_last_error()` restituiscono gli errori lasciati da una richiesta precedente. `http_get_last_response_headers()` restituisce le intestazioni di risposta dell'ultima chiamata HTTP effettuata sul thread, anche da una richiesta precedente. `strtok()` continua la stringa fornita da una richiesta precedente. `mt_rand()`, `rand()`, `shuffle()`, `str_shuffle()` e `array_rand()` condividono un unico generatore, inizializzato al primo utilizzo o tramite `mt_srand()` o `srand()` e non reinizializzato tra le richieste: le richieste successive ne continuano la sequenza. Anche `lcg_value()` utilizza un generatore inizializzato una volta per thread, che il codice PHP non può reinizializzare. Gli errori, le intestazioni e le stringhe possono contenere dati di un altro client, e i valori casuali visti da un client potrebbero consentirgli di prevedere quelli generati successivamente per altri client sullo stesso thread: ripristinali come mostrato di seguito.
 - **Oggetti nei cicli di riferimento**: Il garbage collector li distruggerà quando PHP lo attiverà, possibilmente durante la gestione di una richiesta successiva, facendo sì che i loro distruttori vengano eseguiti in quella richiesta e il loro output venga inviato al relativo client. Chiama `gc_collect_cycles()` dopo che `frankenphp_handle_request()` restituisce il controllo, come nell'esempio precedente.
 - **Funzioni di shutdown**: I callback registrati con `register_shutdown_function()` vengono eseguiti quando lo script worker si ferma, non alla fine della richiesta che li ha registrati, e rimangono in memoria fino ad allora. Se una richiesta interrompe lo script (`exit()`, errore fatale, timeout), essi vengono eseguiti all'interno di quella richiesta e il loro output e le loro intestazioni vanno al relativo client. Registrali una volta, all'esterno del gestore, e gestisci le operazioni specifiche per richiesta alla fine del gestore o dopo il ritorno di `frankenphp_handle_request()`.
@@ -274,8 +274,10 @@ PHP fornisce funzioni per ripristinare lo stato del motore e delle estensioni so
 $handler = static function () {
     // ...
 };
+$timeLimit = (int) ini_get('max_execution_time');
 
 while (\frankenphp_handle_request($handler)) {
+    set_time_limit($timeLimit);
     error_clear_last();
     libxml_clear_errors(); // richiede l'estensione libxml
     http_clear_last_response_headers(); // PHP 8.4+
