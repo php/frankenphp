@@ -49,10 +49,8 @@ composer dump-env prod
 
 ### Personnaliser la configuration
 
-Pour personnaliser [la configuration](config.md),
-vous pouvez mettre un fichier `Caddyfile` ainsi qu'un fichier `php.ini`
-dans le répertoire principal de l'application à intégrer
-(`$TMPDIR/my-prepared-app` dans l'exemple précédent).
+Pour personnaliser [la configuration](config.md), vous pouvez mettre un fichier `Caddyfile` ainsi qu'un fichier `php.ini`
+dans le répertoire principal de l'application à intégrer (`$TMPDIR/my-prepared-app` dans l'exemple précédent).
 
 ## Créer un binaire Linux
 
@@ -77,7 +75,7 @@ La manière la plus simple de créer un binaire Linux est d'utiliser le builder 
    > [!CAUTION]
    >
    > Certains fichiers `.dockerignore` (par exemple celui fourni par défaut par [Symfony Docker](https://github.com/dunglas/symfony-docker/blob/main/.dockerignore))
-   > empêchent la copie du dossier `vendor/` et des fichiers `.env`. Assurez-vous d'ajuster ou de supprimer le fichier `.dockerignore` avant le build.
+   > empêcheront la copie du dossier `vendor/` et des fichiers `.env`. Assurez-vous d'ajuster ou de supprimer le fichier `.dockerignore` avant le build.
 
 2. Construisez :
 
@@ -133,6 +131,18 @@ Vous pouvez également exécuter les scripts CLI PHP incorporés dans votre bina
 ./my-app php-cli bin/console
 ```
 
+### Exécution sur une machine partagée
+
+Au démarrage, le binaire extrait l'application dans un répertoire au nom prévisible situé dans le répertoire temporaire du système.
+Si ce répertoire est partagé, comme `/tmp` l'est généralement, un autre utilisateur local peut créer ce nom en premier et empêcher l'application de démarrer.
+
+À moins que vous ne fassiez confiance à tous les utilisateurs locaux, définissez `TMPDIR` (`TMP` sur Windows) sur un répertoire auquel seul l'utilisateur exécutant le binaire peut accéder :
+
+```console
+mkdir -m 700 /var/lib/my-app
+TMPDIR=/var/lib/my-app ./my-app php-server
+```
+
 ## Extensions PHP
 
 Par défaut, le script construira les extensions requises par le fichier `composer.json` de votre projet, s'il y en a.
@@ -148,5 +158,18 @@ Pour personnaliser les extensions, utilisez la variable d'environnement `PHP_EXT
 
 Sous Linux, le binaire peut être compressé à l'aide de [UPX](https://upx.github.io) en définissant la variable d'environnement `COMPRESS=1` au moment de la compilation.
 
-Sous Mac, pour réduire la taille du fichier avant de l'envoyer, vous pouvez le compresser.
+Sous macOS, pour réduire la taille du fichier avant de l'envoyer, vous pouvez le compresser.
 Nous recommandons `xz`.
+
+## Protéger le code source
+
+Le binaire stocke l'application sous forme d'archive simple et l'extrait dans un répertoire au démarrage :
+quiconque possède le binaire peut lire les fichiers PHP.
+
+Pour distribuer l'application sans son code source, encodez-la avec un encodeur PHP avant de l'embarquer.
+Les fichiers encodés ne s'exécutent qu'avec le chargeur de l'encodeur, qui doit être compilé dans le binaire en tant qu'extension PHP,
+ou, avec une [compilation basée sur glibc](static.md#glibc-based-mostly-static-build-with-dynamic-extension-support), chargé en tant qu'extension dynamique.
+
+[CaraPHPace](https://caraphpace.dev), un encodeur commercial créé par Kévin Dunglas, le créateur de FrankenPHP,
+compile son chargeur dans des builds entièrement statiques.
+Consultez [sa documentation](https://caraphpace.dev/docs/frankenphp#static-binaries-embedding-the-application).

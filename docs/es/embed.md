@@ -11,7 +11,7 @@ Gracias a esta característica, las aplicaciones PHP pueden distribuirse como bi
 
 Obtenga más información sobre esta característica [en la presentación realizada por Kévin en SymfonyCon 2023](https://dunglas.dev/2023/12/php-and-symfony-apps-as-standalone-binaries/).
 
-Para incrustar aplicaciones Laravel, [lea esta entrada específica de documentación](laravel.md#aplicaciones-laravel-como-binarios-autónomos).
+Para incrustar aplicaciones Laravel, [lea esta entrada específica de documentación](laravel.md#laravel-apps-as-standalone-binaries).
 
 ## Preparando su aplicación
 
@@ -27,7 +27,7 @@ Por ejemplo, probablemente querrá:
 Por ejemplo, para una aplicación Symfony, puede usar los siguientes comandos:
 
 ```console
-# Exportar el proyecto para deshacerse de .git/, etc.
+# Exportar el proyecto para deshacerse de .git/, etc
 mkdir $TMPDIR/my-prepared-app
 git archive HEAD | tar -x -C $TMPDIR/my-prepared-app
 cd $TMPDIR/my-prepared-app
@@ -131,6 +131,18 @@ También puede ejecutar los scripts CLI de PHP incrustados en su binario:
 ./my-app php-cli bin/console
 ```
 
+### Ejecutar en una máquina compartida
+
+Al iniciarse, el binario extrae la aplicación en un directorio con un nombre predecible dentro del directorio temporal del sistema.
+Si este directorio es compartido, como suele ser `/tmp`, otro usuario local puede crear ese nombre primero y evitar que la aplicación se inicie.
+
+A menos que confíe en todos los usuarios locales, configure `TMPDIR` (`TMP` en Windows) en un directorio al que solo pueda acceder el usuario que ejecuta el binario:
+
+```console
+mkdir -m 700 /var/lib/my-app
+TMPDIR=/var/lib/my-app ./my-app php-server
+```
+
 ## Extensiones de PHP
 
 Por defecto, el script construirá las extensiones requeridas por el archivo `composer.json` de su proyecto, si existe.
@@ -140,7 +152,7 @@ Para personalizar las extensiones, use la variable de entorno `PHP_EXTENSIONS`.
 
 ## Personalizar la compilación
 
-[Lea la documentación de compilación estática](static.md) para ver cómo personalizar el binario (extensiones, versión de PHP, etc.).
+[Lea la documentación de compilación estática](static.md) para ver cómo personalizar el binario (extensiones, versión de PHP...).
 
 ## Distribuir el binario
 
@@ -148,3 +160,16 @@ En Linux, el binario creado puede comprimirse usando [UPX](https://upx.github.io
 
 En macOS, para reducir el tamaño del archivo antes de enviarlo, puede comprimirlo.
 Recomendamos `xz`.
+
+## Proteger el código fuente
+
+El binario almacena la aplicación como un archivo plano y la extrae en un directorio al iniciarse:
+cualquier persona que tenga el binario puede leer los archivos PHP.
+
+Para distribuir la aplicación sin su código fuente, codifíquela con un codificador PHP antes de incrustarla.
+Los archivos codificados solo se ejecutan con el cargador del codificador, el cual debe compilarse en el binario como una extensión de PHP,
+o cargarse como una extensión dinámica mediante una [compilación basada en glibc](static.md#glibc-based-mostly-static-build-with-dynamic-extension-support).
+
+[CaraPHPace](https://caraphpace.dev), un codificador comercial creado por Kévin Dunglas, el creador de FrankenPHP,
+compila su cargador en compilaciones completamente estáticas.
+Consulte [su documentación](https://caraphpace.dev/docs/frankenphp#static-binaries-embedding-the-application).

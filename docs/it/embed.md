@@ -54,7 +54,7 @@ nella cartella principale dell'app per l'embed (`$TMPDIR/my-prepared-app` nell'e
 
 ## Creazione di un binario Linux
 
-Il modo più semplice per creare un binario Linux è utilizzare il builder fornito, basato su Docker.
+ Il modo più semplice per creare un binario Linux è utilizzare il builder fornito, basato su Docker.
 
 1. Creare un file denominato `static-build.Dockerfile` nel repository dell'app:
 
@@ -131,6 +131,18 @@ Si possono anche eseguire gli script CLI PHP inclusi nel binario:
 ./my-app php-cli bin/console
 ```
 
+### Esecuzione su una macchina condivisa
+
+All'avvio, il binario estrae l'app in una cartella con un nome predicibile all'interno della directory temporanea del sistema.
+Se questa directory è condivisa, come solitamente è `/tmp`, un altro utente locale potrebbe creare quel nome per primo e impedire l'avvio dell'app.
+
+A meno che non ci si fidi di tutti gli utenti locali, impostare `TMPDIR` (`TMP` su Windows) su una directory accessibile solo dall'utente che esegue il binario:
+
+```console
+mkdir -m 700 /var/lib/my-app
+TMPDIR=/var/lib/my-app ./my-app php-server
+```
+
 ## Estensioni PHP
 
 Per impostazione predefinita, lo script creerà le estensioni richieste dal file `composer.json` del progetto, se presente.
@@ -148,3 +160,16 @@ Su Linux, il file binario creato può essere compresso con [UPX](https://upx.git
 
 Su macOS, per ridurre la dimensione del file prima di inviarlo, lo si può comprimere.
 Consigliamo di usare `xz`.
+
+## Protezione del codice sorgente
+
+Il binario memorizza l'applicazione come un archivio semplice e la estrae in una cartella all'avvio:
+chiunque sia in possesso del binario può leggere i file PHP.
+
+Per distribuire l'applicazione senza il suo codice sorgente, codificala con un encoder PHP prima di incorporarla.
+I file codificati vengono eseguiti solo con il loader dell'encoder, che deve essere compilato nel binario come estensione PHP
+o, con una [build basata su glibc](static.md#glibc-based-mostly-static-build-with-dynamic-extension-support), caricato come estensione dinamica.
+
+[CaraPHPace](https://caraphpace.dev), un encoder commerciale creato da Kévin Dunglas, il creatore di FrankenPHP,
+compila il suo loader all'interno di build completamente statiche.
+Vedi [la sua documentazione](https://caraphpace.dev/docs/frankenphp#static-binaries-embedding-the-application).

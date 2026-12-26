@@ -11,7 +11,7 @@ FrankenPHPには、PHPアプリケーションのソースコードやアセッ�
 
 この機能について詳しくは、[SymfonyCon 2023でKévinが行ったプレゼンテーション](https://dunglas.dev/2023/12/php-and-symfony-apps-as-standalone-binaries/)をご覧ください。
 
-Laravelアプリケーションの埋め込みについては、[こちらの専用ドキュメント](laravel.md#laravelアプリのスタンドアロンバイナリ化)をお読みください。
+Laravelアプリケーションの埋め込みについては、[こちらの専用ドキュメント](laravel.md#laravel-apps-as-standalone-binaries)をお読みください。
 
 ## アプリの準備
 
@@ -61,7 +61,7 @@ Linux用バイナリを作成する最も簡単な方法は、提供されてい
    ```dockerfile
    # static-build.Dockerfile
    FROM --platform=linux/amd64 dunglas/frankenphp:static-builder-gnu
-   # バイナリをmusl-libcシステムで実行する場合は、static-builder-musl を使用してください
+   # バイナリをmusl-libcシステムで実行する場合は、代わりにstatic-builder-muslを使用してください
 
    # アプリをコピー
    WORKDIR /go/src/app/dist/app
@@ -131,6 +131,18 @@ HTTPS（Let's Encrypt証明書は自動作成）、HTTP/2、HTTP/3を有効に�
 ./my-app php-cli bin/console
 ```
 
+### 共有マシン上での実行
+
+起動時、バイナリはシステムの一時ディレクトリ内の予測可能な名前のディレクトリにアプリを展開します。
+`/tmp`が通常そうであるように、このディレクトリが共有されている場合、他のローカルユーザーがその名前を先に作成してアプリの起動を妨害する可能性があります。
+
+すべてのローカルユーザーを信頼しているわけではない場合は、`TMPDIR`（Windowsの場合は`TMP`）を、バイナリを実行するユーザーのみがアクセスできるディレクトリに設定してください：
+
+```console
+mkdir -m 700 /var/lib/my-app
+TMPDIR=/var/lib/my-app ./my-app php-server
+```
+
 ## PHP拡張モジュール
 
 デフォルトでは、スクリプトはプロジェクトの`composer.json`ファイルで必要な拡張モジュールをビルドします（存在する場合）。
@@ -148,3 +160,15 @@ Linux では、ビルド時に環境変数 `COMPRESS=1` を設定することで
 
 macOSでは、送信前にファイルサイズを減らすために圧縮できます。
 `xz`の使用をお勧めします。
+
+## ソースコードの保護
+
+バイナリはアプリケーションをプレーンなアーカイブとして保存し、起動時にディレクトリに展開します。
+バイナリを持つ人なら誰でもPHPファイルを読み取ることができます。
+
+ソースコードなしでアプリケーションを配布するには、埋め込む前にPHPエンコーダーでエンコードしてください。
+エンコードされたファイルは、エンコーダーのローダーでのみ実行できます。ローダーはPHP拡張モジュールとしてバイナリにコンパイルするか、[glibcベースのビルド](static.md#glibc-based-mostly-static-build-with-dynamic-extension-support)では動的拡張モジュールとしてロードする必要があります。
+
+FrankenPHPの作者であるKévin Dunglasによる商用エンコーダー[CaraPHPace](https://caraphpace.dev)は、
+そのローダーを完全な静的ビルドにコンパイルします。
+[そのドキュメント](https://caraphpace.dev/docs/frankenphp#static-binaries-embedding-the-application)をご覧ください。
