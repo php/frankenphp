@@ -9,19 +9,19 @@ description: Desteklenmeyen PHP eklentileri, musl libc uyarıları, 127.0.0.1 il
 
 Aşağıdaki eklentilerin FrankenPHP ile uyumlu olmadığı bilinmektedir:
 
-| Adı | Nedeni | Alternatifler |
-|---|---|---|
-| [imap](https://www.php.net/manual/imap.installation.php) | İş parçacığı güvenli değil | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
-| [pcov](https://github.com/krakjoe/pcov) | İş parçacığı güvenli değil ([klasik modda SIGSEGV](https://github.com/krakjoe/pcov/issues/132)) | Kapsamı CLI SAPI ile toplayın (PHPUnit/Pest'i FrankenPHP dışında çalıştırın) |
+| Adı                                                     | Nedeni                                                                                  | Alternatifler                                                                                                                                                                    |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [imap](https://www.php.net/manual/imap.installation.php) | İş parçacığı güvenli değil                                                                | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
+| [pcov](https://github.com/krakjoe/pcov)                 | İş parçacığı güvenli değil ([klasik modda SIGSEGV](https://github.com/krakjoe/pcov/issues/132)) | Kapsamı CLI SAPI ile toplayın (PHPUnit/Pest'i FrankenPHP dışında çalıştırın)                                                                                                    |
 
 ## Sorunlu PHP eklentileri
 
 Aşağıdaki eklentiler FrankenPHP ile kullanıldığında bilinen hatalara ve beklenmeyen davranışlara sahiptir:
 
-| Adı | Sorun |
-|---|---|
-| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support) | Worker dosya izleme (`watch`) ve sıcak yeniden yükleme (`hot_reload`) desteklenmez. |
-| [imagick](https://github.com/Imagick/imagick) | ImageMagick'in OpenMP iş parçacıkları FrankenPHP'nin iş parçacıklarıyla çakışarak kararsızlığa ve çökmelere neden olur. Bu durum, ImageMagick iş parçacıklarını `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` aracılığıyla devre dışı bırakarak veya ImageMagick'i `--disable-openmp` ile derleyerek hafifletilebilir. OpenMP, statik ikili dosyalarda ve resmi `apt`/`apk`/`rpm` paketlerinde zaten devre dışıdır, bu nedenle yalnızca Docker imajları ve Homebrew kurulumları etkilenir. |
+| Adı                                                                                                                   | Sorun                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support)                                            | Worker dosya izleme (`watch`) ve sıcak yeniden yükleme (`hot_reload`) desteklenmez.                                                                                                                                                                                                                                                                                                                                       |
+| [imagick](https://github.com/Imagick/imagick)                                                                         | ImageMagick'in OpenMP iş parçacıkları FrankenPHP'nin iş parçacıklarıyla çakışarak kararsızlığa ve çökmelere neden olur. Bu durum, ImageMagick iş parçacıklarını `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` aracılığıyla devre dışı bırakarak veya ImageMagick'i `--disable-openmp` ile derleyerek hafifletilebilir. OpenMP, statik ikili dosyalarda ve resmi `apt`/`apk`/`rpm` paketlerinde zaten devre dışıdır, bu nedenle yalnızca Docker imajları ve Homebrew kurulumları etkilenir. |
 | [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | FrankenPHP beta sürümünü gerektirir. [FrankenPHP beta sürümü](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1), klasik ve worker modlarında ZTS'yi destekler. [Beta erişimi isteyin](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302). |
 
 ## PHP'nin sabit bellek sınırını aşmak tüm sunucuyu durdurur
@@ -48,6 +48,25 @@ Bu durum bazı uyumluluk sorunlarına yol açabilir.
 
 Sorun yaşarsanız, statik ikili dosyanın GNU varyantını ve Debian tabanlı Docker imajlarını kullanmayı tercih edin.
 
+## Bir dosya sistemindeki belge kök dizini (Document Root)
+
+Linux üzerinde, FAT dosya sistemleri (`vfat` ve `msdos`) dosya adlarındaki sondaki noktaları yoksayar: `/config.php.` için yapılan bir istek `config.php` dosyasını açar ve dosya sunucusu bunu çalıştırmak yerine kaynak kodunu gönderir.
+
+Belge kök dizinini ext4 veya XFS gibi başka bir dosya sisteminde saklayın. Eğer yapamıyorsanız, `Caddyfile` dosyanızda `php_server`'dan önce bu yolları reddedin:
+
+```caddyfile
+example.com {
+	root /mnt/app/public
+
+	@trailingDots path_regexp (?i)\.php\.+(/|$)
+	respond @trailingDots 404
+
+	php_server
+}
+```
+
+Eğer `split` başka uzantılara ayarlanmışsa, bunları desene ekleyin. `php-server` komutunun eşdeğer bir seçeneği yoktur: Bunun yerine bir `Caddyfile` kullanın.
+
 ## Docker ile `https://127.0.0.1` kullanımı
 
 FrankenPHP varsayılan olarak `localhost` için bir TLS sertifikası oluşturur.
@@ -68,7 +87,7 @@ docker run \
     dunglas/frankenphp
 ```
 
-Ana bilgisayar ağ sürücüsü Mac ve Windows'ta desteklenmez. Bu platformlarda, konteynerin IP adresini tahmin etmeniz ve bunu sunucu adlarına dahil etmeniz gerekecektir.
+Ana bilgisayar ağ sürücüsü Mac and Windows'ta desteklenmez. Bu platformlarda, konteynerin IP adresini tahmin etmeniz ve bunu sunucu adlarına dahil etmeniz gerekecektir.
 
 `docker network inspect bridge` komutunu çalıştırın, `Containers` anahtarına bakarak `IPv4Address` anahtarı altındaki son atanmış IP adresini belirleyin, ardından bu IP'yi bir artırın. Eğer hiçbir konteyner çalışmıyorsa, ilk atanan IP adresi genellikle `172.17.0.2`dir.
 

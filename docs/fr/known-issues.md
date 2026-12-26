@@ -9,20 +9,20 @@ description: Référence des limitations de FrankenPHP, y compris les extensions
 
 Les extensions suivantes sont connues pour ne pas être compatibles avec FrankenPHP :
 
-| Nom | Raison | Alternatives |
-| --- | --- | --- |
-| [imap](https://www.php.net/manual/imap.installation.php) | Non thread-safe | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
-| [pcov](https://github.com/krakjoe/pcov) | Non thread-safe ([SIGSEGV en mode classique](https://github.com/krakjoe/pcov/issues/132)) | Collecter la couverture avec le SAPI CLI (exécuter PHPUnit/Pest en dehors de FrankenPHP) |
+| Nom                                                     | Raison                                                                                  | Alternatives                                                                                                                                                                    |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [imap](https://www.php.net/manual/imap.installation.php) | Non thread-safe                                                                         | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
+| [pcov](https://github.com/krakjoe/pcov)                  | Non thread-safe ([SIGSEGV en mode classique](https://github.com/krakjoe/pcov/issues/132)) | Collecter la couverture avec le SAPI CLI (exécuter PHPUnit/Pest en dehors de FrankenPHP)                                                                                        |
 
 ## Extensions PHP boguées
 
 Les extensions suivantes ont des bugs connus et des comportements inattendus lorsqu'elles sont utilisées avec FrankenPHP :
 
-| Nom | Problème |
-| --- | --- |
-| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support) | La surveillance des fichiers des workers (`watch`) et le rechargement à chaud (`hot_reload`) ne sont pas pris en charge. |
-| [imagick](https://github.com/Imagick/imagick) | Les threads OpenMP d'ImageMagick entrent en conflit avec les threads de FrankenPHP, causant instabilité et plantages. Atténuez cela en désactivant le threading d'ImageMagick via `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` ou en compilant ImageMagick avec `--disable-openmp`. OpenMP est déjà désactivé dans les binaires statiques et les paquets officiels `apt`/`apk`/`rpm`, donc seules les images Docker et les installations Homebrew sont affectées. |
-| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Nécessite la version bêta pour FrankenPHP. La [bêta pour FrankenPHP](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) prend en charge ZTS dans les modes classique et worker. [Demander l'accès à la bêta](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302). |
+| Nom                                                                                                                  | Problème                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support)                                            | La surveillance des fichiers des workers (`watch`) et le rechargement à chaud (`hot_reload`) ne sont pas pris en charge.                                                                                                                                                                                                                                                                                             |
+| [imagick](https://github.com/Imagick/imagick)                                                                         | Les threads OpenMP d'ImageMagick entrent en conflit avec les threads de FrankenPHP, causant instabilité et plantages. Atténuez cela en désactivant le threading d'ImageMagick via `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` ou en compilant ImageMagick avec `--disable-openmp`. OpenMP est déjà désactivé dans les binaires statiques et les paquets officiels `apt`/`apk`/`rpm`, donc seules les images Docker et les installations Homebrew sont affectées. |
+| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Nécessite la version bêta pour FrankenPHP. La [bêta pour FrankenPHP](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) prend en charge ZTS dans les modes classique et worker. [Demander l'accès à la bêta](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302).                                                                                                                                                  |
 
 ## Dépasser la limite de mémoire dure de PHP arrête l'ensemble du serveur
 
@@ -47,6 +47,25 @@ Cela peut entraîner des problèmes de compatibilité.
 En particulier, le drapeau glob `GLOB_BRACE` n'est [pas disponible](https://www.php.net/manual/function.glob.php).
 
 Préférez utiliser la variante GNU du binaire statique et les images Docker basées sur Debian si vous rencontrez des problèmes.
+
+## Document root on a FAT file system
+
+On Linux, FAT file systems (`vfat` and `msdos`) ignore trailing dots in filenames: a request for `/config.php.` opens `config.php`, and the file server sends its source code instead of running it.
+
+Store the document root on another file system, such as ext4 or XFS. If you can't, reject these paths before `php_server` in your `Caddyfile`:
+
+```caddyfile
+example.com {
+	root /mnt/app/public
+
+	@trailingDots path_regexp (?i)\.php\.+(/|$)
+	respond @trailingDots 404
+
+	php_server
+}
+```
+
+If `split` is set to other extensions, add them to the pattern. The `php-server` command has no equivalent option: use a `Caddyfile` instead.
 
 ## Utilisation de `https://127.0.0.1` avec Docker
 

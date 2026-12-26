@@ -3,50 +3,69 @@ title: Problemas conocidos de FrankenPHP, extensiones incompatibles y soluciones
 description: Referencia de las limitaciones de FrankenPHP, incluidas las extensiones PHP no soportadas, las particularidades de musl libc, la configuración TLS de Docker con 127.0.0.1 y los scripts @php de Composer.
 ---
 
-# Problemas conocidos
+# Known issues
 
-## Extensiones PHP no soportadas
+## Unsupported PHP extensions
 
-Las siguientes extensiones se sabe que no son compatibles con FrankenPHP:
+The following extensions are known not to be compatible with FrankenPHP:
 
-| Nombre                                                   | Razón                                                                                       | Alternativas                                                                                                                                                                    |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [imap](https://www.php.net/manual/imap.installation.php) | No es thread-safe                                                                           | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
-| [pcov](https://github.com/krakjoe/pcov)                  | No es thread-safe ([SIGSEGV en modo clásico](https://github.com/krakjoe/pcov/issues/132)) | Recopila la cobertura con la SAPI CLI (ejecuta PHPUnit/Pest fuera de FrankenPHP)                                                                                                |
+| Name                                                     | Reason                                                                                  | Alternatives                                                                                                                                                                    |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [imap](https://www.php.net/manual/imap.installation.php) | Not thread-safe                                                                         | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
+| [pcov](https://github.com/krakjoe/pcov)                  | Not thread-safe ([SIGSEGV in classic mode](https://github.com/krakjoe/pcov/issues/132)) | Collect coverage with the CLI SAPI (run PHPUnit/Pest outside FrankenPHP)                                                                                                        |
 
-## Extensiones PHP con errores
+## Buggy PHP extensions
 
-Las siguientes extensiones tienen errores conocidos y comportamientos inesperados cuando se usan con FrankenPHP:
+The following extensions have known bugs and unexpected behaviors when used with FrankenPHP:
 
-| Nombre | Problema |
-| ------ | -------- |
-| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support) | La vigilancia de archivos de los workers (`watch`) y el hot reload (`hot_reload`) no están soportados. |
-| [imagick](https://github.com/Imagick/imagick) | Los hilos OpenMP de ImageMagick entran en conflicto con los hilos de FrankenPHP, lo que causa inestabilidad y caídas. Mitígalo deshabilitando los hilos de ImageMagick mediante `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` o compilando ImageMagick con `--disable-openmp`. OpenMP ya está deshabilitado en los binarios estáticos y en los paquetes oficiales `apt`/`apk`/`rpm`, por lo que solo se ven afectadas las imágenes Docker y las instalaciones con Homebrew. |
-| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Requiere la versión beta para FrankenPHP. La [beta para FrankenPHP](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) soporta ZTS en los modos clásico y worker. [Solicita acceso a la beta](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302). |
+| Name                                                                                                                  | Problem                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support)                                            | Worker file watching (`watch`) and hot reload (`hot_reload`) are unsupported.                                                                                                                                                                                                                                                                                                                                                           |
+| [imagick](https://github.com/Imagick/imagick)                                                                         | ImageMagick's OpenMP threads conflict with FrankenPHP's threads, causing instability and crashes. Mitigate by disabling ImageMagick threading via `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` or by compiling ImageMagick with `--disable-openmp`. OpenMP is already disabled in the static binaries and the official `apt`/`apk`/`rpm` packages, so only the Docker images and Homebrew installations are affected. |
+| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Requires the FrankenPHP beta version. The [FrankenPHP beta](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) supports ZTS in classic and worker modes. [Request beta access](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302).                                                                                                                                                  |
 
-## Superar el límite estricto de memoria de PHP detiene todo el servidor
+## Exceeding the PHP hard memory limit stops the whole server
 
-Desde PHP 8.2.35, 8.3.36, 8.4.27 y 8.5.12, superar `memory_limit` ya no detiene el script inmediatamente: el error fatal "Allowed memory size exhausted" se lanza en la siguiente llamada a función o iteración de bucle.
-Si el script asigna memoria por encima del límite estricto antes de eso, PHP termina el proceso.
-El límite estricto es por defecto el doble de `memory_limit` (o `memory_limit` más 1 GiB por encima de 1 GiB) y puede cambiarse con la opción INI `memory_hard_limit_percent`.
+Since PHP 8.2.35, 8.3.36, 8.4.27 and 8.5.12, exceeding `memory_limit` no longer stops the script immediately: the "Allowed memory size exhausted" fatal error is raised at the next function call or loop iteration.
+If the script allocates past the hard memory limit before that, PHP exits the process.
+The hard limit defaults to twice `memory_limit` (or `memory_limit` plus 1 GiB above 1 GiB) and can be changed with the `memory_hard_limit_percent` INI setting.
 
-El código que sigue ejecutándose tras superar `memory_limit` puede alcanzarlo, por ejemplo con una única asignación mayor que `memory_limit` (como `array_merge()` sobre arrays grandes) o con concatenaciones consecutivas de cadenas.
+Code that keeps running past `memory_limit` can reach it, for instance a single allocation larger than `memory_limit` (such as `array_merge()` on large arrays) or consecutive string concatenations.
 
-PHP-FPM solo pierde un proceso hijo.
-FrankenPHP atiende todas las solicitudes desde hilos de un único proceso, por lo que se pierden todas las solicitudes en curso y el servidor se detiene hasta que se reinicia.
-Ejecuta FrankenPHP bajo un supervisor que lo reinicie, como una política de reinicio de Docker o `Restart=` de systemd (ya configurado en los paquetes `deb` y `rpm`).
+PHP-FPM only loses one child process.
+FrankenPHP serves all requests from threads of a single process, so every in-flight request is lost and the server stops until it is restarted.
+Run FrankenPHP under a supervisor that restarts it, such as a Docker restart policy or systemd's `Restart=` (already set in the `deb` and `rpm` packages).
 
 ## get_browser
 
-La función [get_browser()](https://www.php.net/manual/function.get-browser.php) parece funcionar mal después de un tiempo. Una solución es almacenar en caché (por ejemplo, con [APCu](https://www.php.net/manual/book.apcu.php)) los resultados por User Agent, ya que son estáticos.
+La función [get_browser()](https://www.php.net/manual/function.get-browser.php) parece funcionar mal después de un tiempo. Una solución es almacenar en caché (por ejemplo, con [APCu](https://www.php.net/manual/book.apcu.php)) los resultados por user agent, ya que son estáticos.
 
 ## Binario autónomo e imágenes Docker basadas en Alpine
 
-Los binarios completamente estáticos y las imágenes Docker basadas en Alpine (`dunglas/frankenphp:*-alpine`) usan [musl libc](https://musl.libc.org/) en lugar de [glibc](https://www.etalabs.net/compare_libcs.html), para mantener un tamaño de binario más pequeño.
+Los binarios completamente estáticos y las imágenes Docker basadas en Alpine (`dunglas/frankenphp:*-alpine`) usan [musl libc](https://musl.libc.org/) en lugar de [glibc and friends](https://www.etalabs.net/compare_libcs.html), para mantener un tamaño de binario más pequeño.
 Esto puede llevar a algunos problemas de compatibilidad.
 En particular, la bandera glob `GLOB_BRACE` [no está disponible](https://www.php.net/manual/function.glob.php).
 
 Se recomienda usar la variante GNU del binario estático y las imágenes Docker basadas en Debian si encuentras problemas.
+
+## Document root on a FAT file system
+
+On Linux, FAT file systems (`vfat` and `msdos`) ignore trailing dots in filenames: a request for `/config.php.` opens `config.php`, and the file server sends its source code instead of running it.
+
+Store the document root on another file system, such as ext4 or XFS. If you can't, reject these paths before `php_server` in your `Caddyfile`:
+
+```caddyfile
+example.com {
+	root /mnt/app/public
+
+	@trailingDots path_regexp (?i)\.php\.+(/|$)
+	respond @trailingDots 404
+
+	php_server
+}
+```
+
+If `split` is set to other extensions, add them to the pattern. The `php-server` command has no equivalent option: use a `Caddyfile` instead.
 
 ## Usar `https://127.0.0.1` con Docker
 
@@ -70,7 +89,7 @@ docker run \
 
 El controlador de red host no está soportado en Mac y Windows. En estas plataformas, tendrás que adivinar la dirección IP del contenedor e incluirla en los nombres del servidor.
 
-Ejecuta `docker network inspect bridge` y busca la clave `Containers` para identificar la última dirección IP actualmente asignada bajo la clave `IPv4Address`, y incrementa en uno. Si no hay contenedores en ejecución, la primera dirección IP asignada suele ser `172.17.0.2`.
+Ejecuta `docker network inspect bridge` y busca la clave `Containers` para identificar la última dirección IP actualmente asignada bajo la clave `IPv4Address`, e incrementa en uno. Si no hay contenedores en ejecución, la primera dirección IP asignada suele ser `172.17.0.2`.
 
 Luego, incluye esto en la variable de entorno `SERVER_NAME`:
 

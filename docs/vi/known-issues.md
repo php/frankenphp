@@ -9,20 +9,20 @@ description: Tài liệu tham khảo các hạn chế của FrankenPHP, bao gồ
 
 Các extension sau đã được xác nhận không tương thích với FrankenPHP:
 
-| Tên                                                                                                         | Lý do           | Giải pháp thay thế                                                                                                                                                              |
-| ----------------------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [imap](https://www.php.net/manual/imap.installation.php)                                                    | Không an toàn đa thread (Not thread-safe) | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
-| [pcov](https://github.com/krakjoe/pcov)                                                                     | Không an toàn đa thread ([SIGSEGV ở chế độ cổ điển](https://github.com/krakjoe/pcov/issues/132)) | Thu thập độ phủ mã nguồn bằng CLI SAPI (chạy PHPUnit/Pest bên ngoài FrankenPHP) |
+| Tên                                                     | Lý do                                                                                   | Giải pháp thay thế                                                                                                                                                              |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [imap](https://www.php.net/manual/imap.installation.php) | Không an toàn đa thread                                                                         | [javanile/php-imap2](https://github.com/javanile/php-imap2), [webklex/php-imap](https://github.com/Webklex/php-imap), [ImapEngine](https://github.com/DirectoryTree/ImapEngine) |
+| [pcov](https://github.com/krakjoe/pcov)                  | Không an toàn đa thread ([SIGSEGV ở chế độ cổ điển](https://github.com/krakjoe/pcov/issues/132)) | Thu thập độ phủ mã nguồn bằng CLI SAPI (chạy PHPUnit/Pest bên ngoài FrankenPHP)                                                                                                        |
 
 ## Các PHP extension có lỗi khi dùng chung
 
 Các extension sau có lỗi đã biết và hành vi bất thường khi sử dụng cùng FrankenPHP:
 
-| Tên                                           | Vấn đề                                                                                                                                                                                                                                                 |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support) | Không hỗ trợ theo dõi tệp cho worker (`watch`) và hot reload (`hot_reload`). |
-| [imagick](https://github.com/Imagick/imagick) | Các thread OpenMP của ImageMagick xung đột với thread của FrankenPHP, gây mất ổn định và sập tiến trình. Khắc phục bằng cách tắt đa thread của ImageMagick qua `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` hoặc biên dịch ImageMagick với `--disable-openmp`. OpenMP đã được tắt sẵn trong các tệp nhị phân tĩnh và các gói `apt`/`apk`/`rpm` chính thức, do đó chỉ các Docker image và bản cài Homebrew bị ảnh hưởng. |
-| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Yêu cầu phiên bản beta dành cho FrankenPHP. [Bản beta cho FrankenPHP](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) hỗ trợ ZTS ở chế độ cổ điển và chế độ worker. [Yêu cầu quyền truy cập bản beta](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302). |
+| Tên                                                                                                                  | Vấn đề                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [blackfire](https://docs.blackfire.io/php/integrations/frankenphp#support)                                            | Không hỗ trợ theo dõi tệp cho worker (`watch`) và hot reload (`hot_reload`).                                                                                                                                                                                                                                                                                                                                                           |
+| [imagick](https://github.com/Imagick/imagick)                                                                         | Các thread OpenMP của ImageMagick xung đột với thread của FrankenPHP, gây mất ổn định và sập tiến trình. Khắc phục bằng cách tắt đa thread của ImageMagick qua `\Imagick::setResourceLimit(\Imagick::RESOURCETYPE_THREAD, 1)` hoặc biên dịch ImageMagick với `--disable-openmp`. OpenMP đã được tắt sẵn trong các tệp nhị phân tĩnh và các gói `apt`/`apk`/`rpm` chính thức, do đó chỉ các Docker image và bản cài Homebrew bị ảnh hưởng. |
+| [newrelic](https://docs.newrelic.com/docs/apm/agents/php-agent/getting-started/php-agent-compatibility-requirements/) | Yêu cầu phiên bản beta dành cho FrankenPHP. [Bản beta cho FrankenPHP](https://github.com/newrelic/newrelic-php-agent/tree/frankenphp-beta-1) hỗ trợ ZTS ở chế độ cổ điển và chế độ worker. [Yêu cầu quyền truy cập bản beta](https://github.com/newrelic/newrelic-php-agent/issues/864#issuecomment-4906998302).                                                                                                                                                  |
 
 ## Vượt giới hạn bộ nhớ cứng (hard memory limit) của PHP làm dừng toàn bộ máy chủ
 
@@ -47,6 +47,25 @@ Tệp nhị phân tĩnh hoàn toàn và các Docker image dựa trên Alpine (`d
 Cụ thể, cờ glob `GLOB_BRACE` [không khả dụng](https://www.php.net/manual/function.glob.php).
 
 Hãy ưu tiên sử dụng biến thể GNU của tệp nhị phân tĩnh và các Docker image dựa trên Debian nếu bạn gặp sự cố.
+
+## Thư mục gốc tài liệu (Document root) trên hệ thống tệp FAT
+
+Trên Linux, các hệ thống tệp FAT (`vfat` và `msdos`) bỏ qua dấu chấm ở cuối tên tệp: một yêu cầu cho `/config.php.` sẽ mở `config.php`, và máy chủ tệp sẽ gửi mã nguồn của nó thay vì chạy nó.
+
+Hãy lưu trữ thư mục gốc tài liệu trên một hệ thống tệp khác, chẳng hạn như ext4 hoặc XFS. Nếu không thể, hãy từ chối các đường dẫn này trước `php_server` trong `Caddyfile` của bạn:
+
+```caddyfile
+example.com {
+	root /mnt/app/public
+
+	@trailingDots path_regexp (?i)\.php\.+(/|$)
+	respond @trailingDots 404
+
+	php_server
+}
+```
+
+Nếu `split` được đặt cho các extension khác, hãy thêm chúng vào biểu thức chính quy. Lệnh `php-server` không có tùy chọn tương đương: hãy sử dụng `Caddyfile` thay thế.
 
 ## Sử dụng `https://127.0.0.1` với Docker
 
@@ -101,7 +120,7 @@ docker run \
 
 ## Các script Composer tham chiếu `@php`
 
-Các [script Composer](https://getcomposer.org/doc/articles/scripts.md) có thể cần gọi một tệp nhị phân PHP cho một số tác vụ, ví dụ trong [dự án Laravel](laravel.md) chạy `@php artisan package:discover --ansi`. Thao tác này [hiện bị lỗi](https://github.com/php/frankenphp/issues/483#issuecomment-1899890915) vì hai lý do:
+Các [script Composer](https://getcomposer.org/doc/articles/scripts.md) có thể cần gọi một tệp nhị phân PHP cho một số tác vụ, ví dụ trong [dự án Laravel](laravel.md) để chạy `@php artisan package:discover --ansi`. Thao tác này [hiện bị lỗi](https://github.com/php/frankenphp/issues/483#issuecomment-1899890915) vì hai lý do:
 
 - Composer không biết cách gọi tệp nhị phân FrankenPHP;
 - Composer có thể chèn thiết lập PHP bằng cờ `-d` trong lệnh, vốn chưa được FrankenPHP hỗ trợ.
@@ -125,7 +144,7 @@ done
 /usr/local/bin/frankenphp php-cli "${args[@]}"
 ```
 
-Sau đó đặt biến môi trường `PHP_BINARY` trỏ tới đường dẫn script `php` vừa tạo và chạy Composer:
+Sau đó đặt biến môi trường `PHP_BINARY` trỏ tới đường dẫn script `php` của chúng ta và chạy Composer:
 
 ```console
 export PHP_BINARY=/usr/local/bin/php
@@ -144,24 +163,24 @@ error:80000002:system library::No such file or directory
 error:0A000086:SSL routines::certificate verify failed
 ```
 
-Vì tệp nhị phân tĩnh không đóng gói sẵn chứng chỉ TLS, bạn cần trỏ OpenSSL tới bộ chứng chỉ CA trên hệ thống của mình.
+Vì tệp nhị phân tĩnh không đóng gói sẵn chứng chỉ TLS, bạn cần trỏ OpenSSL tới bộ chứng chỉ CA được cài đặt trên hệ thống cục bộ của mình.
 
-Kiểm tra kết quả của hàm [`openssl_get_cert_locations()`](https://www.php.net/manual/function.openssl-get-cert-locations.php)
-để biết nơi cần đặt các chứng chỉ CA và lưu chúng vào đúng vị trí đó.
+Kiểm tra kết quả của [`openssl_get_cert_locations()`](https://www.php.net/manual/function.openssl-get-cert-locations.php),
+để tìm nơi các chứng chỉ CA phải được cài đặt và lưu chúng tại vị trí này.
 
 > [!WARNING]
 >
 > Ngữ cảnh Web và CLI có thể có thiết lập khác nhau.
-> Hãy đảm bảo bạn chạy `openssl_get_cert_locations()` trong đúng ngữ cảnh tương ứng.
+> Hãy đảm bảo bạn chạy `openssl_get_cert_locations()` trong đúng ngữ cảnh.
 
-[Các chứng chỉ CA trích xuất từ Mozilla có thể tải từ trang web của cURL](https://curl.se/docs/caextract.html).
+[Các chứng chỉ CA trích xuất từ Mozilla có thể tải xuống trên trang web của cURL](https://curl.se/docs/caextract.html).
 
-Ngoài ra, nhiều bản phân phối bao gồm Debian, Ubuntu và Alpine có sẵn gói `ca-certificates` chứa các chứng chỉ này.
+Ngoài ra, nhiều bản phân phối, bao gồm Debian, Ubuntu và Alpine cung cấp các gói có tên `ca-certificates` chứa các chứng chỉ này.
 
-Bạn cũng có thể dùng hai biến môi trường `SSL_CERT_FILE` và `SSL_CERT_DIR` để chỉ định nơi OpenSSL tìm chứng chỉ CA:
+Bạn cũng có thể sử dụng `SSL_CERT_FILE` và `SSL_CERT_DIR` để gợi ý OpenSSL nơi tìm các chứng chỉ CA:
 
 ```console
-# Đặt biến môi trường cho chứng chỉ TLS
+# Đặt các biến môi trường cho chứng chỉ TLS
 export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 export SSL_CERT_DIR=/etc/ssl/certs
 ```
