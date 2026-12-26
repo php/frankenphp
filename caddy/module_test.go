@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"testing"
@@ -104,6 +105,100 @@ func TestCanonicalPathRedirectStaysOnSameOrigin(t *testing.T) {
 			require.NoError(t, resp.Body.Close())
 			assert.Equal(t, http.StatusPermanentRedirect, resp.StatusCode, path)
 			assert.Equal(t, location, resp.Header.Get("Location"), path)
+		}
+	}
+}
+
+func TestCanonicalPathRedirectOnlyForDirectories(t *testing.T) {
+	tester := caddytest.NewTester(t)
+	testPortNum, _ := strconv.Atoi(testPort)
+	defaultHost := "http://localhost:" + testPort
+	noFileServerHost := "http://localhost:" + strconv.Itoa(testPortNum+1)
+	explicitHost := "http://localhost:" + strconv.Itoa(testPortNum+2)
+	absoluteIndexHost := "http://localhost:" + strconv.Itoa(testPortNum+3)
+	globIndexHost := "http://localhost:" + strconv.Itoa(testPortNum+4)
+	indexFirstHost := "http://localhost:" + strconv.Itoa(testPortNum+5)
+	initTestServer(t, tester, `
+		{
+			skip_install_trust
+			admin localhost:2999
+		}
+
+		`+defaultHost+` {
+			root ../testdata
+			php_server
+		}
+
+		`+noFileServerHost+` {
+			root ../testdata
+			php_server {
+				file_server off
+			}
+		}
+
+		`+explicitHost+` {
+			root ../testdata
+			php_server {
+				try_files {path} {path}/index.php index.php
+			}
+		}
+
+		`+absoluteIndexHost+` {
+			root ../testdata
+			php_server {
+				index /index.php
+			}
+		}
+
+		`+globIndexHost+` {
+			root ../testdata
+			php_server {
+				index inde[x].php
+			}
+		}
+
+		`+indexFirstHost+` {
+			root ../testdata
+			php_server {
+				try_files {path}/index.php index.php
+			}
+		}
+		`, "caddyfile")
+
+	tester.Client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+
+	hosts := []string{defaultHost, noFileServerHost, explicitHost, absoluteIndexHost, indexFirstHost}
+	// the file matcher doesn't expand globs on Windows
+	if runtime.GOOS != "windows" {
+		hosts = append(hosts, globIndexHost)
+	}
+
+	for _, host := range hosts {
+		for path, want := range map[string]struct {
+			status int
+			body   string
+		}{
+			"/dirindex":                {http.StatusPermanentRedirect, ""},
+			"/dirindex/":               {http.StatusOK, "Hello from directory index.php"},
+			"/dirindex/index.php":      {http.StatusOK, "Hello from directory index.php"},
+			"/dirindex/index.php/info": {http.StatusOK, "Hello from directory index.php"},
+			"/index.php":               {http.StatusOK, "I am by birth a Genevese (i not set)"},
+			"/some-path":               {http.StatusOK, "I am by birth a Genevese (i not set)"},
+			"/some/nested/path":        {http.StatusOK, "I am by birth a Genevese (i not set)"},
+			"/hello.php":               {http.StatusOK, "Hello from PHP"},
+		} {
+			resp, err := tester.Client.Get(host + path)
+			require.NoError(t, err)
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			assert.Equal(t, want.status, resp.StatusCode, host+path)
+			if want.body != "" {
+				assert.Contains(t, string(body), want.body, host+path)
+			}
 		}
 	}
 }
