@@ -15,6 +15,14 @@ func TestPHPCLIFallback(t *testing.T) {
 		assert.True(t, isCaddyCommand([]string{arg}), arg)
 	}
 	assert.True(t, isCaddyCommand([]string{"--config", "Caddyfile", "adapt"}))
+	assert.True(t, isCaddyCommand([]string{"-r", "echo 42;", "run"}))
+	assert.True(t, isCaddyCommand([]string{"-r", "public", "php-server"}))
+	assert.True(t, isCaddyCommand([]string{"-f", "script.php", "reload"}))
+
+	assert.False(t, isCaddyCommand([]string{"-r", "echo 42;", "version"}))
+	assert.False(t, isCaddyCommand([]string{"-r", "echo 42;", "fmt"}))
+	assert.False(t, isCaddyCommand([]string{"-f", "script.php", "run"}))
+	assert.False(t, isCaddyCommand([]string{"-f", "script.php", "version"}))
 
 	assert.False(t, isCaddyCommand([]string{"artisan", "schedule:run", "--verbose"}))
 	assert.False(t, isCaddyCommand([]string{"path with spaces/script.php", "run"}))

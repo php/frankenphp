@@ -46,8 +46,22 @@ func isCaddyCommand(args []string) bool {
 			return i == 0
 		}
 		if !strings.HasPrefix(arg, "-") {
-			_, ok := caddycmd.Commands()[arg]
-			return ok
+			registered, ok := caddycmd.Commands()[arg]
+			if !ok || i == 0 || arg == "php-cli" || (args[0] != "-r" && args[0] != "-f") {
+				return ok
+			}
+
+			// A PHP argument can name a Caddy command. Give Caddy precedence
+			// whenever it supports the leading shorthand, without parsing values.
+			short := args[0][1:]
+			if registered.CobraFunc == nil {
+				return registered.Flags != nil && registered.Flags.Lookup(short) != nil
+			}
+			cmd := &cobra.Command{Use: registered.Name + " " + registered.Usage}
+			registered.CobraFunc(cmd)
+			return cmd.DisableFlagParsing || cmd.FParseErrWhitelist.UnknownFlags || cmd.HasSubCommands() ||
+				cmd.Flags().ShorthandLookup(short) != nil ||
+				cmd.PersistentFlags().ShorthandLookup(short) != nil
 		}
 		flag, _, inline := strings.Cut(arg, "=")
 		if i == 0 && (flag == "--help" || flag == "--version" || strings.Trim(flag[1:], "hv") == "") {
