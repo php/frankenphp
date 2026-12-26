@@ -12,18 +12,18 @@ description: Liste des métriques compatibles Prometheus exposées par FrankenPH
 
 Lorsque les [métriques Caddy](https://caddyserver.com/docs/metrics) sont activées, FrankenPHP expose les métriques suivantes :
 
-- `frankenphp_total_threads` : Le nombre total de threads PHP.
-- `frankenphp_busy_threads` : Le nombre de threads PHP en cours de traitement d'une requête (les workers en cours d'exécution consomment toujours un thread).
-- `frankenphp_queue_depth` : Le nombre de requêtes régulières en file d'attente.
-- `frankenphp_total_workers{worker="[worker_name]"}` : Le nombre total de workers.
-- `frankenphp_busy_workers{worker="[worker_name]"}` : Le nombre de workers qui traitent actuellement une requête.
-- `frankenphp_worker_request_time{worker="[worker_name]"}` : Le temps passé à traiter les requêtes par tous les workers.
-- `frankenphp_worker_request_count{worker="[worker_name]"}` : Le nombre de requêtes traitées par tous les workers.
-- `frankenphp_ready_workers{worker="[worker_name]"}` : Le nombre de workers qui ont appelé `frankenphp_handle_request` au moins une fois.
-- `frankenphp_worker_crashes{worker="[worker_name]"}` : Le nombre de fois où un worker s'est arrêté de manière inattendue.
-- `frankenphp_worker_restarts{worker="[worker_name]"}` : Le nombre de fois où un worker a été délibérément redémarré.
-- `frankenphp_worker_queue_depth{worker="[worker_name]"}` : Le nombre de requêtes en file d'attente.
-- `frankenphp_opcache_restarts{reason="[reason]"}` : (expérimental) Le nombre de redémarrages de la mémoire partagée d'opcache planifiés, par raison (`oom`, `hash`, `manual`). PHP 8.4 et supérieur.
+- `frankenphp_total_threads`: Le nombre de threads PHP démarrés, y compris ceux ajoutés par la mise à l'échelle automatique.
+- `frankenphp_busy_threads`: Le nombre de threads PHP en cours de traitement d'une requête (les workers en cours d'exécution consomment toujours un thread).
+- `frankenphp_queue_depth`: Le nombre de requêtes régulières en file d'attente.
+- `frankenphp_total_workers{worker="[worker_name]"}`: Le nombre total de workers.
+- `frankenphp_busy_workers{worker="[worker_name]"}`: Le nombre de workers qui traitent actuellement une requête.
+- `frankenphp_worker_request_time{worker="[worker_name]"}`: Le temps passé à traiter les requêtes par tous les workers.
+- `frankenphp_worker_request_count{worker="[worker_name]"}`: Le nombre de requêtes traitées par tous les workers.
+- `frankenphp_ready_workers{worker="[worker_name]"}`: Le nombre de workers qui ont appelé `frankenphp_handle_request` au moins une fois.
+- `frankenphp_worker_crashes{worker="[worker_name]"}`: Le nombre de fois où un worker s'est arrêté de manière inattendue.
+- `frankenphp_worker_restarts{worker="[worker_name]"}`: Le nombre de fois où un worker a été délibérément redémarré.
+- `frankenphp_worker_queue_depth{worker="[worker_name]"}`: Le nombre de requêtes en file d'attente.
+- `frankenphp_opcache_restarts{reason="[reason]"}`: (expérimental) Le nombre de redémarrages de la mémoire partagée d'opcache planifiés, par raison (`oom`, `hash`, `manual`). PHP 8.4 et supérieur.
 
 Pour les métriques de worker, le placeholder `[worker_name]` est remplacé par le nom du worker dans le Caddyfile, sinon le chemin absolu du fichier du worker sera utilisé.
 

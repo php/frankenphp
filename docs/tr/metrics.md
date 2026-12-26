@@ -12,7 +12,7 @@ description: FrankenPHP'nin Caddy aracılığıyla yayınladığı; PHP iş par�
 
 [Caddy metrikleri](https://caddyserver.com/docs/metrics) etkinleştirildiğinde FrankenPHP şu metrikleri yayınlar:
 
-- `frankenphp_total_threads`: Toplam PHP iş parçacığı sayısı.
+- `frankenphp_total_threads`: Otomatik ölçekleme ile eklenenler dahil, başlatılan PHP iş parçacığı sayısı.
 - `frankenphp_busy_threads`: Şu anda bir isteği işleyen PHP iş parçacığı sayısı (çalışan worker'lar her zaman bir iş parçacığı tüketir).
 - `frankenphp_queue_depth`: Kuyruğa alınmış olağan istek sayısı.
 - `frankenphp_total_workers{worker="[worker_name]"}`: Toplam worker sayısı.

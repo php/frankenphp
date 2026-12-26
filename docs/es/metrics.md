@@ -12,7 +12,7 @@ description: Lista de métricas compatibles con Prometheus expuestas por Franken
 
 Cuando las [métricas de Caddy](https://caddyserver.com/docs/metrics) están habilitadas, FrankenPHP expone las siguientes métricas:
 
-- `frankenphp_total_threads`: El número total de hilos PHP.
+- `frankenphp_total_threads`: El número de hilos PHP iniciados, incluidos los añadidos por el autoescalado.
 - `frankenphp_busy_threads`: El número de hilos PHP procesando actualmente una solicitud (los workers en ejecución siempre consumen un hilo).
 - `frankenphp_queue_depth`: El número de solicitudes regulares en cola.
 - `frankenphp_total_workers{worker="[worker_name]"}`: El número total de workers.
