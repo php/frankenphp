@@ -125,6 +125,7 @@ func TestStaleDispatchSnapshotDoesNotReachReassignedThread(t *testing.T) {
 		r := httptest.NewRequest("GET", "http://localhost/"+script, nil)
 		fc, err := newContextFromRequest(r, httptest.NewRecorder(), fallbackServer.Load(), WithRequestDocumentRoot(testDataPath, false))
 		require.NoError(t, err)
+		fc.done = make(chan any)
 
 		select {
 		case stale <- fc:
@@ -286,7 +287,9 @@ func TestQueuedRequestSurvivesReload(t *testing.T) {
 
 	// Occupy the single PHP thread so the next request has to wait in the queue.
 	started := make(chan struct{})
+	finished := make(chan struct{})
 	go func() {
+		defer close(finished)
 		close(started)
 		_ = doRequest("sleep=800")
 	}()
@@ -300,7 +303,7 @@ func TestQueuedRequestSurvivesReload(t *testing.T) {
 
 	// Wait until the second request is genuinely queued waiting for a thread.
 	deadline := time.Now().Add(2 * time.Second)
-	for queuedRegularThreads.Load() == 0 {
+	for regularThreads.queuedRequests.Load() == 0 {
 		if !assert.True(t, time.Now().Before(deadline), "request was never queued") {
 			return
 		}
@@ -317,6 +320,8 @@ func TestQueuedRequestSurvivesReload(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("the queued request never completed after the reload")
 	}
+	// Shutdown waits for the PHP thread, but the HTTP handler may still be returning.
+	<-finished
 }
 
 // A request to a worker waits for the threads of that worker, which don't
@@ -346,7 +351,7 @@ func TestWaitingWorkerRequestsEndOnShutdown(t *testing.T) {
 	slow := doRequest("sleep=800")
 	time.Sleep(100 * time.Millisecond)
 	before := doRequest("sleep=0")
-	require.Eventually(t, func() bool { return w.queuedRequests.Load() == 1 }, 2*time.Second, time.Millisecond, "the request was never queued")
+	require.Eventually(t, func() bool { return w.threads.queuedRequests.Load() == 1 }, 2*time.Second, time.Millisecond, "the request was never queued")
 
 	go Shutdown()
 	require.Eventually(t, w.isStopped, 2*time.Second, time.Millisecond)

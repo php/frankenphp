@@ -100,6 +100,7 @@ func setupWorkerScript(handler *workerThread, worker *worker) {
 	handler.dummyFrankenPHPContext = fc
 	handler.isBootingScript = true
 	handler.requestCount = 0
+	handler.thread.requestStarted = time.Time{}
 
 	if fc.logger.Enabled(fc.ctx, slog.LevelDebug) {
 		fc.logger.LogAttrs(fc.ctx, slog.LevelDebug, "starting", slog.String("worker", worker.name), slog.Int("thread", handler.thread.threadIndex))
@@ -218,16 +219,13 @@ func (handler *workerThread) waitForWorkerRequest() (bool, any) {
 
 	handler.state.MarkAsWaiting(true)
 
-	var fc *frankenPHPContext
-	select {
-	case <-handler.thread.drainChan:
+	fc := handler.thread.nextRequest(&handler.worker.threads)
+	if fc == nil {
 		if globalLogger.Enabled(globalCtx, slog.LevelDebug) {
 			globalLogger.LogAttrs(globalCtx, slog.LevelDebug, "shutting down", slog.String("worker", handler.worker.name), slog.Int("thread", handler.thread.threadIndex))
 		}
 
 		return false, nil
-	case fc = <-handler.thread.requestChan:
-	case fc = <-handler.worker.requestChan:
 	}
 
 	handler.requestCount++
