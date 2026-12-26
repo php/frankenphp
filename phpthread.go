@@ -27,6 +27,10 @@ type phpThread struct {
 	contextMu    sync.RWMutex
 	state        *state.ThreadState
 	requestCount atomic.Int64
+
+	requestStarted time.Time
+	direct         bool
+
 	// forceKill holds &EG() pointers captured on the PHP thread itself.
 	// forceKillMu pairs with go_frankenphp_clear_force_kill_slot's write
 	// lock so a concurrent kill never dereferences pointers freed by
@@ -301,6 +305,8 @@ func (thread *phpThread) setHandler(handler threadHandler, pool *threadPool) {
 
 	thread.state.WaitFor(state.TransitionInProgress)
 	thread.handler = handler
+	thread.requestStarted = time.Time{}
+	thread.direct = false
 	// Change requestChan only after detach and before attach. publishLocked reads
 	// it while attached, and stale snapshots must never reach the new handler.
 	thread.requestChan = nil

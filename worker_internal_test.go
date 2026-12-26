@@ -30,9 +30,11 @@ func TestCancelledRequestLeavesWorkerQueue(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	req := httptest.NewRequest("GET", "/index.php", nil).WithContext(ctx)
 	cancel()
-	w := &worker{name: "test", requestChan: make(chan *frankenPHPContext), maxThreads: 1}
+	w := &worker{name: "test", maxThreads: 1}
+	w.threads.reset(0)
 
 	err := w.handleRequest(&frankenPHPContext{
+		worker:    w,
 		request:   req,
 		ctx:       ctx,
 		done:      make(chan any),
@@ -40,7 +42,7 @@ func TestCancelledRequestLeavesWorkerQueue(t *testing.T) {
 	})
 
 	assert.NoError(t, err)
-	assert.Zero(t, w.queuedRequests.Load())
+	assert.Zero(t, w.threads.queuedRequests.Load())
 }
 
 // TestRestartWorkersForceKillsStuckThread verifies the drain path does

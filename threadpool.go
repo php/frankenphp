@@ -1,6 +1,7 @@
 package frankenphp
 
 import (
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,11 @@ type threadPool struct {
 	mu       sync.Mutex
 	items    []*phpThread
 	requests atomic.Pointer[[]chan<- *frankenPHPContext]
+
+	requestChan    chan *frankenPHPContext
+	queuedRequests atomic.Int32
+	queue          requestQueue
+	config         atomic.Pointer[dispatchConfig]
 }
 
 func (p *threadPool) channels() []chan<- *frankenPHPContext {
@@ -30,7 +36,18 @@ func (p *threadPool) publishLocked() {
 	p.requests.Store(&requests)
 }
 
+// Keep both queues alive across reloads. A pending regular request can be
+// taken by a new thread, but must finish with its original metrics and signals.
 func (p *threadPool) reset(capacity int) {
+	if p.requestChan == nil {
+		p.requestChan = make(chan *frankenPHPContext)
+	}
+	c := &dispatchConfig{metrics: metrics, immediate: runtime.GOOS == "darwin" || runtime.GOMAXPROCS(0) == 1}
+	if mainThread != nil && mainThread.numThreads < mainThread.maxThreads {
+		c.scale = scaleChan
+	}
+	p.config.Store(c)
+	p.queue.fast.Store(false)
 	p.mu.Lock()
 	p.items = make([]*phpThread, 0, capacity)
 	p.publishLocked()

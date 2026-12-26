@@ -300,7 +300,7 @@ func TestQueuedRequestSurvivesReload(t *testing.T) {
 
 	// Wait until the second request is genuinely queued waiting for a thread.
 	deadline := time.Now().Add(2 * time.Second)
-	for queuedRegularThreads.Load() == 0 {
+	for regularThreads.queuedRequests.Load() == 0 {
 		if !assert.True(t, time.Now().Before(deadline), "request was never queued") {
 			return
 		}
@@ -346,7 +346,7 @@ func TestWaitingWorkerRequestsEndOnShutdown(t *testing.T) {
 	slow := doRequest("sleep=800")
 	time.Sleep(100 * time.Millisecond)
 	before := doRequest("sleep=0")
-	require.Eventually(t, func() bool { return w.queuedRequests.Load() == 1 }, 2*time.Second, time.Millisecond, "the request was never queued")
+	require.Eventually(t, func() bool { return w.threads.queuedRequests.Load() == 1 }, 2*time.Second, time.Millisecond, "the request was never queued")
 
 	go Shutdown()
 	require.Eventually(t, w.isStopped, 2*time.Second, time.Millisecond)
