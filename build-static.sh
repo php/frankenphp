@@ -205,7 +205,7 @@ while IFS= read -r line || [ -n "${line}" ]; do
 	*"with-frankenphp-app:"*)
 		line="  with-frankenphp-app: \"${EMBED}\""
 		;;
-	*'- "ext-'*:*:*://*)
+	*"custom-git:" | *'- "ext-'*:*:*://*)
 		# Only PHP 8.6 needs the custom-git overrides (ext-name:ref:url).
 		case "${php_version}" in
 		8.6 | 8.6.*) ;;
