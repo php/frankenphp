@@ -19,6 +19,20 @@ func (fc *frankenPHPContext) report(regular func(Metrics), worker func(Metrics, 
 	}
 }
 
+// Shutdown stops worker requests before it drains their PHP threads.
+func (fc *frankenPHPContext) workerStopped() bool {
+	return fc.worker != nil && fc.worker.isStopped()
+}
+
+func (fc *frankenPHPContext) canDispatch() bool {
+	select {
+	case <-fc.canceled:
+		return false
+	default:
+		return !fc.workerStopped()
+	}
+}
+
 func (p *threadPool) handleRequest(fc *frankenPHPContext) error {
 	err := p.dispatch(fc)
 	if err == ErrMaxWaitTimeExceeded {
@@ -29,21 +43,27 @@ func (p *threadPool) handleRequest(fc *frankenPHPContext) error {
 
 func (p *threadPool) dispatch(fc *frankenPHPContext) error {
 	fc.dispatch = p.config.Load()
+	// Preserve immediate delivery of already-canceled requests and messages.
+	if fc.ctx.Err() == nil {
+		fc.canceled = fc.ctx.Done()
+	}
 	fc.report(Metrics.StartRequest, Metrics.StartWorkerRequest)
 	defer fc.report(Metrics.StopRequest, func(m Metrics, name string) {
 		m.StopWorkerRequest(name, time.Since(fc.startedAt))
 	})
 
+	fc.completion.Add(1)
 	runtime.Gosched()
 	if p.queuedRequests.Load() == 0 && p.tryDispatch(fc) {
-		<-fc.done
+		fc.completion.Wait()
 		return nil
 	}
 	accepted, err := p.waitForThread(fc)
-	fc.report(Metrics.DequeuedRequest, Metrics.DequeuedWorkerRequest)
 	if accepted {
-		<-fc.done
+		// PHP owns the writer even if the dequeue callback panics.
+		defer fc.completion.Wait()
 	}
+	fc.report(Metrics.DequeuedRequest, Metrics.DequeuedWorkerRequest)
 	return err
 }
 
@@ -62,6 +82,14 @@ func (p *threadPool) waitForThread(fc *frankenPHPContext) (bool, error) {
 
 	timeout := timeoutChan(time.Duration(maxWaitTime.Load()))
 	for {
+		// A stop or cancellation during a metrics callback or a scaling
+		// attempt must not compete with a newly available thread.
+		if fc.workerStopped() {
+			return false, ErrNotRunning
+		}
+		if fc.ctx.Err() != nil {
+			return false, nil
+		}
 		scale := fc.dispatch.scale
 		if scale != nil && fc.worker != nil && fc.worker.isAtThreadLimit() {
 			scale = nil // Disable scaling once this worker reaches max_threads.
@@ -73,7 +101,7 @@ func (p *threadPool) waitForThread(fc *frankenPHPContext) (bool, error) {
 			// After requesting scaling, keep waiting for a thread with the original timeout.
 		case <-stopped:
 			return false, ErrNotRunning
-		case <-fc.ctx.Done():
+		case <-fc.canceled:
 			return false, nil
 		case <-timeout:
 			return false, ErrMaxWaitTimeExceeded

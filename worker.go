@@ -283,5 +283,8 @@ func (worker *worker) isStopped() bool {
 }
 
 func (worker *worker) handleRequest(fc *frankenPHPContext) error {
+	if worker.isStopped() {
+		return ErrNotRunning
+	}
 	return worker.threads.handleRequest(fc)
 }

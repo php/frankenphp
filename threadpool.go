@@ -77,6 +77,9 @@ func (p *threadPool) detach(thread *phpThread) {
 }
 
 func (p *threadPool) tryDispatch(fc *frankenPHPContext) bool {
+	if !fc.canDispatch() {
+		return false
+	}
 	for _, ch := range p.channels() {
 		select {
 		case ch <- fc:

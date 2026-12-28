@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -58,9 +59,10 @@ type frankenPHPContext struct {
 	handlerParameters any
 	handlerReturn     any
 
-	dispatch  *dispatchConfig
-	done      chan any
-	startedAt time.Time
+	dispatch   *dispatchConfig
+	canceled   <-chan struct{}
+	completion sync.WaitGroup
+	startedAt  time.Time
 }
 
 // NewRequestWithContext creates a new FrankenPHP request context.
@@ -100,7 +102,6 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 	request = markEarlyData(request)
 	fc := &frankenPHPContext{
 		ctx:            request.Context(),
-		done:           make(chan any),
 		startedAt:      time.Now(),
 		server:         s,
 		splitPath:      s.splitPath,
@@ -179,7 +180,6 @@ func newWorkerDummyContext(w *worker) (*frankenPHPContext, error) {
 	}
 
 	fc := &frankenPHPContext{
-		done:      make(chan any),
 		ctx:       r.Context(),
 		server:    w.server,
 		request:   r,
@@ -213,7 +213,6 @@ func newContextFromMessage(message any, rw http.ResponseWriter, ctx context.Cont
 	}
 
 	return &frankenPHPContext{
-		done:              make(chan any),
 		startedAt:         time.Now(),
 		server:            w.server,
 		worker:            w,
@@ -235,8 +234,10 @@ func (fc *frankenPHPContext) closeContext() {
 	// handler return and cancels request.Context(), so clientHasClosed()
 	// must be read before it, not after.
 	fc.clientHadClosed = fc.clientHasClosed()
-	close(fc.done)
 	fc.isDone = true
+	if fc.dispatch != nil {
+		fc.completion.Done()
+	}
 }
 
 // validate checks if the request should be outright rejected
