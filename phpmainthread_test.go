@@ -259,107 +259,94 @@ func TestTransitionThreadsWhileDoingRequests(t *testing.T) {
 	transitionsWG.Wait()
 }
 
-// Test https://github.com/php/frankenphp/issues/2469
-// A request queued for a thread when the server reloads must be served
-// by the new threads, not rejected with ErrMaxWaitTimeExceeded.
-func TestQueuedRequestSurvivesReload(t *testing.T) {
-	t.Cleanup(Shutdown)
-
-	initOpts := []Option{
-		WithNumThreads(1),
-		WithMaxThreads(1),
-		WithMaxWaitTime(5 * time.Second),
-	}
-	assert.NoError(t, Init(initOpts...))
-
-	doRequest := func(query string) error {
-		r := httptest.NewRequest("GET", "http://localhost/sleep.php?"+query, nil)
-		w := httptest.NewRecorder()
-		req, err := NewRequestWithContext(r, WithRequestDocumentRoot(testDataPath, false))
-		if err != nil {
-			return err
-		}
-
-		return ServeHTTP(w, req)
-	}
-
-	// Occupy the single PHP thread so the next request has to wait in the queue.
-	started := make(chan struct{})
-	go func() {
-		close(started)
-		_ = doRequest("sleep=800")
-	}()
-	<-started
-	time.Sleep(100 * time.Millisecond)
-
-	queued := make(chan error, 1)
-	go func() {
-		queued <- doRequest("sleep=0")
-	}()
-
-	// Wait until the second request is genuinely queued waiting for a thread.
-	deadline := time.Now().Add(2 * time.Second)
-	for regularThreads.queuedRequests.Load() == 0 {
-		if !assert.True(t, time.Now().Before(deadline), "request was never queued") {
+func TestSchedulerMetricsRetirement(t *testing.T) {
+	entered, resume := make(chan struct{}), make(chan struct{})
+	var stopped, late atomic.Bool
+	t.Cleanup(func() { require.False(t, late.Load(), "reused a closed collector") })
+	send := startRequestServer(t, false, requestMetrics{event: func(event string) {
+		if stopped.Load() {
+			late.Store(true)
 			return
 		}
-		time.Sleep(time.Millisecond)
-	}
+		switch event {
+		case "stopped":
+			close(entered)
+			<-resume
+		case "shutdown":
+			stopped.Store(true)
+		}
+	}})
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	done := make(chan error, 1)
+	go func() { done <- send(t.Context(), httptest.NewRecorder()) }()
+	awaitResult(t, entered)
 
-	// Reload while the request is queued, exactly like the Caddy module does.
-	Shutdown()
-	assert.NoError(t, Init(initOpts...))
+	shutdown := make(chan struct{})
+	go func() {
+		Shutdown()
+		close(shutdown)
+	}()
+	// PHP is idle and can shut down, but StopRequest is still running.
+	require.Eventually(t, func() bool { return len(DebugState().ThreadDebugStates) == 0 }, 5*time.Second, time.Millisecond)
+	assert.Never(t, stopped.Load, 30*time.Millisecond, time.Millisecond)
+	release()
+	require.NoError(t, awaitResult(t, done))
+	awaitResult(t, shutdown)
+	require.True(t, stopped.Load())
 
-	select {
-	case err := <-queued:
-		assert.NoError(t, err, "a queued request must not be rejected by a reload")
-	case <-time.After(15 * time.Second):
-		t.Fatal("the queued request never completed after the reload")
-	}
+	// Starting without WithMetrics must not reactivate the closed collector.
+	require.NoError(t, Init(WithNumThreads(1)))
+	assertRequestBody(t, "http://localhost/transition-regular.php", "Hello from regular thread")
+}
+
+// A regular request queued during reload must reach the new runtime (issue #2469).
+func TestQueuedRequestSurvivesReload(t *testing.T) {
+	send, release, queued := busyServer(t, false)
+	out := httptest.NewRecorder()
+	done := make(chan error, 1)
+	go func() { done <- send(t.Context(), out) }()
+	awaitResult(t, queued)
+	shutdown := make(chan struct{})
+	go func() {
+		Shutdown()
+		close(shutdown)
+	}()
+	require.Eventually(t, func() bool {
+		threads := DebugState().ThreadDebugStates
+		return len(threads) == 1 && threads[0].State == "shutting down"
+	}, 5*time.Second, time.Millisecond)
+	release()
+	awaitResult(t, shutdown)
+
+	var unmatched atomic.Bool
+	startRequestServer(t, false, requestMetrics{event: func(event string) {
+		if event == "dequeued" || event == "stopped" {
+			unmatched.Store(true)
+		}
+	}})
+	require.NoError(t, awaitResult(t, done))
+	require.Equal(t, "Hello from regular thread", out.Body.String())
+	require.False(t, unmatched.Load(), "new collector received an event for a request from before reload")
 }
 
 // A request to a worker waits for the threads of that worker, which don't
 // outlive the shutdown: it ends with them, whether it came before or during the
 // shutdown.
 func TestWaitingWorkerRequestsEndOnShutdown(t *testing.T) {
-	t.Cleanup(Shutdown)
-	// no room to scale
-	require.NoError(t, Init(WithWorkers("sleep", testDataPath+"/sleep.php", 1), WithNumThreads(1), WithMaxThreads(2)))
-	w := workers[0]
-
-	doRequest := func(query string) <-chan error {
-		done := make(chan error, 1)
-		go func() {
-			r := httptest.NewRequest("GET", "http://localhost/sleep.php?"+query, nil)
-			req, err := NewRequestWithContext(r, WithRequestDocumentRoot(testDataPath, false))
-			if err == nil {
-				err = ServeHTTP(httptest.NewRecorder(), req)
-			}
-			done <- err
-		}()
-
-		return done
-	}
-
-	// keep the only thread of the worker busy
-	slow := doRequest("sleep=800")
-	time.Sleep(100 * time.Millisecond)
-	before := doRequest("sleep=0")
-	require.Eventually(t, func() bool { return w.threads.queuedRequests.Load() == 1 }, 2*time.Second, time.Millisecond, "the request was never queued")
-
-	go Shutdown()
-	require.Eventually(t, w.isStopped, 2*time.Second, time.Millisecond)
-	during := doRequest("sleep=0")
-
-	for name, done := range map[string]<-chan error{"before": before, "during": during} {
-		select {
-		case err := <-done:
-			assert.ErrorIs(t, err, ErrNotRunning, name)
-		case <-time.After(5 * time.Second):
-			t.Errorf("the request sent %s the shutdown never ended", name)
-		}
-	}
-	assert.NoError(t, <-slow, "the running request must complete")
+	send, release, queued := busyServer(t, true)
+	before := make(chan error, 1)
+	go func() { before <- send(t.Context(), httptest.NewRecorder()) }()
+	awaitResult(t, queued)
+	shutdown := make(chan struct{})
+	go func() {
+		Shutdown()
+		close(shutdown)
+	}()
+	require.ErrorIs(t, awaitResult(t, before), ErrNotRunning)
+	require.ErrorIs(t, send(t.Context(), httptest.NewRecorder()), ErrNotRunning)
+	release()
+	awaitResult(t, shutdown)
 }
 
 func TestFinishBootingAWorkerScript(t *testing.T) {

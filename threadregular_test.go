@@ -1,83 +1,49 @@
 package frankenphp
 
 import (
-	"context"
 	"net/http/httptest"
 	"testing"
-	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestRegularRequestChanIsCreatedBeforeInitRuns(t *testing.T) {
-	require.NotNil(t, regularThreads.requestChan,
-		"a request dispatched between the start of Init and the first thread being attached "+
-			"must queue on a real channel: sending on a nil channel blocks forever, "+
-			"even after the channel variable is later assigned")
+func TestRegularRequestDuringStartup(t *testing.T) {
+	done := make(chan error, 1)
+	out := httptest.NewRecorder()
+	startup := WithWorkerOnServerStartup(func() {
+		go func() {
+			req, err := NewRequestWithContext(httptest.NewRequest("GET", "/hello.php", nil), WithRequestDocumentRoot(testDataPath, false))
+			if err == nil {
+				err = ServeHTTP(out, req)
+			}
+			done <- err
+		}()
+		require.NoError(t, awaitResult(t, done))
+	})
+	t.Cleanup(Shutdown)
+	require.NoError(t, Init(WithNumThreads(1), WithWorkers("worker", "testdata/worker.php", 1, startup)))
+	require.Equal(t, "Hello from PHP", out.Body.String())
 }
 
 func TestCancelledRequestLeavesRegularQueue(t *testing.T) {
-	savedThreads := regularThreads.swap(nil)
-	savedMaxWaitTime := maxWaitTime.Swap(0)
-	savedScaleChan := scaleChan
-	scaleChan = nil
-	t.Cleanup(func() {
-		regularThreads.swap(savedThreads)
-		maxWaitTime.Store(savedMaxWaitTime)
-		scaleChan = savedScaleChan
-	})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	req := httptest.NewRequest("GET", "/index.php", nil).WithContext(ctx)
-	cancel()
-
-	err := regularThreads.handleRequest(&frankenPHPContext{
-		request: req,
-		ctx:     ctx,
-	})
-
-	assert.NoError(t, err)
-	assert.Zero(t, regularThreads.queuedRequests.Load())
+	testCancelledRequest(t, false)
 }
 
 func TestRequestsQueuedBeforeThreadsAreReadyAreHandedOver(t *testing.T) {
-	savedThreads := regularThreads.swap(nil)
-	savedMaxWaitTime := maxWaitTime.Swap(0)
-	savedScaleChan := scaleChan
-	scaleChan = nil
-	t.Cleanup(func() {
-		regularThreads.swap(savedThreads)
-		maxWaitTime.Store(savedMaxWaitTime)
-		scaleChan = savedScaleChan
-	})
-
+	send, release, queued := busyServer(t, false)
 	const requests = 5
-	errChans := make([]chan error, requests)
-	for i := range errChans {
-		fc := &frankenPHPContext{ctx: context.Background()}
-		errChan := make(chan error, 1)
-		go func() {
-			errChan <- regularThreads.handleRequest(fc)
-		}()
-		errChans[i] = errChan
-	}
-
+	results := make(chan error, requests)
+	var responses [requests]*httptest.ResponseRecorder
 	for i := range requests {
-		select {
-		case fc := <-regularThreads.requestChan:
-			fc.closeContext()
-		case <-time.After(5 * time.Second):
-			t.Fatalf("only %d of %d queued requests were handed over", i, requests)
-		}
+		responses[i] = httptest.NewRecorder()
+		go func() { results <- send(t.Context(), responses[i]) }()
+		awaitResult(t, queued)
 	}
-
-	for i, errChan := range errChans {
-		select {
-		case err := <-errChan:
-			assert.NoError(t, err, "request %d", i)
-		case <-time.After(5 * time.Second):
-			t.Fatalf("dispatcher for request %d did not return after the request was handled", i)
-		}
+	release()
+	for range requests {
+		require.NoError(t, awaitResult(t, results))
+	}
+	for _, response := range responses {
+		require.Equal(t, "Hello from regular thread", response.Body.String())
 	}
 }
