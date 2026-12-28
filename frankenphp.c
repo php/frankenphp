@@ -823,47 +823,47 @@ static void frankenphp_release_request_bodies(php_stream *request_body) {
 #ifdef HAVE_PHP_SESSION
 /* Reset session state between worker requests, preserving user handlers.
  * Based on php_rshutdown_session_globals() + php_rinit_session_globals(). */
-static void frankenphp_reset_session_state(void) {
-  if (PS(session_status) == php_session_active) {
+static void frankenphp_reset_session_state(php_ps_globals *ps) {
+  if (ps->session_status == php_session_active) {
     php_session_flush(1);
   }
 
-  if (!Z_ISUNDEF(PS(http_session_vars))) {
-    zval_ptr_dtor(&PS(http_session_vars));
-    ZVAL_UNDEF(&PS(http_session_vars));
+  if (!Z_ISUNDEF(ps->http_session_vars)) {
+    zval_ptr_dtor(&ps->http_session_vars);
+    ZVAL_UNDEF(&ps->http_session_vars);
   }
 
-  if (PS(mod_data) || PS(mod_user_implemented)) {
-    zend_try { PS(mod)->s_close(&PS(mod_data)); }
+  if (ps->mod_data || ps->mod_user_implemented) {
+    zend_try { ps->mod->s_close(&ps->mod_data); }
     zend_end_try();
   }
 
-  if (PS(id)) {
-    zend_string_release_ex(PS(id), 0);
-    PS(id) = NULL;
+  if (ps->id) {
+    zend_string_release_ex(ps->id, 0);
+    ps->id = NULL;
   }
 
-  if (PS(session_vars)) {
-    zend_string_release_ex(PS(session_vars), 0);
-    PS(session_vars) = NULL;
+  if (ps->session_vars) {
+    zend_string_release_ex(ps->session_vars, 0);
+    ps->session_vars = NULL;
   }
 
-  /* PS(mod_user_class_name) and PS(mod_user_names) are preserved */
+  /* Preserve the user callbacks in ps->mod_user_names. */
 
 #if PHP_VERSION_ID >= 80300
-  if (PS(session_started_filename)) {
-    zend_string_release(PS(session_started_filename));
-    PS(session_started_filename) = NULL;
-    PS(session_started_lineno) = 0;
+  if (ps->session_started_filename) {
+    zend_string_release(ps->session_started_filename);
+    ps->session_started_filename = NULL;
+    ps->session_started_lineno = 0;
   }
 #endif
 
-  PS(session_status) = php_session_none;
-  PS(in_save_handler) = 0;
-  PS(set_handler) = 0;
-  PS(mod_data) = NULL;
-  PS(mod_user_is_open) = 0;
-  PS(define_sid) = 1;
+  ps->session_status = php_session_none;
+  ps->in_save_handler = 0;
+  ps->set_handler = 0;
+  ps->mod_data = NULL;
+  ps->mod_user_is_open = 0;
+  ps->define_sid = 1;
 }
 #endif
 
@@ -909,9 +909,11 @@ static void frankenphp_worker_request_shutdown() {
   }
 
 #ifdef HAVE_PHP_SESSION
+  php_ps_globals *ps = ZEND_MODULE_GLOBALS_BULK(ps);
+
   /* A session writes its ID to SID, whoever defined it: emptied rather than
    * deleted, runtime caches may still point to it */
-  if (PS(id) != NULL) {
+  if (ps->id != NULL) {
     zval *sid = zend_get_constant_str(ZEND_STRL("SID"));
     if (sid != NULL) {
       zval_ptr_dtor(sid);
@@ -919,7 +921,7 @@ static void frankenphp_worker_request_shutdown() {
     }
   }
 
-  frankenphp_reset_session_state();
+  frankenphp_reset_session_state(ps);
 #endif
 
   /* Shutdown output layer (send the set HTTP headers, cleanup output handlers,
