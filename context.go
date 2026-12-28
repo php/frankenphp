@@ -53,6 +53,8 @@ type frankenPHPContext struct {
 	handlerParameters any
 	handlerReturn     any
 
+	// Links in the list of outstanding offers, protected by requestQueue.mu.
+	prev, next *frankenPHPContext
 	dispatch   *dispatchConfig
 	canceled   <-chan struct{}
 	completion sync.WaitGroup

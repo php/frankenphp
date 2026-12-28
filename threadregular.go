@@ -4,6 +4,7 @@ package frankenphp
 import "C"
 import (
 	"log/slog"
+	"time"
 
 	"github.com/dunglas/frankenphp/internal/state"
 )
@@ -52,6 +53,7 @@ func (handler *regularThread) beforeScriptExecution() string {
 		return ""
 	case state.RebootReady:
 		handler.requestCount = 0
+		handler.thread.requestStarted = time.Time{}
 		handler.state.Set(state.Ready)
 		return handler.waitForRequest()
 

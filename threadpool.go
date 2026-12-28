@@ -1,6 +1,7 @@
 package frankenphp
 
 import (
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -15,6 +16,7 @@ type threadPool struct {
 
 	requestChan    chan *frankenPHPContext
 	queuedRequests atomic.Int32
+	queue          requestQueue
 	config         atomic.Pointer[dispatchConfig]
 }
 
@@ -41,9 +43,11 @@ func (p *threadPool) reset(capacity int) {
 		p.requestChan = make(chan *frankenPHPContext)
 	}
 	p.config.Store(&dispatchConfig{
-		metrics: metrics,
-		scale:   scaleChan,
+		metrics:   metrics,
+		scale:     scaleChan,
+		immediate: runtime.GOOS == "darwin" || runtime.GOMAXPROCS(0) == 1,
 	})
+	p.queue.fast.Store(false)
 	p.swap(make([]*phpThread, 0, capacity))
 }
 
@@ -76,6 +80,7 @@ func (p *threadPool) detach(thread *phpThread) {
 	p.mu.Unlock()
 }
 
+// The scheduler holds queue.mu so the handoff and idle count change together.
 func (p *threadPool) tryDispatch(fc *frankenPHPContext) bool {
 	if !fc.canDispatch() {
 		return false
@@ -83,6 +88,7 @@ func (p *threadPool) tryDispatch(fc *frankenPHPContext) bool {
 	for _, ch := range p.channels() {
 		select {
 		case ch <- fc:
+			p.queue.idle--
 			return true
 		default:
 		}
