@@ -11,7 +11,7 @@ import (
 )
 
 func TestRegularRequestChanIsCreatedBeforeInitRuns(t *testing.T) {
-	require.NotNil(t, regularRequestChan,
+	require.NotNil(t, regularThreads.requestChan,
 		"a request dispatched between the start of Init and the first thread being attached "+
 			"must queue on a real channel: sending on a nil channel blocks forever, "+
 			"even after the channel variable is later assigned")
@@ -32,14 +32,13 @@ func TestCancelledRequestLeavesRegularQueue(t *testing.T) {
 	req := httptest.NewRequest("GET", "/index.php", nil).WithContext(ctx)
 	cancel()
 
-	err := handleRequestWithRegularPHPThreads(&frankenPHPContext{
+	err := regularThreads.handleRequest(&frankenPHPContext{
 		request: req,
 		ctx:     ctx,
-		done:    make(chan any),
 	})
 
 	assert.NoError(t, err)
-	assert.Zero(t, queuedRegularThreads.Load())
+	assert.Zero(t, regularThreads.queuedRequests.Load())
 }
 
 func TestRequestsQueuedBeforeThreadsAreReadyAreHandedOver(t *testing.T) {
@@ -56,17 +55,17 @@ func TestRequestsQueuedBeforeThreadsAreReadyAreHandedOver(t *testing.T) {
 	const requests = 5
 	errChans := make([]chan error, requests)
 	for i := range errChans {
-		fc := &frankenPHPContext{ctx: context.Background(), done: make(chan any)}
+		fc := &frankenPHPContext{ctx: context.Background()}
 		errChan := make(chan error, 1)
 		go func() {
-			errChan <- handleRequestWithRegularPHPThreads(fc)
+			errChan <- regularThreads.handleRequest(fc)
 		}()
 		errChans[i] = errChan
 	}
 
 	for i := range requests {
 		select {
-		case fc := <-regularRequestChan:
+		case fc := <-regularThreads.requestChan:
 			fc.closeContext()
 		case <-time.After(5 * time.Second):
 			t.Fatalf("only %d of %d queued requests were handed over", i, requests)
