@@ -128,7 +128,6 @@ func TestStaleDispatchSnapshotDoesNotReachReassignedThread(t *testing.T) {
 
 		select {
 		case stale <- fc:
-			<-fc.done
 			t.Fatal("stale dispatch channel delivered a request to a reassigned thread")
 		case <-time.After(20 * time.Millisecond):
 		}
@@ -260,6 +259,36 @@ func TestTransitionThreadsWhileDoingRequests(t *testing.T) {
 	transitionsWG.Wait()
 }
 
+func TestSchedulerMetricsRetirement(t *testing.T) {
+	t.Cleanup(Shutdown)
+	hold := newPause(t)
+	m := &requestMetrics{t: t, onEvent: func(event string) {
+		if event == "stopped" {
+			hold.block()
+		}
+	}}
+	require.NoError(t, Init(WithNumThreads(1), WithMetrics(m)))
+	done := sendAsync(t, t.Context(), "transition-regular.php", httptest.NewRecorder())
+	awaitResult(t, hold.entered)
+
+	shutdown := make(chan struct{})
+	go func() {
+		Shutdown()
+		close(shutdown)
+	}()
+	// PHP is idle and can shut down, but StopRequest is still running.
+	require.Eventually(t, func() bool { return len(DebugState().ThreadDebugStates) == 0 }, 5*time.Second, time.Millisecond)
+	assert.Never(t, m.closed.Load, 30*time.Millisecond, time.Millisecond)
+	hold.release()
+	require.Nil(t, awaitResult(t, done))
+	awaitResult(t, shutdown)
+	require.True(t, m.closed.Load())
+
+	// Starting without WithMetrics must not reactivate the closed collector.
+	require.NoError(t, Init(WithNumThreads(1)))
+	assertRequestBody(t, "http://localhost/transition-regular.php", "Hello from regular thread")
+}
+
 // Test https://github.com/php/frankenphp/issues/2469
 // A request queued for a thread when the server reloads must be served
 // by the new threads, not rejected with ErrMaxWaitTimeExceeded.
@@ -271,7 +300,8 @@ func TestQueuedRequestSurvivesReload(t *testing.T) {
 		WithMaxThreads(1),
 		WithMaxWaitTime(5 * time.Second),
 	}
-	assert.NoError(t, Init(initOpts...))
+	oldCollector := &requestMetrics{t: t}
+	require.NoError(t, Init(append(initOpts, WithMetrics(oldCollector))...))
 
 	doRequest := func(query string) error {
 		r := httptest.NewRequest("GET", "http://localhost/sleep.php?"+query, nil)
@@ -298,18 +328,15 @@ func TestQueuedRequestSurvivesReload(t *testing.T) {
 		queued <- doRequest("sleep=0")
 	}()
 
-	// Wait until the second request is genuinely queued waiting for a thread.
-	deadline := time.Now().Add(2 * time.Second)
-	for queuedRegularThreads.Load() == 0 {
-		if !assert.True(t, time.Now().Before(deadline), "request was never queued") {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
+	oldCollector.waitDepth(1)
 
 	// Reload while the request is queued, exactly like the Caddy module does.
 	Shutdown()
-	assert.NoError(t, Init(initOpts...))
+	require.True(t, oldCollector.closed.Load())
+	newCollector := &requestMetrics{t: t, onEvent: func(event string) {
+		t.Errorf("new collector received %s for a request queued before reload", event)
+	}}
+	require.NoError(t, Init(append(initOpts, WithMetrics(newCollector))...))
 
 	select {
 	case err := <-queued:
@@ -346,7 +373,7 @@ func TestWaitingWorkerRequestsEndOnShutdown(t *testing.T) {
 	slow := doRequest("sleep=800")
 	time.Sleep(100 * time.Millisecond)
 	before := doRequest("sleep=0")
-	require.Eventually(t, func() bool { return w.queuedRequests.Load() == 1 }, 2*time.Second, time.Millisecond, "the request was never queued")
+	require.Eventually(t, func() bool { return w.threads.queuedRequests.Load() == 1 }, 2*time.Second, time.Millisecond, "the request was never queued")
 
 	go Shutdown()
 	require.Eventually(t, w.isStopped, 2*time.Second, time.Millisecond)
