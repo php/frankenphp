@@ -2,16 +2,34 @@ package frankenphp
 
 import (
 	"runtime"
+	"sync"
 	"time"
 )
 
 type dispatchConfig struct {
 	metrics Metrics
 	scale   chan<- *frankenPHPContext
+	reports sync.RWMutex
+	retired bool
+}
+
+// Wait for active callbacks only. Queued requests can outlive their collector.
+func (d *dispatchConfig) retire() {
+	d.reports.Lock()
+	d.retired = true
+	d.reports.Unlock()
 }
 
 func (fc *frankenPHPContext) report(regular func(Metrics), worker func(Metrics, string)) {
 	d := fc.dispatch
+	// Retirement is the only writer. Skip new reports as soon as it starts.
+	if _, disabled := d.metrics.(nullMetrics); disabled || !d.reports.TryRLock() {
+		return
+	}
+	defer d.reports.RUnlock()
+	if d.retired {
+		return
+	}
 	if fc.worker == nil {
 		regular(d.metrics)
 	} else {
