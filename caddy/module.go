@@ -223,6 +223,21 @@ func (f *FrankenPHPModule) expandDocumentRoot(repl *caddy.Replacer) (string, err
 	})
 }
 
+// Caddy already sets and clears a stream deadline around each HTTP/2 read.
+// Avoid a second pair of updates for an apparently empty stream, but only
+// when the actual body reader enforces an equal or tighter idle timeout.
+func (f *FrankenPHPModule) canReuseBodyDeadline(r *http.Request) bool {
+	if r.ProtoMajor != 2 || r.ContentLength != 0 || len(r.Header["Content-Length"]) != 0 {
+		return false
+	}
+	reader, ok := r.Body.(*caddyhttp.IdleTimeoutReader)
+	if !ok || reader.Deadline.MinRate != 0 {
+		return false
+	}
+	timeout := reader.Deadline.Timeout
+	return timeout > 0 && f.RequestBodyTimeout != nil && timeout <= time.Duration(*f.RequestBodyTimeout)
+}
+
 // ServeHTTP implements caddyhttp.MiddlewareHandler.
 func (f *FrankenPHPModule) ServeHTTP(w http.ResponseWriter, r *http.Request, _ caddyhttp.Handler) error {
 	if !f.app.hasStarted.Load() {
@@ -243,6 +258,9 @@ func (f *FrankenPHPModule) ServeHTTP(w http.ResponseWriter, r *http.Request, _ c
 	// Allow room for Mercure, split/timeout options and URI/root/env overrides, with headroom.
 	opts := make([]frankenphp.RequestOption, 0, 8)
 	opts = append(opts, f.requestOptions...)
+	if f.canReuseBodyDeadline(r) {
+		opts = append(opts, frankenphp.WithRequestBodyTimeout(0))
+	}
 	opts = append(opts, frankenphp.WithOriginalRequest(new(ctx.Value(caddyhttp.OriginalRequestCtxKey).(http.Request))))
 
 	// if the root contains a caddy placeholder, it needs to be resolved here in the hot path
