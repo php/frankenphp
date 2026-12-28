@@ -178,5 +178,5 @@ func (s *Server) ServeHTTP(responseWriter http.ResponseWriter, request *http.Req
 	}
 
 	// If no worker was available, send the request to non-worker threads
-	return handleRequestWithRegularPHPThreads(fc)
+	return regularThreads.handleRequest(fc)
 }

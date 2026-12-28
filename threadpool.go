@@ -12,6 +12,10 @@ type threadPool struct {
 	mu       sync.Mutex
 	items    []*phpThread
 	requests atomic.Pointer[[]chan<- *frankenPHPContext]
+
+	requestChan    chan *frankenPHPContext
+	queuedRequests atomic.Int32
+	config         atomic.Pointer[dispatchConfig]
 }
 
 func (p *threadPool) channels() []chan<- *frankenPHPContext {
@@ -30,11 +34,17 @@ func (p *threadPool) publishLocked() {
 	p.requests.Store(&requests)
 }
 
+// Keep both channels stable across reloads. An already queued regular
+// request can reach a new thread or a newly started autoscaler.
 func (p *threadPool) reset(capacity int) {
-	p.mu.Lock()
-	p.items = make([]*phpThread, 0, capacity)
-	p.publishLocked()
-	p.mu.Unlock()
+	if p.requestChan == nil {
+		p.requestChan = make(chan *frankenPHPContext)
+	}
+	p.config.Store(&dispatchConfig{
+		metrics: metrics,
+		scale:   scaleChan,
+	})
+	p.swap(make([]*phpThread, 0, capacity))
 }
 
 func (p *threadPool) swap(threads []*phpThread) []*phpThread {

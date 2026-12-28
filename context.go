@@ -46,7 +46,7 @@ type frankenPHPContext struct {
 	// Whether the request is already closed by us
 	isDone bool
 	// The client's connection state as of the moment isDone was set. Captured
-	// once in closeContext, before close(fc.done): that unblocks the request
+	// once in closeContext, before signaling completion. This unblocks the request
 	// dispatcher, which lets the handler return, which is itself what cancels
 	// request.Context() (see the net/http docs - this happens whether or not
 	// the client is actually still connected). Checking clientHasClosed()
@@ -58,6 +58,7 @@ type frankenPHPContext struct {
 	handlerParameters any
 	handlerReturn     any
 
+	dispatch  *dispatchConfig
 	done      chan any
 	startedAt time.Time
 }
@@ -230,7 +231,7 @@ func (fc *frankenPHPContext) closeContext() {
 		return
 	}
 
-	// Snapshot before close(fc.done): that call is what eventually lets the
+	// Snapshot before signaling completion. That lets the
 	// handler return and cancels request.Context(), so clientHasClosed()
 	// must be read before it, not after.
 	fc.clientHadClosed = fc.clientHasClosed()

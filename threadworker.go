@@ -218,16 +218,13 @@ func (handler *workerThread) waitForWorkerRequest() (bool, any) {
 
 	handler.state.MarkAsWaiting(true)
 
-	var fc *frankenPHPContext
-	select {
-	case <-handler.thread.drainChan:
+	fc := handler.thread.nextRequest(&handler.worker.threads)
+	if fc == nil {
 		if globalLogger.Enabled(globalCtx, slog.LevelDebug) {
 			globalLogger.LogAttrs(globalCtx, slog.LevelDebug, "shutting down", slog.String("worker", handler.worker.name), slog.Int("thread", handler.thread.threadIndex))
 		}
 
 		return false, nil
-	case fc = <-handler.thread.requestChan:
-	case fc = <-handler.worker.requestChan:
 	}
 
 	handler.requestCount++
