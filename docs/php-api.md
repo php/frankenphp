@@ -1,11 +1,11 @@
 ---
 title: FrankenPHP PHP API reference
-description: Every PHP function, constant, and exception class provided by FrankenPHP, with signatures, return values, errors, and links to the related guides.
+description: Every PHP function, constant, variable, and exception class provided by FrankenPHP, with signatures, return values, errors, and links to the related guides.
 ---
 
 # PHP API reference
 
-This page lists the functions, constants, and classes that FrankenPHP adds to PHP.
+This page lists the functions, constants, variables, and classes that FrankenPHP adds to PHP.
 
 | Function                                                        | Purpose                                                         |
 | --------------------------------------------------------------- | --------------------------------------------------------------- |
@@ -144,6 +144,27 @@ The severity levels accepted by `frankenphp_log()`:
 | `FRANKENPHP_LOG_LEVEL_ERROR` | `8`   |
 
 When a script handles a request, the `PHP_SAPI` constant is `frankenphp`.
+
+## Variables
+
+In a worker script, `$_SERVER['FRANKENPHP_WORKER']` is set to `1`.
+Use it to write a script that works both with and without worker mode:
+
+```php
+<?php
+
+$handler = static function (): void {
+    echo 'Hello!';
+};
+
+if (isset($_SERVER['FRANKENPHP_WORKER'])) {
+    while (frankenphp_handle_request($handler)) {
+        gc_collect_cycles();
+    }
+} else {
+    $handler();
+}
+```
 
 ## Exceptions
 
