@@ -193,6 +193,10 @@ For a framework-based application in production, raise them:
 			opcache.interned_strings_buffer 64
 			opcache.max_accelerated_files 32531
 			opcache.validate_timestamps 0
+            opcache.jit_max_root_traces 4096
+            opcache.jit_max_side_traces 256
+            opcache.jit_max_exit_counters 32768
+            opcache.jit_max_polymorphic_calls 4
 		}
 	}
 }
