@@ -151,10 +151,10 @@ static HashTable *main_thread_server_base = NULL;
 static THREAD_LOCAL uintptr_t thread_index;
 static THREAD_LOCAL bool is_worker_thread = false;
 static THREAD_LOCAL bool is_background_worker = false;
-/* Stop socket pair of a background worker thread: [0] is the script's end,
- * exposed via BackgroundWorker::getStream(); [1] is transferred to the Go
- * side, which closes it to signal a drain. */
-static THREAD_LOCAL php_socket_t worker_stop_socks[2] = {SOCK_ERR, SOCK_ERR};
+/* The script's end of a background worker's stop socket pair, exposed via
+ * BackgroundWorker::getStream(); the Go side closes the other end to signal a
+ * drain. */
+static THREAD_LOCAL php_socket_t worker_stop_sock = SOCK_ERR;
 /* set by BackgroundWorker::ready() in the current run, the ready point of a
  * background worker */
 static THREAD_LOCAL bool worker_ready = false;
@@ -664,13 +664,6 @@ static void frankenphp_worker_sock_no_inherit(php_socket_t s) {
 #endif
 }
 
-static void frankenphp_worker_close_stop_socks(void) {
-  for (int i = 0; i < 2; i++) {
-    frankenphp_worker_close_sock(worker_stop_socks[i]);
-    worker_stop_socks[i] = SOCK_ERR;
-  }
-}
-
 /* Resets the background worker state of the calling thread. The streams of
  * BackgroundWorker::getStream() do not own the socket, and request shutdown
  * destroyed the handles they belong to. */
@@ -679,7 +672,8 @@ static void frankenphp_reset_background_worker(void) {
   worker_ready = false;
   /* let go of with the request of the run, see PHP_RSHUTDOWN(frankenphp) */
   worker_current = NULL;
-  frankenphp_worker_close_stop_socks();
+  frankenphp_worker_close_sock(worker_stop_sock);
+  worker_stop_sock = SOCK_ERR;
 }
 
 #ifdef PHP_WIN32
@@ -775,9 +769,9 @@ error:
 }
 #endif
 
-static int frankenphp_worker_open_stop_pair(void) {
+static int frankenphp_worker_open_stop_pair(php_socket_t socks[2]) {
 #ifdef PHP_WIN32
-  if (frankenphp_sock_pair_win32(worker_stop_socks) != 0) {
+  if (frankenphp_sock_pair_win32(socks) != 0) {
     return -1;
   }
 #else
@@ -786,45 +780,38 @@ static int frankenphp_worker_open_stop_pair(void) {
 #else
   int type = SOCK_STREAM;
 #endif
-  if (socketpair(AF_UNIX, type, 0, worker_stop_socks) != 0) {
-    worker_stop_socks[0] = SOCK_ERR;
-    worker_stop_socks[1] = SOCK_ERR;
-
+  if (socketpair(AF_UNIX, type, 0, socks) != 0) {
     return -1;
   }
 #endif
   /* redundant where SOCK_CLOEXEC applied; a fork()ed child (pcntl) still
    * inherits both ends and delays the EOF until it exits */
-  frankenphp_worker_sock_no_inherit(worker_stop_socks[0]);
-  frankenphp_worker_sock_no_inherit(worker_stop_socks[1]);
+  frankenphp_worker_sock_no_inherit(socks[0]);
+  frankenphp_worker_sock_no_inherit(socks[1]);
 
   return 0;
 }
 
 /* Marks the calling thread as a background worker, opens its stop socket pair
- * and transfers the Go side's end to the caller, clearing the TLS slot so a
- * later recycle won't double-close it. Returns -1 if the pair could not be
- * created. max_execution_time stays armed until ready(), see there. */
+ * and transfers the Go side's end to the caller. Returns -1 if the pair could
+ * not be created. max_execution_time stays armed until ready(), see there. */
 intptr_t frankenphp_set_background_worker_and_get_stop_sock(void) {
   frankenphp_reset_background_worker();
   is_background_worker = true;
 
-  if (frankenphp_worker_open_stop_pair() != 0) {
+  php_socket_t socks[2];
+  if (frankenphp_worker_open_stop_pair(socks) != 0) {
     return -1;
   }
 
-  intptr_t s = (intptr_t)worker_stop_socks[1];
-  worker_stop_socks[1] = SOCK_ERR;
+  worker_stop_sock = socks[0];
 
-  return s;
+  return (intptr_t)socks[1];
 }
 
 /* Closes the Go side's end of a stop socket pair, which lands as EOF on the
  * script's end so its stream_select() or blocking read returns promptly. */
 void frankenphp_worker_close_stop_sock(intptr_t s) {
-  if (s < 0) {
-    return;
-  }
   /* A pcntl_fork() child inherits every descriptor of the process, and while
    * it holds a copy of this end closing it lands no EOF: shutting the write
    * direction down sends the FIN regardless. */
@@ -1203,17 +1190,17 @@ bool frankenphp_shutdown_dummy_request(void) {
 /* Copies what tells a worker which one it is into ht: only that, the rest of
  * the worker's env must not pass for something of the request */
 static void frankenphp_copy_worker_identity(HashTable *ht) {
-  static const char *const names[] = {"FRANKENPHP_WORKER",
-                                      "FRANKENPHP_WORKER_NAME"};
   if (worker_env == NULL) {
     return;
   }
 
+  zend_string *const names[] = {frankenphp_strings.worker,
+                                frankenphp_strings.worker_name};
   for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-    zval *value = zend_hash_str_find(worker_env, names[i], strlen(names[i]));
+    zval *value = zend_hash_find(worker_env, names[i]);
     if (value != NULL) {
       Z_TRY_ADDREF_P(value);
-      zend_hash_str_update(ht, names[i], strlen(names[i]), value);
+      zend_hash_update(ht, names[i], value);
     }
   }
 }
@@ -1861,7 +1848,7 @@ static php_socket_t
 frankenphp_worker_handle_get_fd(frankenphp_handle_obj *handle) {
   (void)handle;
 
-  return is_background_worker ? worker_stop_socks[0] : SOCK_ERR;
+  return is_background_worker ? worker_stop_sock : SOCK_ERR;
 }
 
 static int frankenphp_worker_handle_is_valid(frankenphp_handle_obj *handle) {
@@ -1921,11 +1908,11 @@ static int frankenphp_worker_stream_cast(php_stream *stream, int castas,
   ) {
     return FAILURE;
   }
-  if (!is_background_worker || worker_stop_socks[0] == SOCK_ERR) {
+  if (!is_background_worker || worker_stop_sock == SOCK_ERR) {
     return FAILURE;
   }
   if (ret != NULL) {
-    *(php_socket_t *)ret = worker_stop_socks[0];
+    *(php_socket_t *)ret = worker_stop_sock;
   }
 
   return SUCCESS;
@@ -1947,7 +1934,7 @@ static const php_stream_ops frankenphp_worker_stream_ops = {
 /* Objects only come from current(), but they live as long as something holds
  * them: every method checks the thread it runs on. */
 static bool frankenphp_worker_handle_usable(void) {
-  bool usable = is_background_worker && worker_stop_socks[0] != SOCK_ERR;
+  bool usable = is_background_worker && worker_stop_sock != SOCK_ERR;
 #ifndef PHP_WIN32
   /* the methods call Go, which does not survive a fork() */
   usable = usable && !is_forked_child;
@@ -2065,7 +2052,7 @@ static void frankenphp_worker_handle_wait(int64_t timeout_ms) {
         slice = (int)remaining;
       }
     }
-    int n = php_pollfd_for_ms(worker_stop_socks[0], PHP_POLLREADABLE, slice);
+    int n = php_pollfd_for_ms(worker_stop_sock, PHP_POLLREADABLE, slice);
     if (n > 0 || (n < 0 && php_socket_errno() != EINTR)) {
       /* readable, or broken: the caller tells which */
       return;

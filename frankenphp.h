@@ -157,6 +157,8 @@ typedef struct frankenphp_server_vars {
   X(tls12, "TLSv1.2")                                                          \
   X(tls13, "TLSv1.3")                                                          \
   X(session, "_SESSION")                                                       \
+  X(worker, "FRANKENPHP_WORKER")                                               \
+  X(worker_name, "FRANKENPHP_WORKER_NAME")                                     \
   X(on, "on")                                                                  \
   X(empty, "")
 
