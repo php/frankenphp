@@ -189,11 +189,11 @@ func unmarshalWorker(d *caddyfile.Dispenser) (workerConfig, error) {
 		return wc, d.Err(`the "file" argument must be specified`)
 	}
 
-	if !wc.isBackground() && wc.BootTimeout != nil {
+	if wc.Type != workerTypeBackground && wc.BootTimeout != nil {
 		return wc, d.Err(`"boot_timeout" is only supported for background workers`)
 	}
 
-	if wc.isBackground() && len(wc.MatchPath) != 0 {
+	if wc.Type == workerTypeBackground && len(wc.MatchPath) != 0 {
 		return wc, d.Err(`"match" is not supported for background workers`)
 	}
 
@@ -202,11 +202,6 @@ func unmarshalWorker(d *caddyfile.Dispenser) (workerConfig, error) {
 	}
 
 	return wc, nil
-}
-
-// isBackground tells if the worker never receives requests
-func (wc *workerConfig) isBackground() bool {
-	return wc.Type == workerTypeBackground
 }
 
 // checkType refuses a type that is neither "http" nor "background", which a
@@ -238,7 +233,7 @@ func (wc *workerConfig) toWorkerOptions() ([]frankenphp.WorkerOption, error) {
 	// options collected while provisioning the module, e.g. the Mercure hub
 	opts = append(opts, wc.options...)
 
-	if wc.isBackground() {
+	if wc.Type == workerTypeBackground {
 		opts = append(opts, frankenphp.WithWorkerBackground())
 	}
 

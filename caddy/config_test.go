@@ -455,7 +455,7 @@ func TestWorkerType(t *testing.T) {
 	// http is the default, and can be spelled out
 	module, err := parse(t, "type http\nmatch /api/*")
 	require.NoError(t, err)
-	require.False(t, module.Workers[0].isBackground())
+	require.Equal(t, workerTypeHTTP, module.Workers[0].Type)
 
 	_, err = parse(t, "type queue")
 	require.ErrorContains(t, err, `unknown worker type "queue", expected "http" or "background"`)

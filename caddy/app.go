@@ -412,9 +412,9 @@ func (f *FrankenPHPApp) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 				}
 				// check for duplicate workers; background workers are not
 				// matched by path, several may share a script
-				if !wc.isBackground() {
+				if wc.Type != workerTypeBackground {
 					for _, existingWorker := range f.Workers {
-						if !existingWorker.isBackground() && existingWorker.FileName == wc.FileName {
+						if existingWorker.Type != workerTypeBackground && existingWorker.FileName == wc.FileName {
 							return d.Errf("global workers must not have duplicate filenames: %q", wc.FileName)
 						}
 					}
