@@ -650,43 +650,40 @@ static void frankenphp_free_request_context() {
   SG(request_info).request_uri = NULL;
 }
 
-static bool frankenphp_release_super_globals_once() {
-  bool released =
-      zend_hash_del(&EG(symbol_table), frankenphp_strings.session) == SUCCESS;
-
-  zend_auto_global *auto_global;
-  zend_string *_env = ZSTR_KNOWN(ZEND_STR_AUTOGLOBAL_ENV);
-  ZEND_HASH_MAP_FOREACH_PTR(CG(auto_globals), auto_global) {
-    zval *value;
-    if (auto_global->name == _env || !auto_global->auto_global_callback ||
-        !(value = zend_hash_find(&EG(symbol_table), auto_global->name))) {
-      continue;
-    }
-
-    zval *array = value;
-    ZVAL_DEREF(array);
-    if (Z_TYPE_P(array) == IS_ARRAY &&
-        zend_hash_num_elements(Z_ARRVAL_P(array)) == 0) {
-      continue;
-    }
-
-    /* frankenphp_reset_super_globals() only reimports an existing $_REQUEST */
-    zval garbage;
-    ZVAL_COPY_VALUE(&garbage, value);
-    ZVAL_EMPTY_ARRAY(value);
-    zval_ptr_dtor(&garbage);
-    released = true;
-  }
-  ZEND_HASH_FOREACH_END();
-
-  return released;
-}
-
 /* Destructors must run before the next client's output is active */
 static void frankenphp_release_super_globals() {
+  zend_string *_env = ZSTR_KNOWN(ZEND_STR_AUTOGLOBAL_ENV);
+  bool released;
+
   /* a destructor can put data back into a superglobal already released */
-  while (frankenphp_release_super_globals_once()) {
-  }
+  do {
+    released =
+        zend_hash_del(&EG(symbol_table), frankenphp_strings.session) == SUCCESS;
+
+    zend_auto_global *auto_global;
+    ZEND_HASH_MAP_FOREACH_PTR(CG(auto_globals), auto_global) {
+      zval *value;
+      if (auto_global->name == _env || !auto_global->auto_global_callback ||
+          !(value = zend_hash_find(&EG(symbol_table), auto_global->name))) {
+        continue;
+      }
+
+      zval *array = value;
+      ZVAL_DEREF(array);
+      if (Z_TYPE_P(array) == IS_ARRAY &&
+          zend_hash_num_elements(Z_ARRVAL_P(array)) == 0) {
+        continue;
+      }
+
+      /* the reset only reimports an existing $_REQUEST */
+      zval garbage;
+      ZVAL_COPY_VALUE(&garbage, value);
+      ZVAL_EMPTY_ARRAY(value);
+      zval_ptr_dtor(&garbage);
+      released = true;
+    }
+    ZEND_HASH_FOREACH_END();
+  } while (released);
 }
 
 /* reset all 'auto globals' in worker mode except of $_ENV
