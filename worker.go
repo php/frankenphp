@@ -177,7 +177,7 @@ func startupHasFailed() bool {
 // thread is then stopped, so no run starts after this one. It ends at once when
 // a background worker waits on its handle, at frankenphp_handle_request() in an
 // HTTP worker, and through the force-kill otherwise. Init() returns the first
-// failure without waiting for the boots still in progress
+// failure only once these threads are gone: TSRM can't be torn down under them
 func waitForBoot(thread *phpThread, w *worker) {
 	booted := make(chan struct{})
 	go func() {

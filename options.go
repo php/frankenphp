@@ -255,6 +255,8 @@ func WithWorkerBackground() WorkerOption {
 // EXPERIMENTAL: WithWorkerBootTimeout bounds how long a background worker may
 // take to reach its ready point, BackgroundWorker::ready(), before Init()
 // gives up and returns an error. Zero waits for ever. Defaults to 30 seconds.
+// Init() returns once the script has stopped, which takes longer where a
+// blocking system call can't be interrupted, as on macOS.
 // Init() refuses it on HTTP workers.
 func WithWorkerBootTimeout(timeout time.Duration) WorkerOption {
 	return func(w *workerOpt) error {
