@@ -499,7 +499,7 @@ func (worker *worker) handleRequest(fc *frankenPHPContext) error {
 
 // the variables FrankenPHP sets to tell a worker what it is, as prepared env
 // keys: no env given by the configuration or the process may set them
-var reservedEnv = [...]string{"FRANKENPHP_WORKER\x00", "FRANKENPHP_WORKER_BACKGROUND\x00", "FRANKENPHP_WORKER_NAME\x00"}
+var reservedEnv = []string{"FRANKENPHP_WORKER\x00", "FRANKENPHP_WORKER_BACKGROUND\x00", "FRANKENPHP_WORKER_NAME\x00"}
 
 // deleteReservedEnv removes the reserved variables from a prepared env
 func deleteReservedEnv(env PreparedEnv) {

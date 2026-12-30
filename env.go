@@ -19,7 +19,7 @@ func go_init_os_env(mainThreadEnv *C.zend_array) {
 	for _, envVar := range fullEnv {
 		key, val, _ := strings.Cut(envVar, "=")
 		// FrankenPHP alone sets them, see newWorker()
-		if slices.Contains(reservedEnv[:], key+"\x00") {
+		if slices.Contains(reservedEnv, key+"\x00") {
 			continue
 		}
 		zkey := newPersistentZendString(key)
