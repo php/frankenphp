@@ -1947,7 +1947,12 @@ static const php_stream_ops frankenphp_worker_stream_ops = {
 /* Objects only come from current(), but they live as long as something holds
  * them: every method checks the thread it runs on. */
 static bool frankenphp_worker_handle_usable(void) {
-  if (is_background_worker && worker_stop_socks[0] != SOCK_ERR) {
+  bool usable = is_background_worker && worker_stop_socks[0] != SOCK_ERR;
+#ifndef PHP_WIN32
+  /* the methods call Go, which does not survive a fork() */
+  usable = usable && !is_forked_child;
+#endif
+  if (usable) {
     return true;
   }
 

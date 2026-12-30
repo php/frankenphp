@@ -263,6 +263,27 @@ func TestBackgroundWorkerIsRunning(t *testing.T) {
 	assert.Equal(t, "true true false false", string(b))
 }
 
+// Go does not survive a fork(): in the child, the methods throw instead of
+// calling it
+func TestBackgroundWorkerHandleInForkedChild(t *testing.T) {
+	sentinel := filepath.Join(t.TempDir(), "fork.txt")
+
+	t.Cleanup(frankenphp.Shutdown)
+	require.NoError(t, frankenphp.Init(
+		frankenphp.WithWorkers("bg-fork", "testdata/bgworker/fork.php", 1,
+			frankenphp.WithWorkerBackground(),
+			frankenphp.WithWorkerEnv(map[string]string{"BG_SENTINEL": sentinel}),
+		),
+		frankenphp.WithNumThreads(2),
+	))
+
+	result := requireFileContentEventually(t, sentinel)
+	if result == "pcntl-unavailable" {
+		t.Skip("pcntl not loaded")
+	}
+	assert.Equal(t, "child-safe", result)
+}
+
 // waitLines starts a worker that waits in wait() with the given timeout and
 // returns what reads the returns of wait() it recorded so far
 func waitLines(t *testing.T, timeout string) func() []string {
