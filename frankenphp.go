@@ -232,13 +232,14 @@ func calculateMaxThreads(opt *opt) (numWorkers int, _ error) {
 	maxThreadsFromWorkers := 0
 
 	for i, w := range opt.workers {
-		if w.num <= 0 && w.isBackgroundWorker {
-			// a background worker serves no requests, so it does not scale
-			// with the CPUs like an HTTP one
-			opt.workers[i].num = 1
-		} else if w.num <= 0 {
-			// https://github.com/php/frankenphp/issues/126
-			opt.workers[i].num = maxProcs
+		if w.num <= 0 {
+			if w.isBackgroundWorker {
+				// it serves no requests, so it does not scale with the CPUs
+				opt.workers[i].num = 1
+			} else {
+				// https://github.com/php/frankenphp/issues/126
+				opt.workers[i].num = maxProcs
+			}
 		}
 		numWorkers += opt.workers[i].num
 
