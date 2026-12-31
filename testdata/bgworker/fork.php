@@ -2,15 +2,15 @@
 
 // Records how a forked child that uses the handle ends: "child-safe" when every
 // method throws, as only the forking thread survives in the child, not Go.
+$worker = \FrankenPHP\BackgroundWorker::current();
+$worker->ready();
+
 if (!function_exists('pcntl_fork')) {
     file_put_contents($_SERVER['BG_SENTINEL'], 'pcntl-unavailable');
-    \FrankenPHP\BackgroundWorker::current()->ready();
+    $worker->wait();
 
     return;
 }
-
-$worker = \FrankenPHP\BackgroundWorker::current();
-$worker->ready();
 
 $pid = pcntl_fork();
 if ($pid === 0) {
