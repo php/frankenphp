@@ -62,7 +62,7 @@ register_shutdown_function(static function () use ($reporter) {
 
     match (getenv('SHUTDOWN_END')) {
         'exit' => exit(1),
-        'fatal' => str_repeat('a', PHP_INT_MAX),
+        'fatal' => eval('break;'),
         default => null,
     };
 });
