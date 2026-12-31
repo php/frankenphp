@@ -1132,14 +1132,14 @@ func TestGetenvInShutdown_module(t *testing.T) {
 
 	serve := func(t *testing.T, env map[string]string) string {
 		t.Helper()
-		env["REPORT_PATH"] = filepath.Join(t.TempDir(), "report")
+		env["FRANKENPHP_TEST_REPORT_PATH"] = filepath.Join(t.TempDir(), "report")
 
 		r := httptest.NewRequest(http.MethodGet, "http://example.com/env/getenv-in-shutdown.php", nil)
 		req, err := frankenphp.NewRequestWithContext(r, frankenphp.WithRequestDocumentRoot(testDataDir, false), frankenphp.WithRequestEnv(env))
 		require.NoError(t, err)
 		require.NoError(t, frankenphp.ServeHTTP(httptest.NewRecorder(), req))
 
-		report, err := os.ReadFile(env["REPORT_PATH"])
+		report, err := os.ReadFile(env["FRANKENPHP_TEST_REPORT_PATH"])
 		require.NoError(t, err)
 
 		return string(report)
@@ -1147,7 +1147,7 @@ func TestGetenvInShutdown_module(t *testing.T) {
 
 	for _, end := range []string{"return", "exit", "fatal"} {
 		t.Run(end, func(t *testing.T) {
-			report := serve(t, map[string]string{"FROM_ENV": "env", "CHANGED": "env", "SHUTDOWN_END": end})
+			report := serve(t, map[string]string{"FRANKENPHP_TEST_FROM_ENV": "env", "FRANKENPHP_TEST_CHANGED": "env", "FRANKENPHP_TEST_SHUTDOWN_END": end})
 			if end == "return" {
 				assert.Equal(t, getenvInShutdownReport, report)
 			} else {
@@ -1178,8 +1178,8 @@ func TestGetenvInShutdown_worker(t *testing.T) {
 				workerScript:       "env/getenv-in-shutdown.php",
 				nbWorkers:          1,
 				nbParallelRequests: 1,
-				env:                map[string]string{"REPORT_PATH": reportPath, "FROM_ENV": "env", "CHANGED": "env"},
-				requestOpts:        []frankenphp.RequestOption{frankenphp.WithRequestEnv(map[string]string{"FROM_ENV": "request"})},
+				env:                map[string]string{"FRANKENPHP_TEST_REPORT_PATH": reportPath, "FRANKENPHP_TEST_FROM_ENV": "env", "FRANKENPHP_TEST_CHANGED": "env"},
+				requestOpts:        []frankenphp.RequestOption{frankenphp.WithRequestEnv(map[string]string{"FRANKENPHP_TEST_FROM_ENV": "request"})},
 			})
 
 			report, err := os.ReadFile(reportPath)

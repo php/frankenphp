@@ -6,7 +6,7 @@ final class Reporter implements SessionHandlerInterface, SessionIdInterface, Ses
 
     public function report(string $stage): void
     {
-        file_put_contents($this->path, json_encode([$stage, getenv('FROM_ENV'), getenv('CHANGED'), getenv('ADDED')])."\n", FILE_APPEND);
+        file_put_contents($this->path, json_encode([$stage, getenv('FRANKENPHP_TEST_FROM_ENV'), getenv('FRANKENPHP_TEST_CHANGED'), getenv('FRANKENPHP_TEST_ADDED')])."\n", FILE_APPEND);
     }
 
     public function open(string $path, string $name): bool { return true; }
@@ -43,16 +43,16 @@ final class ReportOnDestruct
     }
 }
 
-$reporter = new Reporter(getenv('REPORT_PATH'));
+$reporter = new Reporter(getenv('FRANKENPHP_TEST_REPORT_PATH'));
 
 if (isset($_SERVER['FRANKENPHP_WORKER'])) {
-    while (frankenphp_handle_request(static function () { echo getenv('FROM_ENV'); })) {
+    while (frankenphp_handle_request(static function () { echo getenv('FRANKENPHP_TEST_FROM_ENV'); })) {
     }
 }
 
-if (getenv('CHANGED') !== false) {
-    putenv('CHANGED=putenv');
-    putenv('ADDED=putenv');
+if (getenv('FRANKENPHP_TEST_CHANGED') !== false) {
+    putenv('FRANKENPHP_TEST_CHANGED=putenv');
+    putenv('FRANKENPHP_TEST_ADDED=putenv');
 }
 
 $reporter->report('script');
@@ -60,7 +60,7 @@ $reporter->report('script');
 register_shutdown_function(static function () use ($reporter) {
     $reporter->report('shutdown');
 
-    match (getenv('SHUTDOWN_END')) {
+    match (getenv('FRANKENPHP_TEST_SHUTDOWN_END')) {
         'exit' => exit(1),
         'fatal' => eval('break;'),
         default => null,
