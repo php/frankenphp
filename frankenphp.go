@@ -10,7 +10,7 @@ package frankenphp
 //   export CGO_CFLAGS=$(php-config --includes)
 //   export CGO_LDFLAGS="$(php-config --ldflags) $(php-config --libs)"
 //
-// We also set these flags for hardening: https://github.com/docker-library/php/blob/master/8.2/bookworm/zts/Dockerfile#L57-L59
+// We also set these flags for hardening: https://github.com/docker-library/php/blob/master/8.3/trixie/zts/Dockerfile#L57-L59
 
 // #include <stdlib.h>
 // #include <stdint.h>
@@ -45,7 +45,7 @@ type contextKeyStruct struct{}
 var (
 	ErrInvalidRequest     = errors.New("not a FrankenPHP request")
 	ErrAlreadyStarted     = errors.New("FrankenPHP is already started")
-	ErrInvalidPHPVersion  = errors.New("FrankenPHP is only compatible with PHP 8.2+")
+	ErrInvalidPHPVersion  = errors.New("FrankenPHP is only compatible with PHP 8.3+")
 	ErrZendSignals        = errors.New(`FrankenPHP is not compatible with Zend Signals, recompile PHP with the "--disable-zend-signals" configuration option`)
 	ErrMainThreadCreation = errors.New("error creating the main thread")
 	ErrThreadCreation     = errors.New("error creating a PHP thread")
@@ -213,7 +213,7 @@ func Config() PHPConfig {
 
 // checkPHPConfig rejects the PHP builds FrankenPHP cannot run on
 func checkPHPConfig(config PHPConfig) error {
-	if config.Version.MajorVersion < 8 || (config.Version.MajorVersion == 8 && config.Version.MinorVersion < 2) {
+	if config.Version.MajorVersion < 8 || (config.Version.MajorVersion == 8 && config.Version.MinorVersion < 3) {
 		return ErrInvalidPHPVersion
 	}
 

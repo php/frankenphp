@@ -50,7 +50,7 @@ I nostri manutentori offrono pacchetti rpm per tutti i sistemi che utilizzano `d
 
 ```console
 sudo dnf install https://rpm.henderkes.com/static-php-1-0.noarch.rpm
-sudo dnf module enable php-zts:static-8.5 # sono disponibili da 8.2 a 8.5
+sudo dnf module enable php-zts:static-8.5 # sono disponibili da 8.3 a 8.5
 sudo dnf install frankenphp
 ```
 

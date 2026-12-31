@@ -58,7 +58,7 @@ Nossos mantenedores oferecem pacotes rpm para todos os sistemas que usam `dnf`. 
 
 ```console
 sudo dnf install https://rpm.henderkes.com/static-php-1-0.noarch.rpm
-sudo dnf module enable php-zts:static-8.5 # 8.2-8.5 disponíveis
+sudo dnf module enable php-zts:static-8.5 # 8.3-8.5 disponíveis
 sudo dnf install frankenphp
 ```
 

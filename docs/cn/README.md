@@ -49,7 +49,7 @@ Windows 压缩包包含适用于 Windows 的官方 PHP 二进制文件。
 
 ```console
 sudo dnf install https://rpm.henderkes.com/static-php-1-0.noarch.rpm
-sudo dnf module enable php-zts:static-8.5 # 可用 8.2-8.5
+sudo dnf module enable php-zts:static-8.5 # 可用 8.3-8.5
 sudo dnf install frankenphp
 ```
 

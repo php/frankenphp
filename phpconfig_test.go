@@ -8,15 +8,15 @@ import (
 )
 
 func TestCheckPHPConfig(t *testing.T) {
-	supported := PHPConfig{Version: PHPVersion{MajorVersion: 8, MinorVersion: 2}, ZTS: true}
+	supported := PHPConfig{Version: PHPVersion{MajorVersion: 8, MinorVersion: 3}, ZTS: true}
 
 	t.Run("a supported build is accepted", func(t *testing.T) {
 		require.NoError(t, checkPHPConfig(supported))
 	})
 
-	t.Run("PHP older than 8.2 is rejected", func(t *testing.T) {
+	t.Run("PHP older than 8.3 is rejected", func(t *testing.T) {
 		old := supported
-		old.Version.MinorVersion = 1
+		old.Version.MinorVersion = 2
 		assert.ErrorIs(t, checkPHPConfig(old), ErrInvalidPHPVersion)
 	})
 
