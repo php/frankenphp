@@ -1959,19 +1959,6 @@ static PHP_RSHUTDOWN_FUNCTION(frankenphp) {
   return SUCCESS;
 }
 
-ZEND_METHOD(FrankenPHP_BackgroundWorker, getName) {
-  ZEND_PARSE_PARAMETERS_NONE();
-
-  if (!frankenphp_worker_handle_usable()) {
-    RETURN_THROWS();
-  }
-
-  struct go_frankenphp_worker_name_return name =
-      go_frankenphp_worker_name(frankenphp_thread_index());
-  RETVAL_STRINGL(name.r0, name.r1);
-  free(name.r0);
-}
-
 /* The ready point of a background worker, the analog of the first
  * frankenphp_handle_request() of an HTTP worker: the server start waits for
  * it, and later calls do nothing. */

@@ -8,7 +8,7 @@ set_time_limit(0);
 
 $worker = \FrankenPHP\BackgroundWorker::current();
 if (!empty($_SERVER['BG_SENTINEL_DIR'])) {
-    @touch($_SERVER['BG_SENTINEL_DIR'] . DIRECTORY_SEPARATOR . $worker->getName());
+    @touch($_SERVER['BG_SENTINEL_DIR'] . DIRECTORY_SEPARATOR . $_SERVER['FRANKENPHP_WORKER_NAME']);
 }
 
 $worker->ready();

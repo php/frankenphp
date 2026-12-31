@@ -296,17 +296,6 @@ func (handler *backgroundWorkerThread) stopBootTimer() {
 	}
 }
 
-// go_frankenphp_worker_name hands BackgroundWorker::getName() the name of the
-// calling worker, in C memory for the C side to copy and free; the C side
-// refuses the other threads
-//
-//export go_frankenphp_worker_name
-func go_frankenphp_worker_name(threadIndex C.uintptr_t) (*C.char, C.size_t) {
-	name := phpThreads[threadIndex].handler.(*backgroundWorkerThread).worker.name
-
-	return C.CString(name), C.size_t(len(name))
-}
-
 // go_frankenphp_background_worker_running answers BackgroundWorker::isRunning()
 // and wait(): false once the thread is drained, which takes its socket; the C
 // side refuses the other threads

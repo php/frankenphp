@@ -90,12 +90,6 @@ namespace FrankenPHP {
         public static function current(): BackgroundWorker {}
 
         /**
-         * The name of the worker, as declared or generated from the script
-         * path: what tells apart the workers running the same script.
-         */
-        public function getName(): string {}
-
-        /**
          * The ready point of the worker, the background analog of the first
          * frankenphp_handle_request(): the server start waits for it, and an
          * exit before it counts as a failure, unless FrankenPHP drained the

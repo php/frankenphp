@@ -1,5 +1,5 @@
 /* This is a generated file, edit the .stub.php file instead.
- * Stub hash: f5e5ca2575cd83af13fbad58d706c24010a74a01 */
+ * Stub hash: a0887c8270e64c6028d26f1a3b74a8408546bb6e */
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_frankenphp_handle_request, 0, 1, _IS_BOOL, 0)
 	ZEND_ARG_TYPE_INFO(0, callback, IS_CALLABLE, 0)
@@ -47,9 +47,6 @@ ZEND_END_ARG_INFO()
 ZEND_BEGIN_ARG_WITH_RETURN_OBJ_INFO_EX(arginfo_class_FrankenPHP_BackgroundWorker_current, 0, 0, FrankenPHP\\BackgroundWorker, 0)
 ZEND_END_ARG_INFO()
 
-ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_class_FrankenPHP_BackgroundWorker_getName, 0, 0, IS_STRING, 0)
-ZEND_END_ARG_INFO()
-
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_class_FrankenPHP_BackgroundWorker_ready, 0, 0, IS_VOID, 0)
 ZEND_END_ARG_INFO()
 
@@ -70,7 +67,6 @@ ZEND_FUNCTION(mercure_publish);
 ZEND_FUNCTION(frankenphp_log);
 ZEND_METHOD(FrankenPHP_BackgroundWorker, __construct);
 ZEND_METHOD(FrankenPHP_BackgroundWorker, current);
-ZEND_METHOD(FrankenPHP_BackgroundWorker, getName);
 ZEND_METHOD(FrankenPHP_BackgroundWorker, ready);
 ZEND_METHOD(FrankenPHP_BackgroundWorker, isRunning);
 ZEND_METHOD(FrankenPHP_BackgroundWorker, wait);
@@ -110,7 +106,6 @@ static const zend_function_entry ext_functions[] = {
 static const zend_function_entry class_FrankenPHP_BackgroundWorker_methods[] = {
 	ZEND_ME(FrankenPHP_BackgroundWorker, __construct, arginfo_class_FrankenPHP_BackgroundWorker___construct, ZEND_ACC_PRIVATE)
 	ZEND_ME(FrankenPHP_BackgroundWorker, current, arginfo_class_FrankenPHP_BackgroundWorker_current, ZEND_ACC_PUBLIC|ZEND_ACC_STATIC)
-	ZEND_ME(FrankenPHP_BackgroundWorker, getName, arginfo_class_FrankenPHP_BackgroundWorker_getName, ZEND_ACC_PUBLIC)
 	ZEND_ME(FrankenPHP_BackgroundWorker, ready, arginfo_class_FrankenPHP_BackgroundWorker_ready, ZEND_ACC_PUBLIC)
 	ZEND_ME(FrankenPHP_BackgroundWorker, isRunning, arginfo_class_FrankenPHP_BackgroundWorker_isRunning, ZEND_ACC_PUBLIC)
 	ZEND_ME(FrankenPHP_BackgroundWorker, wait, arginfo_class_FrankenPHP_BackgroundWorker_wait, ZEND_ACC_PUBLIC)

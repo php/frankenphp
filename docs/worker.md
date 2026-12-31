@@ -306,7 +306,7 @@ The stream is only there to be waited on: reading it returns nothing, writing to
 
 `FrankenPHP\BackgroundWorker::current()` can only be called inside a background worker script. Since background workers handle no requests, they also should not be placed in the public root of the server, where they would be treated as any regular PHP file.
 
-Background workers can be distinguished by the `$_SERVER['FRANKENPHP_WORKER_BACKGROUND']` variable, which is set to `1` inside the script, while `$_SERVER['FRANKENPHP_WORKER']` is only set in HTTP workers. Since multiple workers can execute the same script, they can also be distinguished by their name, in `$_SERVER['FRANKENPHP_WORKER_NAME']` for any worker, or `getName()` on the `BackgroundWorker`. FrankenPHP alone sets these three variables: the configuration and the environment can't. Like with regular workers, the background worker thread count is applied on top of the global `num_threads` configuration. Since they don't autoscale, the `max_threads` configuration is currently not allowed.
+Background workers can be distinguished by the `$_SERVER['FRANKENPHP_WORKER_BACKGROUND']` variable, which is set to `1` inside the script, while `$_SERVER['FRANKENPHP_WORKER']` is only set in HTTP workers. Since multiple workers can execute the same script, they can also be distinguished by their name, in `$_SERVER['FRANKENPHP_WORKER_NAME']`. FrankenPHP alone sets these three variables: the configuration and the environment can't. Like with regular workers, the background worker thread count is applied on top of the global `num_threads` configuration. Since they don't autoscale, the `max_threads` configuration is currently not allowed.
 
 ## Superglobals behavior
 

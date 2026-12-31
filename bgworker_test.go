@@ -109,7 +109,7 @@ func TestBackgroundWorkerOnServer(t *testing.T) {
 		frankenphp.WithNumThreads(2),
 	)
 
-	// named.php touches "<BG_SENTINEL_DIR>/<BackgroundWorker::getName()>"
+	// named.php touches "<BG_SENTINEL_DIR>/<FRANKENPHP_WORKER_NAME>"
 	requireFileEventually(t, filepath.Join(tmp, "jobs"), "background worker did not touch its per-name sentinel")
 
 	body := serverGet(t, server, "http://example.com/index.php")
@@ -410,7 +410,6 @@ func TestWorkerNameInServerVars(t *testing.T) {
 	flag := requireFileContentEventually(t, sentinel)
 	assert.Contains(t, flag, "'worker' => 'unset'")
 	assert.Contains(t, flag, "'background' => '1'")
-	assert.Contains(t, flag, "'name_var' => 'jobs'")
 	assert.Contains(t, flag, `'getenv' => '[false,"1","jobs"]'`)
 	assert.Contains(t, flag, "'name' => 'jobs'")
 

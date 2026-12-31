@@ -15,7 +15,6 @@ if (!function_exists('pcntl_fork')) {
 $pid = pcntl_fork();
 if ($pid === 0) {
     $calls = [
-        $worker->getName(...),
         $worker->ready(...),
         $worker->isRunning(...),
         fn () => $worker->wait(0),
