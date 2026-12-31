@@ -183,6 +183,26 @@ func TestWorkerExtensionSendMessageConvertsArrays(t *testing.T) {
 	task.waitForCompletion()
 }
 
+func TestWorkerExtensionSendMessageSparseArrays(t *testing.T) {
+	workers, opt := WithExtensionWorkers("sparse", "testdata/message-sparse-worker.php", 1)
+	require.NoError(t, Init(opt, WithNumThreads(2)))
+	t.Cleanup(Shutdown)
+
+	ret, err := workers.SendMessage(t.Context(), "order", nil)
+	require.NoError(t, err)
+	result, ok := ret.(AssociativeArray[any])
+	require.True(t, ok)
+	assert.Equal(t, []string{"first", "last"}, result.Order)
+	assert.Equal(t, len(result.Order), cap(result.Order))
+	assert.Equal(t, "order", result.Map["first"])
+	assert.NotContains(t, result.Map, "removed")
+
+	items, ok := result.Map["last"].([]any)
+	require.True(t, ok)
+	assert.Equal(t, []any{int64(1), int64(3)}, items)
+	assert.Equal(t, len(items), cap(items))
+}
+
 func TestWorkerExtensionSendMessageRejectsUnsupportedZval(t *testing.T) {
 	externalWorker, o := WithExtensionWorkers("extensionWorkers", "testdata/message-worker.php", 1)
 
