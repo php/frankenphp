@@ -119,7 +119,7 @@ func goArray[T any](arr unsafe.Pointer, ordered bool) (map[string]T, []string, e
 		// still, we'll (inefficiently) convert to an associative array
 		for i := C.uint32_t(0); i < nNumUsed; i++ {
 			v := C.get_ht_packed_data(array, i)
-			if v != nil && C.zval_get_type(v) != C.IS_UNDEF {
+			if v != nil && zvalType(v) != C.IS_UNDEF {
 				strIndex := strconv.Itoa(int(i))
 				e, err := goValue[T](v)
 				if err != nil {
@@ -140,7 +140,7 @@ func goArray[T any](arr unsafe.Pointer, ordered bool) (map[string]T, []string, e
 
 	for i := C.uint32_t(0); i < nNumUsed; i++ {
 		bucket := C.get_ht_bucket_data(array, i)
-		if bucket == nil || C.zval_get_type(&bucket.val) == C.IS_UNDEF {
+		if bucket == nil || zvalType(&bucket.val) == C.IS_UNDEF {
 			continue
 		}
 
@@ -202,7 +202,7 @@ func GoPackedArray[T any](arr unsafe.Pointer) ([]T, error) {
 	if htIsPacked(array) {
 		for i := C.uint32_t(0); i < nNumUsed; i++ {
 			v := C.get_ht_packed_data(array, i)
-			if v != nil && C.zval_get_type(v) != C.IS_UNDEF {
+			if v != nil && zvalType(v) != C.IS_UNDEF {
 				v, err := goValue[T](v)
 				if err != nil {
 					return nil, err
@@ -218,7 +218,7 @@ func GoPackedArray[T any](arr unsafe.Pointer) ([]T, error) {
 	// fallback if ht isn't packed - equivalent to array_values()
 	for i := C.uint32_t(0); i < nNumUsed; i++ {
 		bucket := C.get_ht_bucket_data(array, i)
-		if bucket != nil && C.zval_get_type(&bucket.val) != C.IS_UNDEF {
+		if bucket != nil && zvalType(&bucket.val) != C.IS_UNDEF {
 			v, err := goValue[T](&bucket.val)
 			if err != nil {
 				return nil, err
@@ -291,10 +291,10 @@ func goValue[T any](zval *C.zval) (res T, err error) {
 		resAny  any
 		resZero T
 	)
-	t := C.zval_get_type(zval)
+	t := zvalType(zval)
 	if t == C.IS_REFERENCE {
 		zval = &(*(**C.zend_reference)(unsafe.Pointer(&zval.value[0]))).val
-		t = C.zval_get_type(zval)
+		t = zvalType(zval)
 	}
 
 	switch t {
@@ -458,6 +458,12 @@ func IsPacked(arr unsafe.Pointer) bool {
 	return htIsPacked((*C.zend_array)(arr))
 }
 
+// Read the type tag like Z_OPT_TYPE, without crossing cgo for every element.
+func zvalType(v *C.zval) C.uint8_t {
+	info := *(*C.uint32_t)(unsafe.Pointer(&v.u1[0]))
+	return C.uint8_t(info & C.Z_TYPE_MASK)
+}
+
 // htIsPacked checks if a zend_array is a list (packed) or hashmap (not packed).
 func htIsPacked(ht *C.zend_array) bool {
 	flags := *(*C.uint32_t)(unsafe.Pointer(&ht.u[0]))
@@ -487,7 +493,7 @@ func extractZvalValue(zval *C.zval, expectedType C.uint8_t) (unsafe.Pointer, err
 		return nil, fmt.Errorf("zval type mismatch: expected %d, got nil", expectedType)
 	}
 
-	if zType := C.zval_get_type(zval); zType != expectedType {
+	if zType := zvalType(zval); zType != expectedType {
 		return nil, fmt.Errorf("zval type mismatch: expected %d, got %d", expectedType, zType)
 	}
 
