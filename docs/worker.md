@@ -249,7 +249,7 @@ while (!$db = tryConnect()) {
 $worker->ready();
 ```
 
-The worker can also be used as an `Io\Poll\Handle` to execute other non-blocking operations while listening for termination: it becomes readable once FrankenPHP needs the script.
+On PHP 8.6, the worker can also be used as an `Io\Poll\Handle` to execute other non-blocking operations while listening for termination: it becomes readable once FrankenPHP needs the script.
 
 ```php
 use Io\Poll\{Context, Event};
@@ -274,7 +274,11 @@ while (true) {
 }
 ```
 
-`Io\Poll` comes with PHP 8.6 and polls with `epoll` or `kqueue`. On 8.2 to 8.5 the worker implements the same interface, so the loop above runs unchanged with [symfony/polyfill-io-poll](https://github.com/symfony/polyfill/tree/1.x/src/Io/Poll), which backs the context with `stream_select()`.
+On PHP 8.2 to 8.5, install [symfony/polyfill-io-poll](https://github.com/symfony/polyfill/tree/1.x/src/Io/Poll) and wrap the worker's stream instead. This also works on PHP 8.6:
+
+```php
+$poll->add(new StreamPollHandle($worker->getStream()), [Event::Read]);
+```
 
 It's also possible to integrate the worker with an existing event loop through `getStream()`, for the loops that take streams.
 

@@ -789,21 +789,6 @@ func TestBackgroundWorkerPollHandle(t *testing.T) {
 	assert.NotEmpty(t, requireFileContentEventually(t, sentinel))
 }
 
-// the handle implements Io\Poll\Handle on every version: PHP 8.6 declares the
-// interface with the poll API, FrankenPHP declares it below that
-func TestBackgroundWorkerHandleIsAPollHandle(t *testing.T) {
-	sentinel := filepath.Join(t.TempDir(), "poll.json")
-	initServers(t,
-		frankenphp.WithWorkers("bg-iface", "testdata/bgworker/poll-interface.php", 1,
-			frankenphp.WithWorkerBackground(),
-			frankenphp.WithWorkerEnv(map[string]string{"BG_SENTINEL": sentinel}),
-		),
-		frankenphp.WithNumThreads(2),
-	)
-
-	assert.JSONEq(t, `{"handle":true,"internal":true}`, requireFileContentEventually(t, sentinel))
-}
-
 // current() is the only way to a worker object: new, unserialize() and
 // Reflection are refused, and current() refuses a request thread, where the
 // Go side would panic and take the process with it

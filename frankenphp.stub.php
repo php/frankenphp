@@ -75,9 +75,8 @@ namespace FrankenPHP {
      * @not-serializable
      *
      * EXPERIMENTAL: the background worker running the current thread, the
-     * one point where its script and FrankenPHP meet. It implements
-     * Io\Poll\Handle, so an Io\Poll\Context waits on it directly, the one
-     * of PHP 8.6 or the one of symfony/polyfill-io-poll below that.
+     * one point where its script and FrankenPHP meet. On PHP 8.6 it
+     * implements Io\Poll\Handle, so an Io\Poll\Context waits on it directly.
      */
     final class BackgroundWorker
     {
@@ -121,9 +120,9 @@ namespace FrankenPHP {
         public function wait(?float $timeout = null): bool {}
 
         /**
-         * Not recommended: pass the worker itself to an Io\Poll\Context. The
-         * stream is for the event loops that take one, until they accept
-         * Io\Poll\Handle: it becomes readable when FrankenPHP needs the
+         * On PHP 8.6, prefer passing the worker itself to an Io\Poll\Context.
+         * The stream is for older versions and for the event loops that take
+         * one: it becomes readable when FrankenPHP needs the
          * script, its drain included. Reads return nothing at once, writes
          * fail, and feof() does not tell the drain, isRunning() does.
          * Closing it is safe: the next call hands out a fresh one.

@@ -1760,12 +1760,10 @@ static void frankenphp_opcache_restart_hook(int reason) {
 }
 #endif
 
-/* Handles of FrankenPHP: objects a script waits on. They implement
- * Io\Poll\Handle, so an Io\Poll\Context waits on them next to the script's
- * own handles; the interface is a marker. On PHP 8.6 the contract is the three
- * hooks below, and the descriptor never reaches userland. Before 8.6 the
- * context is the one of symfony/polyfill-io-poll, which takes getStream(), and
- * the same hooks carry the object's lifetime. */
+/* Handles of FrankenPHP: objects a script waits on. On PHP 8.6 they implement
+ * Io\Poll\Handle, so an Io\Poll\Context waits on them through the hooks below.
+ * Before 8.6 scripts wait on getStream(), and the hooks only carry the object's
+ * lifetime. */
 #if PHP_VERSION_ID >= 80600
 #include <php_poll.h>
 typedef php_poll_handle_object frankenphp_handle_obj;
@@ -1787,10 +1785,6 @@ struct frankenphp_handle_obj {
   ((frankenphp_handle_obj *)((char *)(zobj) -                                  \
                              offsetof(frankenphp_handle_obj, std)))
 #endif
-
-/* The state a handle carries, NULL when it needs none. */
-#define FRANKENPHP_HANDLE_DATA(zthis)                                          \
-  (FRANKENPHP_HANDLE_OF(Z_OBJ_P(zthis))->handle_data)
 
 static zend_object_handlers frankenphp_handle_obj_handlers;
 
@@ -1819,27 +1813,6 @@ static void frankenphp_handle_obj_free(zend_object *object) {
     obj->ops->cleanup(obj);
   }
   zend_object_std_dtor(&obj->std);
-}
-
-/* Declares Io\Poll\Handle on a handle class: the interface accepts internal
- * classes only. PHP 8.6 brings it with the poll API, below it FrankenPHP
- * declares it, and the classmap-autoloaded declaration of
- * symfony/polyfill-io-poll then never loads. */
-static void frankenphp_handle_implements_poll(zend_class_entry *ce) {
-  zend_class_entry *poll_handle_ce = zend_hash_str_find_ptr(
-      CG(class_table), "io\\poll\\handle", sizeof("io\\poll\\handle") - 1);
-
-#if PHP_VERSION_ID < 80600
-  if (poll_handle_ce == NULL) {
-    zend_class_entry poll_handle;
-    INIT_NS_CLASS_ENTRY(poll_handle, "Io\\Poll", "Handle", NULL);
-    poll_handle_ce = zend_register_internal_interface(&poll_handle);
-  }
-#endif
-
-  if (poll_handle_ce != NULL) {
-    zend_class_implements(ce, 1, poll_handle_ce);
-  }
 }
 
 /* The socket of the current background worker, invalid outside one and
@@ -2204,7 +2177,13 @@ PHP_MINIT_FUNCTION(frankenphp) {
   frankenphp_background_worker_ce =
       register_class_FrankenPHP_BackgroundWorker();
   frankenphp_background_worker_ce->create_object = frankenphp_worker_handle_new;
-  frankenphp_handle_implements_poll(frankenphp_background_worker_ce);
+#if PHP_VERSION_ID >= 80600
+  /* php-src does not export the class entry */
+  zend_class_entry *poll_handle_ce = zend_hash_str_find_ptr(
+      CG(class_table), "io\\poll\\handle", sizeof("io\\poll\\handle") - 1);
+  ZEND_ASSERT(poll_handle_ce != NULL);
+  zend_class_implements(frankenphp_background_worker_ce, 1, poll_handle_ce);
+#endif
 #ifndef PHP_WIN32
   /* MINIT runs once per ZTS thread — guard the atfork registration */
   static pthread_once_t atfork_once = PTHREAD_ONCE_INIT;
