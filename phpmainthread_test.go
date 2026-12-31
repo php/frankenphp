@@ -474,6 +474,12 @@ func TestCorrectThreadCalculation(t *testing.T) {
 	testThreadCalculation(t, 6, 9, &opt{workers: []workerOpt{{num: 1, maxThreads: 4}, {num: 4, maxThreads: 4}}})
 	testThreadCalculation(t, 14, 18, &opt{numThreads: 10, workers: []workerOpt{{num: 1, maxThreads: 4}, {num: 3, maxThreads: 4}}})
 
+	// a worker without num starts 2x the CPUs, within its own max_threads
+	testThreadCalculation(t, maxProcs+1, maxProcs+4, &opt{workers: []workerOpt{{maxThreads: maxProcs + 3}}})
+	cappedWorker := &opt{workers: []workerOpt{{maxThreads: 1}}}
+	testThreadCalculation(t, maxProcs, maxProcs, cappedWorker)
+	assert.Equal(t, 1, cappedWorker.workers[0].num, "the default num must not exceed the worker max_threads")
+
 	// max_threads should remain equal to overall max_threads
 	testThreadCalculation(t, 2, 5, &opt{maxThreads: 5, workers: []workerOpt{{num: 1, maxThreads: 3}}})
 	testThreadCalculation(t, 3, 5, &opt{maxThreads: 5, workers: []workerOpt{{num: 1, maxThreads: 4}, {num: 1, maxThreads: 4}}})

@@ -21,6 +21,7 @@ To find the right values, it's best to run load tests simulating real traffic.
 To configure the number of threads, use the `num_threads` option of the global `frankenphp` directive.
 
 To change the number of workers, use the `num` option of the `worker` section of the `frankenphp` directive.
+When `num` is not set, the default is capped at the `max_threads` of the worker.
 
 `num_threads` counts the threads serving the requests no worker serves, and the threads a worker starts come on top of it, so giving a worker more threads never takes capacity away from the rest of the site. `max_threads` limits the whole process, workers included, which is what the memory heuristic of `auto` bounds. The startup log reports what that adds up to, as `total_threads` and `worker_threads`.
 
