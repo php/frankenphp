@@ -18,6 +18,8 @@ Alternatively, [fully and mostly static builds](static.md) can also be created.
 
 FrankenPHP is compatible with PHP 8.2 and higher.
 
+Only the [PHP versions supported by the PHP project](https://www.php.net/supported-versions.php) are supported, and only their latest patch release: PHP ships bug and security fixes in new patch releases.
+
 ### With Homebrew (Linux and Mac)
 
 The easiest way to install a version of libphp compatible with FrankenPHP is to use the ZTS packages provided by [Homebrew PHP](https://github.com/shivammathur/homebrew-php).
