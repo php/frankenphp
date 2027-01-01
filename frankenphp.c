@@ -2589,6 +2589,11 @@ static void *php_main(void *arg) {
     GC_ADD_FLAGS(main_thread_server_base, IS_ARRAY_IMMUTABLE);
   }
 
+#ifndef PHP_WIN32
+  /* restarts unload intl, but ICU's cache can outlive it: empty it first */
+  setenv("INTL_EXPLICIT_CLEANUP", "1", 0);
+#endif
+
   frankenphp_sapi_module.startup(&frankenphp_sapi_module);
 
 #if FRANKENPHP_OPCACHE_RESTART_HOOK
