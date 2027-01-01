@@ -7,6 +7,9 @@ Please ensure that you're always using the latest release.
 
 Binaries and Docker images are rebuilt nightly using the latest versions of dependencies.
 
+If you compile FrankenPHP yourself, use the latest patch release of a [PHP version supported by the PHP project](https://www.php.net/supported-versions.php).
+Other PHP versions are not supported.
+
 ## Security model
 
 FrankenPHP embeds the PHP interpreter into a Go and Caddy server, so its trust boundaries span Go, C, and PHP.
