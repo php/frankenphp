@@ -166,6 +166,7 @@ Go to `https://localhost`, and enjoy!
 - [Hot reloading](https://frankenphp.dev/docs/hot-reload/)
 - [Efficiently serving large static files](https://frankenphp.dev/docs/x-sendfile/)
 - [Configuration](https://frankenphp.dev/docs/config/)
+- [PHP API reference](https://frankenphp.dev/docs/php-api/)
 - [Writing PHP extensions in Go](https://frankenphp.dev/docs/extensions/)
 - [Docker images](https://frankenphp.dev/docs/docker/)
 - [Deploy in production](https://frankenphp.dev/docs/production/)
