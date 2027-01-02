@@ -1686,6 +1686,24 @@ PHP_MINFO_FUNCTION(frankenphp) {
   }
 }
 
+/* Not in RSHUTDOWN: session save handlers written in PHP can run after it */
+static zend_result frankenphp_post_deactivate(void) {
+  if (sandboxed_env != NULL) {
+    zend_hash_release(sandboxed_env);
+    sandboxed_env = NULL;
+  }
+  if (prepared_env != NULL) {
+    zend_hash_release(prepared_env);
+    prepared_env = NULL;
+  }
+  if (worker_env != NULL) {
+    zend_hash_release(worker_env);
+    worker_env = NULL;
+  }
+
+  return SUCCESS;
+}
+
 static zend_module_entry frankenphp_module = {
     STANDARD_MODULE_HEADER,
     "frankenphp",
@@ -1696,7 +1714,9 @@ static zend_module_entry frankenphp_module = {
     NULL,                  /* request shutdown */
     PHP_MINFO(frankenphp), /* information */
     TOSTRING(FRANKENPHP_VERSION),
-    STANDARD_MODULE_PROPERTIES};
+    NO_MODULE_GLOBALS,
+    frankenphp_post_deactivate,
+    STANDARD_MODULE_PROPERTIES_EX};
 
 static const zend_function_entry frankenphp_cli_functions[] = {
     ZEND_FE(frankenphp_log, arginfo_frankenphp_log) ZEND_FE_END};
@@ -2225,21 +2245,6 @@ static bool open_primary_script(zend_file_handle *file_handle) {
   return false;
 }
 
-static inline void reset_sandboxed_environment() {
-  if (sandboxed_env != NULL) {
-    zend_hash_release(sandboxed_env);
-    sandboxed_env = NULL;
-  }
-  if (prepared_env != NULL) {
-    zend_hash_release(prepared_env);
-    prepared_env = NULL;
-  }
-  if (worker_env != NULL) {
-    zend_hash_release(worker_env);
-    worker_env = NULL;
-  }
-}
-
 /* Adds a key/value pair to the per-thread prepared environment, exposing
  *  env vars from the php(_server) directive to getenv() and $_ENV. */
 void frankenphp_add_to_prepared_env(char *name, size_t name_len, char *val,
@@ -2336,9 +2341,7 @@ static void *php_thread(void *arg) {
         if (!SG(headers_sent)) {
           SG(sapi_headers).http_response_code = 500;
         }
-        reset_sandboxed_environment();
         php_request_shutdown((void *)0);
-        sandboxed_env = NULL;
         frankenphp_forget_kept_request_bodies();
         frankenphp_free_request_context();
         go_frankenphp_after_script_execution(thread_index, EG(exit_status));
@@ -2375,7 +2378,6 @@ static void *php_thread(void *arg) {
       }
 #endif
       zend_destroy_file_handle(&file_handle);
-      reset_sandboxed_environment();
 
       /* Update the last memory usage for metrics */
       __atomic_store_n(&thread_metrics[thread_index].last_memory_usage,
@@ -2398,9 +2400,6 @@ static void *php_thread(void *arg) {
 
       /* shutdown the request, potential bailout to zend_catch */
       php_request_shutdown((void *)0);
-      /* a putenv() from a shutdown function or destructor created a new
-       * sandbox on the request heap, which php_request_shutdown() just freed */
-      sandboxed_env = NULL;
       frankenphp_forget_kept_request_bodies();
       frankenphp_free_request_context();
       go_frankenphp_after_script_execution(thread_index, EG(exit_status));
@@ -2418,11 +2417,9 @@ static void *php_thread(void *arg) {
     thread_is_healthy = false;
     if (!has_attempted_shutdown) {
       /* php_request_shutdown() was not called, force a shutdown now */
-      reset_sandboxed_environment();
       zend_try { php_request_shutdown((void *)0); }
       zend_catch {}
       zend_end_try();
-      sandboxed_env = NULL;
     }
     frankenphp_forget_kept_request_bodies();
 

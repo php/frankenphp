@@ -1120,6 +1120,75 @@ func TestPutenvInShutdownFunction(t *testing.T) {
 	}, &testOptions{nbParallelRequests: 1, initOpts: []frankenphp.Option{frankenphp.WithNumThreads(1)}})
 }
 
+const getenvInShutdownReport = `["script","env","putenv","putenv"]
+["shutdown","env","putenv","putenv"]
+["destructor","env","putenv","putenv"]
+["session","env","putenv","putenv"]
+`
+
+func TestGetenvInShutdown_module(t *testing.T) {
+	require.NoError(t, frankenphp.Init(frankenphp.WithNumThreads(1)))
+	t.Cleanup(frankenphp.Shutdown)
+
+	serve := func(t *testing.T, env map[string]string) string {
+		t.Helper()
+		env["FRANKENPHP_TEST_REPORT_PATH"] = filepath.Join(t.TempDir(), "report")
+
+		r := httptest.NewRequest(http.MethodGet, "http://example.com/env/getenv-in-shutdown.php", nil)
+		req, err := frankenphp.NewRequestWithContext(r, frankenphp.WithRequestDocumentRoot(testDataDir, false), frankenphp.WithRequestEnv(env))
+		require.NoError(t, err)
+		require.NoError(t, frankenphp.ServeHTTP(httptest.NewRecorder(), req))
+
+		report, err := os.ReadFile(env["FRANKENPHP_TEST_REPORT_PATH"])
+		require.NoError(t, err)
+
+		return string(report)
+	}
+
+	for _, end := range []string{"return", "exit", "fatal"} {
+		t.Run(end, func(t *testing.T) {
+			report := serve(t, map[string]string{"FRANKENPHP_TEST_FROM_ENV": "env", "FRANKENPHP_TEST_CHANGED": "env", "FRANKENPHP_TEST_SHUTDOWN_END": end})
+			if end == "return" {
+				assert.Equal(t, getenvInShutdownReport, report)
+			} else {
+				assert.Contains(t, report, `["shutdown","env","putenv","putenv"]`)
+			}
+
+			// the next request on the thread must not see any of it
+			assert.Equal(t, `["script",false,false,false]
+["shutdown",false,false,false]
+["destructor",false,false,false]
+["session",false,false,false]
+`, serve(t, map[string]string{}))
+		})
+	}
+}
+
+func TestGetenvInShutdown_worker(t *testing.T) {
+	for _, requests := range []int{0, 2} {
+		t.Run(fmt.Sprintf("requests=%d", requests), func(t *testing.T) {
+			reportPath := filepath.Join(t.TempDir(), "report")
+
+			runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
+				for range requests {
+					body, _ := testGet("http://example.com/env/getenv-in-shutdown.php", handler, t)
+					assert.Equal(t, "request", body)
+				}
+			}, &testOptions{
+				workerScript:       "env/getenv-in-shutdown.php",
+				nbWorkers:          1,
+				nbParallelRequests: 1,
+				env:                map[string]string{"FRANKENPHP_TEST_REPORT_PATH": reportPath, "FRANKENPHP_TEST_FROM_ENV": "env", "FRANKENPHP_TEST_CHANGED": "env"},
+				requestOpts:        []frankenphp.RequestOption{frankenphp.WithRequestEnv(map[string]string{"FRANKENPHP_TEST_FROM_ENV": "request"})},
+			})
+
+			report, err := os.ReadFile(reportPath)
+			require.NoError(t, err)
+			assert.Equal(t, getenvInShutdownReport, string(report))
+		})
+	}
+}
+
 // TODO: should it actually get reset in worker mode?
 func TestEnvIsNotResetInWorkerMode(t *testing.T) {
 	assert.NoError(t, os.Setenv("index", ""))
