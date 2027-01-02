@@ -64,6 +64,55 @@ get_existing_version() {
 		jq -r '.Labels["org.opencontainers.image.version"] // empty' || true
 }
 
+# Docker Hub's API doesn't count towards the pull rate limit, unlike registry manifest requests
+# Prints nothing for a missing tag, and fails on any other error
+hub_tag() {
+	local repo="$1" response status
+	[[ "${repo}" == */* ]] || repo="library/${repo}"
+	response="$(curl -sS -w '\n%{http_code}' "https://hub.docker.com/v2/namespaces/${repo%%/*}/repositories/${repo#*/}/tags/$2")" || return 1
+	status="${response##*$'\n'}"
+	case "${status}" in
+	200) printf '%s\n' "${response%$'\n'*}" ;;
+	404) ;;
+	*)
+		echo "Docker Hub API returned ${status} for $1:$2" >&2
+		return 1
+		;;
+	esac
+}
+
+get_published_platforms() {
+	local tag_json
+	tag_json="$(hub_tag dunglas/frankenphp "$1")" || return 1
+	if [[ -z "${tag_json}" ]]; then
+		echo '[]'
+		return 0
+	fi
+	jq -c '
+		[.images[]? | select(.os == "linux")
+		| "linux/\(.architecture)" + (if .architecture == "arm" and (.variant // "") != "" then "/\(.variant)" else "" end)]
+		| unique
+	' <<<"${tag_json}"
+}
+
+# Docker Official Images publish each architecture as soon as it's built
+bases_updated_recently() {
+	local image tag_json updated
+	for image in "$@"; do
+		tag_json="$(hub_tag "${image%%:*}" "${image#*:}")" || return 1
+		if [[ -z "${tag_json}" ]]; then
+			echo "${image} not found on Docker Hub" >&2
+			return 1
+		fi
+		updated="$(jq -r '.last_updated | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601' <<<"${tag_json}")" || return 1
+		if ((EPOCHSECONDS - updated < 12 * 3600)); then
+			echo true
+			return 0
+		fi
+	done
+	echo false
+}
+
 # Everything runs from main(), parsed before execution starts: this script checks out
 # another Git reference (and thus replaces itself on disk) while running, and bash
 # reads script files lazily.
@@ -169,7 +218,7 @@ main() {
 	# per-variant split carry the legacy all-variants fingerprint, so accept it too.
 	local version_no_prefix="${FRANKENPHP_LATEST_TAG#v}"
 	local major="${version_no_prefix%%.*}"
-	local rebuild_variants=() php_full php_minor os builder_tag existing
+	local rebuild_variants=() php_full php_minor os builder_tag existing published missing recent
 	for variant_key in "${!VARIANT_FINGERPRINTS[@]}"; do
 		php_full="${variant_key%-*}"
 		php_minor="${php_full%.*}"
@@ -182,6 +231,20 @@ main() {
 			{ [[ "${existing}" == "${VARIANT_FINGERPRINTS["${variant_key}"]}" ]] || [[ "${existing}" == "${BASE_FINGERPRINT}" ]]; } &&
 			[[ "$(get_existing_version "${major}-builder-php${php_minor}-${os}")" == "${FRANKENPHP_LATEST_TAG}" ]]; then
 			continue
+		fi
+		# Wait for platforms that the published image has but the base images don't carry yet
+		published="$(get_published_platforms "${builder_tag}")"
+		missing="$(jq -cn \
+			--argjson published "${published}" \
+			--argjson buildable "$(jq -c --arg k "${VARIANT_NAMES["${variant_key}"]}" '.[$k]' <<<"${variant_platforms}")" \
+			'$published - $buildable')"
+		if [[ "${missing}" != "[]" ]]; then
+			# shellcheck disable=SC2086 # VARIANT_IMAGES holds a space-separated list
+			recent="$(bases_updated_recently ${VARIANT_IMAGES["${variant_key}"]})"
+			if [[ "${recent}" == "true" ]]; then
+				echo "Deferring ${VARIANT_NAMES["${variant_key}"]}: its base images don't carry ${missing} yet" >&2
+				continue
+			fi
 		fi
 		rebuild_variants+=("${VARIANT_NAMES["${variant_key}"]}")
 	done
