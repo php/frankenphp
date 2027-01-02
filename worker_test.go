@@ -451,6 +451,7 @@ func TestWorkerMaxRequestsHighConcurrency(t *testing.T) {
 		var (
 			mu          sync.Mutex
 			instanceIDs = make(map[string]int)
+			responses   = make(map[string]bool)
 		)
 		var wg sync.WaitGroup
 
@@ -460,6 +461,7 @@ func TestWorkerMaxRequestsHighConcurrency(t *testing.T) {
 				assert.Equal(t, 200, resp.StatusCode)
 
 				mu.Lock()
+				responses[body] = true
 				parts := strings.Split(body, ",")
 				if len(parts) == 2 {
 					instanceID := strings.TrimPrefix(parts[0], "instance:")
@@ -470,10 +472,15 @@ func TestWorkerMaxRequestsHighConcurrency(t *testing.T) {
 		}
 		wg.Wait()
 
+		// Each PHP invocation returns a unique instance ID and sequence number.
+		require.Len(t, responses, totalRequests)
 		t.Logf("instances: %d", len(instanceIDs))
 		assert.Greater(t, len(instanceIDs), 4, "workers should have restarted multiple times")
 
 		for id, count := range instanceIDs {
+			for n := 1; n <= count; n++ {
+				assert.Contains(t, responses, fmt.Sprintf("instance:%s,count:%d", id, n))
+			}
 			assert.LessOrEqual(t, count, maxRequests,
 				fmt.Sprintf("instance %s handled %d requests, exceeding max_requests=%d", id, count, maxRequests))
 		}

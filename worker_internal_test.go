@@ -19,28 +19,7 @@ import (
 )
 
 func TestCancelledRequestLeavesWorkerQueue(t *testing.T) {
-	savedMaxWaitTime := maxWaitTime.Swap(0)
-	savedScaleChan := scaleChan
-	scaleChan = nil
-	t.Cleanup(func() {
-		maxWaitTime.Store(savedMaxWaitTime)
-		scaleChan = savedScaleChan
-	})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	req := httptest.NewRequest("GET", "/index.php", nil).WithContext(ctx)
-	cancel()
-	w := &worker{name: "test", requestChan: make(chan *frankenPHPContext), maxThreads: 1}
-
-	err := w.handleRequest(&frankenPHPContext{
-		request:   req,
-		ctx:       ctx,
-		done:      make(chan any),
-		startedAt: time.Now(),
-	})
-
-	assert.NoError(t, err)
-	assert.Zero(t, w.queuedRequests.Load())
+	testCancelledRequest(t, true)
 }
 
 // TestRestartWorkersForceKillsStuckThread verifies the drain path does

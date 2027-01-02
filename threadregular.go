@@ -4,8 +4,6 @@ package frankenphp
 import "C"
 import (
 	"log/slog"
-	"runtime"
-	"sync/atomic"
 	"time"
 
 	"github.com/dunglas/frankenphp/internal/state"
@@ -22,11 +20,13 @@ type regularThread struct {
 }
 
 var (
-	regularThreads       threadPool
-	numRegularThreads    int
-	regularRequestChan   = make(chan *frankenPHPContext)
-	queuedRegularThreads = atomic.Int32{}
+	regularThreads    threadPool
+	numRegularThreads int
 )
+
+func init() {
+	regularThreads.reset(0)
+}
 
 func convertToRegularThread(thread *phpThread) {
 	thread.setHandler(&regularThread{
@@ -53,6 +53,7 @@ func (handler *regularThread) beforeScriptExecution() string {
 		return ""
 	case state.RebootReady:
 		handler.requestCount = 0
+		handler.thread.requestStarted = time.Time{}
 		handler.state.Set(state.Ready)
 		return handler.waitForRequest()
 
@@ -97,14 +98,9 @@ func (handler *regularThread) waitForRequest() string {
 
 	handler.state.MarkAsWaiting(true)
 
-	var fc *frankenPHPContext
-
-	select {
-	case <-handler.thread.drainChan:
-		// go back to beforeScriptExecution
+	fc := handler.thread.nextRequest(&regularThreads)
+	if fc == nil {
 		return handler.beforeScriptExecution()
-	case fc = <-regularRequestChan:
-	case fc = <-handler.thread.requestChan:
 	}
 
 	handler.requestCount++
@@ -121,51 +117,4 @@ func (handler *regularThread) afterRequest() {
 	handler.thread.contextMu.Lock()
 	handler.fc = nil
 	handler.thread.contextMu.Unlock()
-}
-
-func handleRequestWithRegularPHPThreads(fc *frankenPHPContext) error {
-	metrics.StartRequest()
-
-	runtime.Gosched()
-
-	if queuedRegularThreads.Load() == 0 && regularThreads.tryDispatch(fc) {
-		<-fc.done
-		metrics.StopRequest()
-
-		return nil
-	}
-
-	// if no thread was available, mark the request as queued and fan it out to all threads
-	queuedRegularThreads.Add(1)
-	metrics.QueuedRequest()
-
-	for {
-		select {
-		case regularRequestChan <- fc:
-			queuedRegularThreads.Add(-1)
-			metrics.DequeuedRequest()
-
-			<-fc.done
-			metrics.StopRequest()
-
-			return nil
-		case scaleChan <- fc:
-			// the request has triggered scaling, continue to wait for a thread
-		case <-fc.ctx.Done():
-			queuedRegularThreads.Add(-1)
-			metrics.DequeuedRequest()
-			metrics.StopRequest()
-
-			return nil
-		case <-timeoutChan(time.Duration(maxWaitTime.Load())):
-			// the request has timed out stalling
-			queuedRegularThreads.Add(-1)
-			metrics.DequeuedRequest()
-			metrics.StopRequest()
-
-			fc.reject(ErrMaxWaitTimeExceeded)
-
-			return ErrMaxWaitTimeExceeded
-		}
-	}
 }

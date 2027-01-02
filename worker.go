@@ -8,10 +8,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/dunglas/frankenphp/internal/fastabs"
 	"github.com/dunglas/frankenphp/internal/state"
@@ -28,12 +26,10 @@ type worker struct {
 	num                    int
 	maxThreads             int
 	requestOptions         []RequestOption
-	requestChan            chan *frankenPHPContext
 	threads                threadPool
 	maxConsecutiveFailures int
 	onThreadReady          func(int)
 	onThreadShutdown       func(int)
-	queuedRequests         atomic.Int32
 	server                 *Server
 	// closed by the shutdown: no thread is left to take a request
 	stopped chan struct{}
@@ -197,7 +193,6 @@ func newWorker(o workerOpt, fallback *Server) (*worker, error) {
 		requestOptions:         o.requestOptions,
 		num:                    o.num,
 		maxThreads:             o.maxThreads,
-		requestChan:            make(chan *frankenPHPContext),
 		stopped:                make(chan struct{}),
 		maxConsecutiveFailures: o.maxConsecutiveFailures,
 		onThreadReady:          o.onThreadReady,
@@ -288,58 +283,8 @@ func (worker *worker) isStopped() bool {
 }
 
 func (worker *worker) handleRequest(fc *frankenPHPContext) error {
-	metrics.StartWorkerRequest(worker.name)
-
-	runtime.Gosched()
-
-	if worker.queuedRequests.Load() == 0 && worker.threads.tryDispatch(fc) {
-		<-fc.done
-		metrics.StopWorkerRequest(worker.name, time.Since(fc.startedAt))
-
-		return nil
+	if worker.isStopped() {
+		return ErrNotRunning
 	}
-
-	// if no thread was available, mark the request as queued and apply the scaling strategy
-	worker.queuedRequests.Add(1)
-	metrics.QueuedWorkerRequest(worker.name)
-
-	for {
-		workerScaleChan := scaleChan
-		if worker.isAtThreadLimit() {
-			workerScaleChan = nil // max_threads for this worker reached, do not attempt scaling
-		}
-
-		select {
-		case worker.requestChan <- fc:
-			worker.queuedRequests.Add(-1)
-			metrics.DequeuedWorkerRequest(worker.name)
-			<-fc.done
-			metrics.StopWorkerRequest(worker.name, time.Since(fc.startedAt))
-
-			return nil
-		case workerScaleChan <- fc:
-			// the request has triggered scaling, continue to wait for a thread
-		case <-worker.stopped:
-			worker.queuedRequests.Add(-1)
-			metrics.DequeuedWorkerRequest(worker.name)
-			metrics.StopWorkerRequest(worker.name, time.Since(fc.startedAt))
-
-			return ErrNotRunning
-		case <-fc.ctx.Done():
-			worker.queuedRequests.Add(-1)
-			metrics.DequeuedWorkerRequest(worker.name)
-			metrics.StopWorkerRequest(worker.name, time.Since(fc.startedAt))
-
-			return nil
-		case <-timeoutChan(time.Duration(maxWaitTime.Load())):
-			// the request has timed out stalling
-			worker.queuedRequests.Add(-1)
-			metrics.DequeuedWorkerRequest(worker.name)
-			metrics.StopWorkerRequest(worker.name, time.Since(fc.startedAt))
-
-			fc.reject(ErrMaxWaitTimeExceeded)
-
-			return ErrMaxWaitTimeExceeded
-		}
-	}
+	return worker.threads.handleRequest(fc)
 }
