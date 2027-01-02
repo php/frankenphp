@@ -12,11 +12,13 @@ Alternatif olarak, [tamamen ve çoğunlukla statik derlemeler](static.md) de olu
 
 > [!NOTE]
 >
-> FrankenPHP'yi Windows üzerinde derlemek için, [katkıda bulunma belgelerinin Windows Geliştirme bölümünü](https://frankenphp.dev/docs/contributing/#windowsta-geliştirme) takip edin.
+> FrankenPHP'yi Windows üzerinde derlemek için, [katkıda bulunma belgelerinin Windows Geliştirme bölümünü](https://frankenphp.dev/docs/contributing/#windows-development) takip edin.
 
 ## PHP'yi yükleyin
 
 FrankenPHP, PHP 8.2 ve üzeri ile uyumludur.
+
+Yalnızca [PHP projesi tarafından desteklenen PHP sürümleri](https://www.php.net/supported-versions.php) ve yalnızca bunların en son yama sürümü desteklenir: PHP, yeni yama sürümlerinde hata ve güvenlik düzeltmeleri sunar.
 
 ### Homebrew ile (Linux ve Mac)
 

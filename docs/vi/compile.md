@@ -12,11 +12,13 @@ Ngoài ra, bạn cũng có thể tạo [bản build tĩnh hoàn toàn hoặc g�
 
 > [!NOTE]
 >
-> Để biên dịch FrankenPHP trên Windows, hãy làm theo [mục Phát triển trên Windows trong tài liệu đóng góp](https://frankenphp.dev/docs/contributing/#phát-triển-trên-windows).
+> Để biên dịch FrankenPHP trên Windows, hãy làm theo [mục Phát triển trên Windows trong tài liệu đóng góp](https://frankenphp.dev/docs/contributing/#windows-development).
 
 ## Cài đặt PHP
 
 FrankenPHP tương thích với PHP 8.2 trở lên.
+
+Chỉ các [phiên bản PHP được hỗ trợ bởi dự án PHP](https://www.php.net/supported-versions) mới được hỗ trợ, và chỉ bản phát hành vá lỗi mới nhất của chúng: PHP phát hành các bản vá lỗi và bảo mật trong các bản phát hành vá lỗi mới.
 
 ### Với Homebrew (Linux và Mac)
 
@@ -35,7 +37,7 @@ brew link --overwrite --force shivammathur/php/php-zts
 
 Ngoài ra, bạn có thể biên dịch PHP từ mã nguồn với các tùy chọn cần thiết cho FrankenPHP theo các bước sau.
 
-Trước tiên, [tải mã nguồn PHP](https://www.php.net/downloads.php) và giải nén:
+Trước tiên, [tải mã nguồn PHP](https://www.php.net/downloads) và giải nén:
 
 ```console
 tar xf php-*

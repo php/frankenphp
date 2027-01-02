@@ -18,6 +18,8 @@ description: Linux、macOS、FreeBSD、Windows 上でソースから FrankenPHP 
 
 FrankenPHPはPHP 8.2以上と互換性があります。
 
+[PHPプロジェクトによってサポートされているPHPバージョン](https://www.php.net/supported-versions.php)およびそれらの最新のパッチリリースのみがサポートされています。PHPは新しいパッチリリースでバグおよびセキュリティ修正を提供します。
+
 ### Homebrewを使用する場合（LinuxとMac）
 
 FrankenPHPと互換性のあるlibphpのバージョンをインストールする最も簡単な方法は、[Homebrew PHP](https://github.com/shivammathur/homebrew-php)が提供するZTSパッケージを使用することです。

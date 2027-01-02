@@ -12,11 +12,13 @@ Como alternativa, [compilações totalmente e principalmente estáticas](static.
 
 > [!NOTE]
 >
-> Para compilar o FrankenPHP no Windows, siga [a seção de Desenvolvimento no Windows da documentação de contribuição](https://frankenphp.dev/docs/contributing/#desenvolvimento-no-windows).
+> Para compilar o FrankenPHP no Windows, siga [a seção de Desenvolvimento no Windows da documentação de contribuição](https://frankenphp.dev/docs/contributing/#windows-development).
 
 ## Instalar o PHP
 
 O FrankenPHP é compatível com PHP 8.2 e superior.
+
+Apenas as [versões do PHP suportadas pelo projeto PHP](https://www.php.net/supported-versions.php) são suportadas, e apenas sua versão de correção mais recente: o PHP envia correções de bugs e de segurança em novas versões de correção.
 
 ### Com o Homebrew (Linux e Mac)
 
@@ -88,11 +90,11 @@ sudo make install
 Alguns recursos do FrankenPHP dependem de dependências opcionais do sistema que devem ser instaladas.
 Alternativamente, esses recursos podem ser desativados passando tags de compilação para o compilador Go.
 
-| Recurso | Dependência | Tag de compilação para desativá-lo |
+| Recurso                        | Dependência                                                                                                   | Tag de compilação para desativá-lo |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------ | ----------------------- |
-| Compressão Brotli | [Brotli](https://github.com/google/brotli) | nobrotli |
-| Reiniciar workers na alteração de arquivos | [Watcher C](https://github.com/e-dant/watcher/tree/release/watcher-c) | nowatcher |
-| [Mercure](mercure.md) | [Biblioteca Go do Mercure](https://pkg.go.dev/github.com/dunglas/mercure) (instalada automaticamente, licenciada sob AGPL) | nomercure |
+| Compressão Brotli             | [Brotli](https://github.com/google/brotli)                                                                   | nobrotli                |
+| Reiniciar workers na alteração de arquivos | [Watcher C](https://github.com/e-dant/watcher/tree/release/watcher-c)                                        | nowatcher               |
+| [Mercure](mercure.md)          | [Biblioteca Go do Mercure](https://pkg.go.dev/github.com/dunglas/mercure) (instalada automaticamente, licenciada sob AGPL) | nomercure               |
 
 ## Compilar o aplicativo Go
 

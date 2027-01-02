@@ -12,11 +12,13 @@ description: 在 Linux、macOS、FreeBSD 和 Windows 上从源码构建 FrankenP
 
 > [!NOTE]
 >
-> 要在 Windows 上编译 FrankenPHP，请遵循[贡献文档中的 Windows 开发部分](https://frankenphp.dev/docs/contributing/#windows-开发)。
+> 要在 Windows 上编译 FrankenPHP，请遵循[贡献文档中的 Windows 开发部分](https://frankenphp.dev/docs/contributing/#windows-development)。
 
 ## 安装 PHP
 
 FrankenPHP 兼容 PHP 8.2 及更高版本。
+
+只有[由 PHP 项目支持的 PHP 版本](https://www.php.net/supported-versions.php)以及它们的最新补丁版本受支持：PHP 在新的补丁版本中发布错误修复和安全修复。
 
 ### 使用 Homebrew（Linux 和 Mac）
 

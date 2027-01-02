@@ -5,18 +5,20 @@ description: Compile FrankenPHP desde las fuentes en Linux, macOS, FreeBSD y Win
 
 # Compilar desde fuentes
 
-Este documento explica cómo crear un binario de FrankenPHP que cargará PHP como una biblioteca dinámica.
+Este documento explica cómo crear un binario de FrankenPHP que cargará PHP como una biblioteca compartida.
 Esta es la forma recomendada.
 
-Alternativamente, también se pueden crear [compilaciones estáticas y mayormente estáticas](static.md).
+Alternativamente, [las compilaciones estáticas y mayormente estáticas](static.md) también pueden ser creadas.
 
 > [!NOTE]
 >
-> Para compilar FrankenPHP en Windows, siga [la sección Desarrollo en Windows de la documentación para contribuir](CONTRIBUTING.md#desarrollo-en-windows).
+> Para compilar FrankenPHP en Windows, siga [la sección de desarrollo en Windows de la documentación de contribución](https://frankenphp.dev/docs/contributing/#windows-development).
 
 ## Instalar PHP
 
-FrankenPHP es compatible con PHP 8.2 y versiones superiores.
+FrankenPHP es compatible con PHP 8.2 y superior.
+
+Solo las [versiones de PHP respaldadas por el proyecto PHP](https://www.php.net/supported-versions.php) son compatibles, y solo su última versión de parche: PHP incluye correcciones de errores y seguridad en las nuevas versiones de parche.
 
 ### Con Homebrew (Linux y Mac)
 
@@ -57,7 +59,7 @@ Las siguientes banderas de `./configure` son obligatorias, pero puede agregar ot
 
 #### Mac
 
-Use el gestor de paquetes [Homebrew](https://brew.sh/) para instalar las dependencias requeridas y opcionales:
+Use el administrador de paquetes [Homebrew](https://brew.sh/) para instalar las dependencias requeridas y opcionales:
 
 ```console
 brew install libiconv bison brotli re2c pkg-config watcher
@@ -86,22 +88,22 @@ sudo make install
 ## Instalar dependencias opcionales
 
 Algunas características de FrankenPHP dependen de dependencias opcionales del sistema que deben instalarse.
-Alternativamente, estas características pueden deshabilitarse pasando etiquetas de compilación al compilador Go.
+Alternativamente, estas características pueden deshabilitarse pasando etiquetas de compilación al compilador de Go.
 
-| Característica                        | Dependencia                                                                                                       | Etiqueta de compilación para deshabilitarla |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| Compresión Brotli                     | [Brotli](https://github.com/google/brotli)                                                                        | nobrotli                                    |
-| Reiniciar workers al cambiar archivos | [Watcher C](https://github.com/e-dant/watcher/tree/release/watcher-c)                                             | nowatcher                                   |
-| [Mercure](mercure.md)                 | [Biblioteca Mercure Go](https://pkg.go.dev/github.com/dunglas/mercure) (instalada automáticamente, licencia AGPL) | nomercure                                   |
+| Característica                        | Dependencia                                                                                                   | Etiqueta de compilación para deshabilitarla |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
+| Compresión Brotli                     | [Brotli](https://github.com/google/brotli)                                                                   | nobrotli                                    |
+| Reiniciar workers al cambiar archivos | [Watcher C](https://github.com/e-dant/watcher/tree/release/watcher-c)                                        | nowatcher                                   |
+| [Mercure](mercure.md)                 | [Biblioteca de Go para Mercure](https://pkg.go.dev/github.com/dunglas/mercure) (instalada automáticamente, con licencia AGPL) | nomercure                                   |
 
-## Compilar la aplicación Go
+## Compilar la aplicación de Go
 
 Ahora puede construir el binario final.
 
 ### Usando xcaddy
 
 La forma recomendada es usar [xcaddy](https://github.com/caddyserver/xcaddy) para compilar FrankenPHP.
-`xcaddy` también permite agregar fácilmente [módulos personalizados de Caddy](https://caddyserver.com/docs/modules/) y extensiones de FrankenPHP:
+`xcaddy` también facilita agregar [módulos de Caddy personalizados](https://caddyserver.com/docs/modules/) y extensiones de FrankenPHP:
 
 ```console
 CGO_ENABLED=1 \
@@ -124,21 +126,21 @@ xcaddy build \
 Para compilar sin Brotli, agregue `nobrotli` a `XCADDY_GO_BUILD_FLAGS` y elimine
 `--with github.com/dunglas/caddy-cbrotli` del comando anterior.
 La etiqueta de compilación deshabilita el soporte de Brotli de FrankenPHP, pero no elimina los módulos de Caddy incluidos explícitamente.
-Mantener el módulo `caddy-cbrotli` sigue requiriendo la biblioteca Brotli, incluso con `nobrotli`.
+Mantener el módulo `caddy-cbrotli` todavía requiere la biblioteca Brotli, incluso con `nobrotli`.
 
 > [!TIP]
 >
-> Si está usando musl libc (predeterminado en Alpine Linux) y Symfony,
-> es posible que deba aumentar el tamaño de pila predeterminado.
+> Si está usando musl libc (el valor predeterminado en Alpine Linux) y Symfony,
+> es posible que deba aumentar el tamaño de la pila predeterminado.
 > De lo contrario, podría obtener errores como `PHP Fatal error: Maximum call stack size of 83360 bytes reached during compilation. Try splitting expression`
 >
-> Para hacerlo, cambie la variable de entorno `XCADDY_GO_BUILD_FLAGS` a algo como:
+> Para hacerlo, cambie la variable de entorno `XCADDY_GO_BUILD_FLAGS` a algo como
 > `XCADDY_GO_BUILD_FLAGS=$'-ldflags "-w -s -extldflags \'-Wl,-z,stack-size=0x80000\'"'`
-> (cambie el valor del tamaño de pila según las necesidades de su aplicación).
+> (cambie el valor del tamaño de la pila según las necesidades de su aplicación).
 
 ### Sin xcaddy
 
-Alternativamente, es posible compilar FrankenPHP sin `xcaddy` usando directamente el comando `go`:
+Alternativamente, es posible compilar FrankenPHP sin `xcaddy` usando el comando `go` directamente:
 
 ```console
 curl -L https://github.com/php/frankenphp/archive/refs/heads/main.tar.gz | tar xz
@@ -147,4 +149,4 @@ CGO_CFLAGS=$(php-config --includes) CGO_LDFLAGS="$(php-config --ldflags) $(php-c
 ```
 
 Para compilar sin Brotli, agregue `nobrotli` a la lista `-tags` anterior.
-Esto también excluye el módulo Brotli de Caddy importado por el comando incluido, por lo que la biblioteca Brotli no es necesaria.
+Esto también excluye el módulo Brotli de Caddy importado por el comando integrado, por lo que la biblioteca Brotli no es necesaria.
