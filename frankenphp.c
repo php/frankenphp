@@ -850,13 +850,11 @@ static void frankenphp_reset_session_state(php_ps_globals *ps) {
 
   /* Preserve the user callbacks in ps->mod_user_names. */
 
-#if PHP_VERSION_ID >= 80300
   if (ps->session_started_filename) {
     zend_string_release(ps->session_started_filename);
     ps->session_started_filename = NULL;
     ps->session_started_lineno = 0;
   }
-#endif
 
   ps->session_status = php_session_none;
   ps->in_save_handler = 0;
@@ -2495,11 +2493,7 @@ static void *php_main(void *arg) {
   set_thread_name("php-main");
 
 #ifdef ZTS
-#if (PHP_VERSION_ID >= 80300)
   php_tsrm_startup_ex((intptr_t)arg);
-#else
-  php_tsrm_startup();
-#endif
 /*tsrm_error_set(TSRM_ERROR_LEVEL_INFO, NULL);*/
 #ifdef PHP_WIN32
   ZEND_TSRMLS_CACHE_UPDATE();

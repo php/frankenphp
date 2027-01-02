@@ -48,7 +48,7 @@ Nhóm duy trì dự án cung cấp các gói rpm cho mọi hệ thống sử d�
 
 ```console
 sudo dnf install https://rpm.henderkes.com/static-php-1-0.noarch.rpm
-sudo dnf module enable php-zts:static-8.5 # có sẵn từ 8.2 đến 8.5
+sudo dnf module enable php-zts:static-8.5 # có sẵn từ 8.3 đến 8.5
 sudo dnf install frankenphp
 ```
 

@@ -16,7 +16,7 @@ Alternatively, [fully and mostly static builds](static.md) can also be created.
 
 ## Install PHP
 
-FrankenPHP is compatible with PHP 8.2 and higher.
+FrankenPHP is compatible with PHP 8.3 and higher.
 
 ### With Homebrew (Linux and Mac)
 

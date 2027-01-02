@@ -49,7 +49,7 @@ irm https://frankenphp.dev/install.ps1 | iex
 
 ```console
 sudo dnf install https://rpm.henderkes.com/static-php-1-0.noarch.rpm
-sudo dnf module enable php-zts:static-8.5 # доступны 8.2-8.5
+sudo dnf module enable php-zts:static-8.5 # доступны 8.3-8.5
 sudo dnf install frankenphp
 ```
 

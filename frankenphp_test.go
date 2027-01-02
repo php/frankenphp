@@ -1073,7 +1073,7 @@ func TestEnvIsResetInNonWorkerMode(t *testing.T) {
 
 func TestGetenvWithJIT(t *testing.T) {
 	if runtime.GOARCH == "386" {
-		t.Skip("the OPcache JIT of PHP 8.2 to 8.4 crashes on 32-bit x86 Alpine")
+		t.Skip("the OPcache JIT of PHP 8.3 and 8.4 crashes on 32-bit x86 Alpine")
 	}
 
 	runTest(t, func(handler func(http.ResponseWriter, *http.Request), _ *httptest.Server, _ int) {
@@ -1923,10 +1923,6 @@ func TestOpcachePreload_worker(t *testing.T) {
 }
 
 func testOpcachePreload(t *testing.T, opts *testOptions) {
-	if frankenphp.Version().VersionID <= 80300 {
-		t.Skip("This test is only supported in PHP 8.3 and above")
-		return
-	}
 	if runtime.GOOS == "windows" {
 		t.Skip("opcache.preload is not supported on Windows")
 		return

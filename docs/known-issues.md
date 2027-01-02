@@ -26,7 +26,7 @@ The following extensions have known bugs and unexpected behaviors when used with
 
 ## Exceeding the PHP hard memory limit stops the whole server
 
-Since PHP 8.2.35, 8.3.36, 8.4.27 and 8.5.12, exceeding `memory_limit` no longer stops the script immediately: the "Allowed memory size exhausted" fatal error is raised at the next function call or loop iteration.
+Since PHP 8.3.36, 8.4.27 and 8.5.12, exceeding `memory_limit` no longer stops the script immediately: the "Allowed memory size exhausted" fatal error is raised at the next function call or loop iteration.
 If the script allocates past the hard memory limit before that, PHP exits the process.
 The hard limit defaults to twice `memory_limit` (or `memory_limit` plus 1 GiB above 1 GiB) and can be changed with the `memory_hard_limit_percent` INI setting.
 
