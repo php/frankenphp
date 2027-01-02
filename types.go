@@ -106,11 +106,12 @@ func goArray[T any](arr unsafe.Pointer, ordered bool) (map[string]T, []string, e
 	}
 	defer C.__zend_array_unprotect_recursion__(array)
 
+	// Deleted entries occupy slots during iteration but need no space in the result.
 	nNumUsed := array.nNumUsed
-	entries := make(map[string]T, nNumUsed)
+	entries := make(map[string]T, array.nNumOfElements)
 	var order []string
 	if ordered {
-		order = make([]string, 0, nNumUsed)
+		order = make([]string, 0, array.nNumOfElements)
 	}
 
 	if htIsPacked(array) {
@@ -197,7 +198,7 @@ func GoPackedArray[T any](arr unsafe.Pointer) ([]T, error) {
 	defer C.__zend_array_unprotect_recursion__(array)
 
 	nNumUsed := array.nNumUsed
-	result := make([]T, 0, nNumUsed)
+	result := make([]T, 0, array.nNumOfElements)
 
 	if htIsPacked(array) {
 		for i := C.uint32_t(0); i < nNumUsed; i++ {
