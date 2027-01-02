@@ -488,6 +488,7 @@ func Init(options ...Option) error {
 }
 
 // Shutdown stops the workers and the PHP runtime.
+// It waits for active metrics callbacks, so they must not call Shutdown synchronously.
 func Shutdown() {
 	if !isRunning.Load() {
 		return
@@ -514,6 +515,10 @@ func shutdown() {
 	drainPHPThreads()
 	unregisterServers()
 
+	regularThreads.config.Load().retire()
+	for _, w := range workers {
+		w.threads.config.Load().retire()
+	}
 	metrics.Shutdown()
 
 	isRunning.Store(false)
@@ -998,6 +1003,7 @@ func timeoutChan(timeout time.Duration) <-chan time.Time {
 func resetGlobals() {
 	globalCtx = context.Background()
 	globalLogger = slog.Default()
+	metrics = nullMetrics{}
 	workers = nil
 	workersByName = nil
 	servers = nil

@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -46,7 +47,7 @@ type frankenPHPContext struct {
 	// Whether the request is already closed by us
 	isDone bool
 	// The client's connection state as of the moment isDone was set. Captured
-	// once in closeContext, before close(fc.done): that unblocks the request
+	// once in closeContext, before signaling completion. This unblocks the request
 	// dispatcher, which lets the handler return, which is itself what cancels
 	// request.Context() (see the net/http docs - this happens whether or not
 	// the client is actually still connected). Checking clientHasClosed()
@@ -58,8 +59,10 @@ type frankenPHPContext struct {
 	handlerParameters any
 	handlerReturn     any
 
-	done      chan any
-	startedAt time.Time
+	dispatch   *dispatchConfig
+	canceled   <-chan struct{}
+	completion sync.WaitGroup
+	startedAt  time.Time
 }
 
 // NewRequestWithContext creates a new FrankenPHP request context.
@@ -99,7 +102,6 @@ func newContextFromRequest(request *http.Request, responseWriter http.ResponseWr
 	request = markEarlyData(request)
 	fc := &frankenPHPContext{
 		ctx:            request.Context(),
-		done:           make(chan any),
 		startedAt:      time.Now(),
 		server:         s,
 		splitPath:      s.splitPath,
@@ -178,7 +180,6 @@ func newWorkerDummyContext(w *worker) (*frankenPHPContext, error) {
 	}
 
 	fc := &frankenPHPContext{
-		done:      make(chan any),
 		ctx:       r.Context(),
 		server:    w.server,
 		request:   r,
@@ -212,7 +213,6 @@ func newContextFromMessage(message any, rw http.ResponseWriter, ctx context.Cont
 	}
 
 	return &frankenPHPContext{
-		done:              make(chan any),
 		startedAt:         time.Now(),
 		server:            w.server,
 		worker:            w,
@@ -230,12 +230,14 @@ func (fc *frankenPHPContext) closeContext() {
 		return
 	}
 
-	// Snapshot before close(fc.done): that call is what eventually lets the
+	// Snapshot before signaling completion. That lets the
 	// handler return and cancels request.Context(), so clientHasClosed()
 	// must be read before it, not after.
 	fc.clientHadClosed = fc.clientHasClosed()
-	close(fc.done)
 	fc.isDone = true
+	if fc.dispatch != nil {
+		fc.completion.Done()
+	}
 }
 
 // validate checks if the request should be outright rejected
