@@ -83,6 +83,17 @@ func TestWorkerExtensionSendMessage(t *testing.T) {
 	assert.Equal(t, "received message: Hello Workers", ret)
 }
 
+func TestWorkerExtensionSendMessageReferences(t *testing.T) {
+	workers, opt := WithExtensionWorkers("references", "testdata/message-references-worker.php", 1)
+	require.NoError(t, Init(opt, WithNumThreads(2)))
+	t.Cleanup(Shutdown)
+
+	const message = "a\x00b"
+	ret, err := workers.SendMessage(t.Context(), message, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []any{message, int64(42), nil, false, 1.5, int64(42), message}, ret)
+}
+
 // a message sent with a writer has no request, so request callbacks must not read one
 func TestWorkerExtensionSendMessageWithWriter(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))
