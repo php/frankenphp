@@ -235,7 +235,12 @@ func calculateMaxThreads(opt *opt) (numWorkers int, _ error) {
 			// https://github.com/php/frankenphp/issues/126
 			opt.workers[i].num = maxProcs
 		}
-		numWorkers += opt.workers[i].num
+		if w.num <= 0 && w.maxThreads > 0 {
+			// the default depends on the CPUs, it must not fail the check below
+			opt.workers[i].num = min(opt.workers[i].num, w.maxThreads)
+		}
+		w.num = opt.workers[i].num
+		numWorkers += w.num
 
 		if w.maxThreads > 0 {
 			if w.maxThreads < w.num {
