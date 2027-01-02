@@ -8,6 +8,7 @@ import "C"
 import (
 	"errors"
 	"log/slog"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,12 +22,15 @@ import (
 // represents the main PHP thread
 // the thread needs to keep running as long as all other threads are running
 type phpMainThread struct {
-	state       *state.ThreadState
-	done        chan struct{}
-	numThreads  int
-	maxThreads  int
-	phpIni      map[string]string
-	isRebooting atomic.Bool
+	state *state.ThreadState
+	done  chan struct{}
+	// closed later in the shutdown than done, when the background workers are
+	// drained in turn: no thread picks a task up anymore
+	backgroundDone chan struct{}
+	numThreads     int
+	maxThreads     int
+	phpIni         map[string]string
+	isRebooting    atomic.Bool
 }
 
 var (
@@ -47,11 +51,12 @@ var phpThreadsMu sync.RWMutex
 // and reserves a fixed number of possible PHP threads
 func initPHPThreads(numThreads int, numMaxThreads int, phpIni map[string]string) (*phpMainThread, error) {
 	mainThread = &phpMainThread{
-		state:      state.NewThreadState(),
-		done:       make(chan struct{}),
-		numThreads: numThreads,
-		maxThreads: numMaxThreads,
-		phpIni:     phpIni,
+		state:          state.NewThreadState(),
+		done:           make(chan struct{}),
+		backgroundDone: make(chan struct{}),
+		numThreads:     numThreads,
+		maxThreads:     numMaxThreads,
+		phpIni:         phpIni,
 	}
 
 	// initialize the first thread
@@ -81,6 +86,10 @@ func initPHPThreads(numThreads int, numMaxThreads int, phpIni map[string]string)
 	phpThreads = threads
 	phpThreadsMu.Unlock()
 
+	// a thread only watches its mailbox before sleeping where another core can
+	// run what it waits for
+	C.frankenphp_init_mailboxes(C.int(mainThread.maxThreads), C.bool(runtime.NumCPU() > 1))
+
 	// start the underlying C threads
 	var ready sync.WaitGroup
 
@@ -107,22 +116,43 @@ func drainPHPThreads() {
 		return // mainThread was never initialized
 	}
 
-	doneWG := sync.WaitGroup{}
-	doneWG.Add(len(phpThreads))
 	mainThread.state.Set(state.ShuttingDown)
 	close(mainThread.done)
-	for _, thread := range phpThreads {
-		go func(thread *phpThread) {
-			thread.shutdown()
-			doneWG.Done()
-		}(thread)
-	}
 
-	doneWG.Wait()
+	// the background workers go last: the requests still running may wait for
+	// them, or send them tasks
+	var requests, background sync.WaitGroup
+	var backgroundThreads []*phpThread
+	for _, thread := range phpThreads {
+		if thread.isBackgroundWorker() {
+			backgroundThreads = append(backgroundThreads, thread)
+		} else {
+			requests.Go(thread.shutdown)
+		}
+	}
+	requestsDone := make(chan struct{})
+	go func() {
+		requests.Wait()
+		close(requestsDone)
+	}()
+	waitForLastTasks(requestsDone)
+
+	close(mainThread.backgroundDone)
+	for _, thread := range backgroundThreads {
+		background.Go(thread.shutdown)
+	}
+	background.Wait()
+	<-requestsDone
+
+	// no PHP thread can send a task or read the vars anymore, and the engine is
+	// still up
+	waitForTaskWatchers()
+	freeWorkerVars()
 	mainThread.state.Set(state.Done)
 	mainThread.state.WaitFor(state.Reserved)
 	phpThreadsMu.Lock()
 	C.frankenphp_destroy_thread_metrics()
+	C.frankenphp_destroy_mailboxes()
 	phpThreads = nil
 	phpThreadsMu.Unlock()
 }
@@ -177,7 +207,7 @@ func (mainThread *phpMainThread) rebootAllThreads() bool {
 
 	for _, thread := range rebootingThreads {
 		rebootWg.Go(func() {
-			close(thread.drainChan)
+			thread.drain()
 			if thread.state.WaitForStateWithTimeout(rebootGracePeriod, state.YieldingForReboot) {
 				return
 			}
