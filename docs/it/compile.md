@@ -12,11 +12,13 @@ In alternativa, è possibile creare anche [build completamente e prevalentemente
 
 > [!NOTE]
 >
-> Per compilare FrankenPHP su Windows, segui [la sezione sullo sviluppo per Windows nella documentazione di contribuzione](https://frankenphp.dev/docs/contributing/#sviluppo-su-windows).
+> Per compilare FrankenPHP su Windows, segui [la sezione sullo sviluppo per Windows nella documentazione di contribuzione](https://frankenphp.dev/docs/contributing/#windows-development).
 
 ## Installare PHP
 
 FrankenPHP è compatibile con PHP 8.2 e versioni successive.
+
+Sono supportate solo le [versioni di PHP supportate dal progetto PHP](https://www.php.net/supported-versions.php) e solo la loro ultima patch di rilascio: PHP rilascia correzioni di bug e di sicurezza nelle nuove patch di rilascio.
 
 ### Con Homebrew (Linux e Mac)
 

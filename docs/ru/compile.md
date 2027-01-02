@@ -12,11 +12,13 @@ description: Сборка FrankenPHP из исходников на Linux, macOS
 
 > [!NOTE]
 >
-> Для компиляции FrankenPHP в Windows обратитесь к [разделу разработки под Windows в документации для контрибьюторов](https://frankenphp.dev/docs/contributing/#разработка-в-windows).
+> Для компиляции FrankenPHP в Windows обратитесь к [разделу разработки под Windows в документации для контрибьюторов](https://frankenphp.dev/docs/contributing/#windows-development).
 
 ## Установка PHP
 
 FrankenPHP совместим с PHP 8.2 и выше.
+
+Поддерживаются только [версии PHP, поддерживаемые проектом PHP](https://www.php.net/supported-versions.php), и только их последние патч-релизы: PHP выпускает исправления ошибок и безопасности в новых патч-релизах.
 
 ### С помощью Homebrew (Linux и Mac)
 

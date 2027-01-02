@@ -18,6 +18,8 @@ Alternativement, [des builds entièrement ou partiellement statiques](static.md)
 
 FrankenPHP est compatible avec PHP 8.2 et supérieur.
 
+Seules les [versions de PHP prises en charge par le projet PHP](https://www.php.net/supported-versions.php) le sont, et uniquement leur dernière version corrective : PHP publie des correctifs de bogues et de sécurité dans les nouvelles versions correctives.
+
 ### Avec Homebrew (Linux et Mac)
 
 La façon la plus simple d'installer une version de libphp compatible avec FrankenPHP est d'utiliser les paquets ZTS fournis par [Homebrew PHP](https://github.com/shivammathur/homebrew-php).
@@ -118,6 +120,7 @@ xcaddy build \
     # optionnellement, si vous souhaitez compiler à partir de vos sources frankenphp :
     # --with github.com/dunglas/frankenphp=$(pwd) \
     # --with github.com/dunglas/frankenphp/caddy=$(pwd)/caddy
+
 ```
 
 Pour compiler sans Brotli, ajoutez `nobrotli` à `XCADDY_GO_BUILD_FLAGS` et supprimez
