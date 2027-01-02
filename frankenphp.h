@@ -157,6 +157,8 @@ typedef struct frankenphp_server_vars {
   X(tls12, "TLSv1.2")                                                          \
   X(tls13, "TLSv1.3")                                                          \
   X(session, "_SESSION")                                                       \
+  X(worker, "FRANKENPHP_WORKER")                                               \
+  X(worker_name, "FRANKENPHP_WORKER_NAME")                                     \
   X(on, "on")                                                                  \
   X(empty, "")
 
@@ -241,6 +243,10 @@ typedef enum {
   FRANKENPHP_READ_POST_TOO_LARGE = 1,
   FRANKENPHP_READ_POST_INCOMPLETE = 2,
 } frankenphp_read_post_error;
+
+/* Background worker primitives. */
+intptr_t frankenphp_set_background_worker_and_get_stop_sock(void);
+void frankenphp_worker_close_stop_sock(intptr_t s);
 
 void register_extensions(zend_module_entry **m, int len);
 

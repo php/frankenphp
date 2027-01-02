@@ -69,4 +69,60 @@ namespace FrankenPHP {
 
     /** Thrown when reading a request body that ended before its announced length, or timed out */
     class RequestBodyIncompleteException extends RequestBodyException {}
+
+    /**
+     * @strict-properties
+     * @not-serializable
+     *
+     * EXPERIMENTAL: the background worker running the current thread, the
+     * one point where its script and FrankenPHP meet. On PHP 8.6 it
+     * implements Io\Poll\Handle, so an Io\Poll\Context waits on it directly.
+     */
+    final class BackgroundWorker
+    {
+        private function __construct() {}
+
+        /**
+         * The background worker of the calling thread, the same object for
+         * the whole run. It marks nothing, so the bootstrap can prepare
+         * before ready(). Throws outside a background worker.
+         */
+        public static function current(): BackgroundWorker {}
+
+        /**
+         * The ready point of the worker, the background analog of the first
+         * frankenphp_handle_request(): the server start waits for it, and an
+         * exit before it counts as a failure, unless FrankenPHP drained the
+         * worker meanwhile. max_execution_time applies until this call and
+         * not after. Later calls do nothing.
+         */
+        public function ready(): void {}
+
+        /**
+         * False once FrankenPHP drains the worker, on shutdown, reboot or
+         * restart, so the script can leave its loop, and from then on. A
+         * query, valid before ready() too.
+         */
+        public function isRunning(): bool {}
+
+        /**
+         * Sleeps until FrankenPHP needs the script, or the timeout in
+         * seconds passes, without a limit when null, then returns
+         * isRunning(). Valid before ready() too, so a bootstrap that
+         * retries can leave on a drain.
+         */
+        public function wait(?float $timeout = null): bool {}
+
+        /**
+         * On PHP 8.6, prefer passing the worker itself to an Io\Poll\Context.
+         * The stream is for older versions and for the event loops that take
+         * one: it becomes readable when FrankenPHP needs the
+         * script, its drain included. Reads return nothing at once, writes
+         * fail, and feof() does not tell the drain, isRunning() does.
+         * Closing it is safe: the next call hands out a fresh one.
+         *
+         * @return resource
+         */
+        public function getStream() {}
+    }
 }
